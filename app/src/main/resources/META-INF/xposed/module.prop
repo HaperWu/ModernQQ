@@ -5,6 +5,6 @@ versionCode=4
 author=haperwu
 description=用自写 Compose UI 接管 QQ（NT 架构）的官方界面。
 minApiVersion=101
-targetApiVersion=101
+targetApiVersion=102
 staticScope=true
 autoHotReload=false
