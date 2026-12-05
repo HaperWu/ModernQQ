@@ -10,6 +10,13 @@
       - 下一步方向：hook `SplashActivity.doOnBackPressed` / `MainFragment` 的返回处理打点，确认为什么 QQ 认为它在根页面；或查我们注册的 `OnBackInvokedCallback` 注销后是否把 QQ 自己的回调弄丢了（Android 13+ 的 `OnBackInvokedDispatcher` 是 LIFO 栈）。
 
 # TODO
+- [x] 发布 0.3.0（2026-12-06 01:34）
+  - `versionCode 7` / `0.3.0`；APK 4,318,229 B，sha256 `9c72ed5bf5e0cbe577951da0f7306a5969d0088894eafc9c97323e4797d78604`；提交 `b3ed2d7` + tag `7-0.3.0`，两仓库 release 均有资产。
+
+- [x] 联系人页右上角图标 → 宿主原生「找人 / 找群」（2026-12-06 01:32）
+  - `ContactsPager.onAddContact` → `HostPageSource.openNativeAddContact()`（`AddContactsActivity`），失败回退 `Route.AddFriend`。
+  - 真机打开原生找人/找群页，`launched via=SplashActivity`。
+
 - [x] 「腾讯QQ频道」「我的关联QQ账号」恢复图标（2026-12-06 01:22）
   - `ChatAvatar` 新增 `avatarIcon`（`"guild"`→`Icons.Filled.Forum`、`"associated"`→`Icons.Filled.Link`），`ChatItem.avatarIcon` + `mapRecentContact` 赋值 + 两套列表行透传。
   - 真机 Material / Miuix 两套均显示图标，FATAL 0。

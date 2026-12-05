@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 01:22（Asia/Shanghai）
+2026-12-06 01:34（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,21 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 01:34 发布 0.3.0 + 联系人页右上角改走宿主原生「找人 / 找群」
+
+- 版本：`app/build.gradle.kts:84-85` `versionCode = 7` / `versionName = "0.3.0"`；`module.prop` `version=0.3.0` / `versionCode=7`（APK 内已核对）。
+- 联系人页右上角图标（`ContactsMaterial.kt` / `ContactsMiuix.kt`）原来只弹「该功能将在后续版本实现」，现在：
+  - `ContactsPager.kt` 新增 `onAddContact`：先 `AppDataSources.hostPageSource?.openNativeAddContact()`，拉不起来才 `navigator.push(Route.AddFriend)`（我们自己的加好友/群搜索页）。
+  - `AppDataSources.HostPageSource` 新增 `openNativeAddContact(): Boolean = false`。
+  - `QqBridge.openNativeAddContact()`：`Intent` → `com.tencent.mobileqq.activity.contact.addcontact.AddContactsActivity`，优先 `lastResumedActivity`，退回 `appContext + FLAG_ACTIVITY_NEW_TASK`；`QqHostPageSource` 转接。
+  - 真机：点右上角图标 → `topResumedActivity=com.tencent.mobileqq/.activity.contact.addcontact.AddContactsActivity`，原生「找人 / 找群」页（分段切换 + QQ号/QID/手机号/群 搜索框）正常，日志 `openNativeAddContact: launched via=SplashActivity`。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 36s；`:app:assembleRelease --console=plain` BUILD SUCCESSFUL in 1m 35s。
+- 产物：4,318,229 B，sha256 `9c72ed5bf5e0cbe577951da0f7306a5969d0088894eafc9c97323e4797d78604`，签名同前（证书 SHA-256 `6eb546da…c7c3`）。
+- 提交 `b3ed2d7` → tag `7-0.3.0` → push（`git ls-remote origin refs/heads/main` = `b3ed2d7`）。
+- 两仓库 release 已上传 `ModernQQ-v0.3.0.apk`：
+  - https://github.com/HaperWu/ModernQQ/releases/tag/7-0.3.0
+  - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/7-0.3.0
 
 ### 01:22 「腾讯QQ频道」「我的关联QQ账号」图标恢复
 
