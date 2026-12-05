@@ -302,7 +302,14 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - 「我的」页长按头像 → 换本地头像（本机生效；不要加 `.clip(CircleShape)`，会裁掉在线绿点）。
   - 通话记录按时间正确插入（`getMsgSeq()==0` 导致 `sortTime` 退化成雪花 msgId 的老问题）。
   - 另含远端两个 fix：`module.prop` 补 `description`、`targetApiVersion=102` 对齐 libxposed 102。
-- 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` → BUILD SUCCESSFUL。
+- 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` → BUILD SUCCESSFUL in 1m 29s。
+- 产物：`app-release.apk` **4,294,137 B**，sha256 `b5e7b90d4803050482d8bcd56e79830edb51b7863ba1da7fea713dd0717a2772`，
+  签名 `CN=HaperWu, OU=ModernQQ, O=ModernQQ, L=Beijing, ST=Beijing, C=CN`（证书 SHA-256 `6eb546da…f6c7c3`）。
+- tag `5-0.2.0`；提交 `28add46`；两仓库 release 均有 `ModernQQ-v0.2.0.apk`（下载回本地复算 sha256 一致）：
+  - https://github.com/HaperWu/ModernQQ/releases/tag/5-0.2.0
+  - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/5-0.2.0
+- 装机器冒烟：`dumpsys package` → `versionCode=5 / versionName=0.2.0`；`compose overlay attached to decorView`、
+  `capabilities: kernel/recent/msg/buddy/profile/avatar/emoji/group/recentSync 全 ready`；`FATAL EXCEPTION` 计数 0。
 
 ### 通话记录不再沉到聊天底部（2026-12-05 22:00，已完成）
 
