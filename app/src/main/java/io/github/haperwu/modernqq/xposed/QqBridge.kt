@@ -2284,6 +2284,84 @@ internal object QqBridge {
         Log.i(TAG, QqCompat.capabilityReport(kernel, hostClassLoader()))
     }
 
+
+    // ---------------------------------------------------------------------
+    // 头像 CDN 兜底
+    // ---------------------------------------------------------------------
+
+    /** 头像 CDN 缓存目录：cacheDir/modernqq_avatar/<md5(url)>.png。 */
+    private fun avatarCdnDir(context: Context): java.io.File =
+        java.io.File(context.cacheDir, "modernqq_avatar")
+
+    private val avatarCdnRequested =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    /**
+     * 头像最后一档兜底：内核头像服务在 QQ 上只认「已经落盘的缓存」，未缓存时必须靠
+     * forceDownloadAvatar 触发；一旦那条链路不通（产品权限、服务未初始化、版本改名），
+     * 内核对所有未缓存头像都返回空串。qlogo 是 QQ 自己的公开头像 CDN，匿名可取，
+     * 所以这里直接用 uin / 群号拼地址下载，落到宿主 cacheDir，Coil 按 file:// 加载。
+     *
+     * 未命中时异步下载并在完成后触发一次 LiveChats 刷新，本次调用返回 null（显示字母占位）。
+     */
+    private fun avatarCdnPath(key: String, url: String): String? {
+        if (url.isBlank()) return null
+        val context = appContext() ?: return null
+        val target = java.io.File(avatarCdnDir(context), "${arkMd5(url)}.png")
+        if (target.isFile && target.length() > 0L) return target.absolutePath
+        if (!avatarCdnRequested.add(key)) return null
+        target.parentFile?.mkdirs()
+        Thread {
+            val tmp = java.io.File(target.absolutePath + ".part")
+            try {
+                val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 5_000
+                connection.readTimeout = 5_000
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                        "Version/4.0 Chrome/126.0 Mobile Safari/537.36",
+                )
+                connection.inputStream.use { input ->
+                    java.io.FileOutputStream(tmp).use { output ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                connection.disconnect()
+                if (tmp.length() > 128L) {
+                    tmp.renameTo(target)
+                    Log.i(TAG, "avatarCdn: ok $key ${target.name} ${target.length()}B")
+                    scheduleLiveChatsRefresh()
+                } else {
+                    tmp.delete()
+                    Log.w(TAG, "avatarCdn: tiny body for $key")
+                }
+            } catch (t: Throwable) {
+                tmp.delete()
+                Log.w(TAG, "avatarCdn: fail $key ${t.javaClass.simpleName} ${t.message}")
+            }
+        }.also { it.isDaemon = true }.start()
+        return null
+    }
+
+    /** 单人头像 CDN：uin 未知时按 uid 映射一次。 */
+    private fun avatarCdnPathForUin(uin: Long): String? {
+        if (uin <= 0L) return null
+        return avatarCdnPath("u:$uin", "https://q1.qlogo.cn/g?b=qq&nk=$uin&s=640")
+    }
+
+    /** 群头像 CDN。 */
+    private fun avatarCdnPathForGroup(groupCode: Long): String? {
+        if (groupCode <= 0L) return null
+        return avatarCdnPath("g:$groupCode", "https://p.qlogo.cn/gh/$groupCode/$groupCode/640")
+    }
+
     // ---------------------------------------------------------------------
     // 头像
     // ---------------------------------------------------------------------
@@ -2489,6 +2567,8 @@ internal object QqBridge {
             ?: legacyAvatarPath(1, uinForUid(uid))
             ?: legacyHashHeadPath(realUin, false)
             ?: legacyHashHeadPath(uinForUid(uid), false)
+            ?: avatarCdnPathForUin(realUin)
+            ?: avatarCdnPathForUin(uinForUid(uid))
         if (path == null) requestAvatarDownload(uid, realUin)
         return path
     }
@@ -2501,6 +2581,7 @@ internal object QqBridge {
                 ?: legacyAvatarPath(113, meta.groupCode)
                 ?: legacyHashHeadPath(meta.groupCode, true)
                 ?: avatarPath(meta.peerUid, big)
+                ?: avatarCdnPathForGroup(meta.groupCode)
         } else {
             avatarPath(meta.peerUid, big)
                 ?: kernelAvatarPathByUin(meta.peerUin)
@@ -2510,6 +2591,8 @@ internal object QqBridge {
                     if (meta.peerUin != 0L) meta.peerUin else uinForUid(meta.peerUid),
                     false,
                 )
+                ?: avatarCdnPathForUin(meta.peerUin)
+                ?: avatarCdnPathForUin(uinForUid(meta.peerUid))
                 ?: run {
                     requestAvatarDownload(meta.peerUid, meta.peerUin)
                     null
@@ -2520,6 +2603,7 @@ internal object QqBridge {
         selfAvatarPathCache ?: avatarPath(myUid, big)
             ?.also { selfAvatarPathCache = it }
             ?: legacyAvatarPath(1, myUin?.toLongOrNull() ?: 0L)?.also { selfAvatarPathCache = it }
+            ?: avatarCdnPathForUin(myUin?.toLongOrNull() ?: 0L)?.also { selfAvatarPathCache = it }
             ?: legacyHashHeadPath(myUin?.toLongOrNull() ?: 0L, false)?.also { selfAvatarPathCache = it }
 
     /** 群成员/好友头像：Kernel(uid) → legacy(uin) → uid 映射 uin。 */
@@ -2532,6 +2616,8 @@ internal object QqBridge {
             ?: legacyAvatarPath(1, uinForUid(uid.orEmpty()))
             ?: legacyHashHeadPath(realUin, false)
             ?: legacyHashHeadPath(uinForUid(uid.orEmpty()), false)
+            ?: avatarCdnPathForUin(realUin)
+            ?: avatarCdnPathForUin(uinForUid(uid.orEmpty()))
         if (path == null) requestAvatarDownload(uid, realUin)
         return path
     }
@@ -11299,7 +11385,9 @@ internal object QqBridge {
         if (meta == null || groupCode == 0L) return null
         chatAvatarPath(meta, big = true)?.let { return it }
         chatAvatarPath(meta, big = false)?.let { return it }
-        val service = avatarService ?: return null
+        // forceDownloadGroupAvatar 在**原生** IKernelAvatarService 上；avatarService 只是
+        // QQ 的混淆 wrapper（只有 getAvatarPath/getGroupAvatarPath），拿它找下载方法必然空。
+        val service = nativeAvatarService ?: return null
         val sizeClass = avatarSizeClass ?: return null
         val size = avatarSizeSmall ?: return null
         val cl = hostClassLoader() ?: return null
