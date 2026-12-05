@@ -1,6 +1,9 @@
 package io.github.haperwu.modernqq.ui.screen.profile
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,10 +31,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +47,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.repository.ChatRepository
+import io.github.haperwu.modernqq.data.repository.SelfAvatar
+import io.github.haperwu.modernqq.data.source.AppDataSources
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.SegmentedColumn
 import io.github.haperwu.modernqq.ui.component.material.SegmentedDropdownItem
@@ -78,6 +88,31 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
     val showComingSoon: () -> Unit = {
         Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
     }
+
+    // 「头像」：系统图片选择器 → 复制到 filesDir → 本机立即生效（SelfAvatar.flow 通知各页）。
+    val avatarSavedHint = stringResource(R.string.edit_profile_avatar_saved)
+    val avatarFailedHint = stringResource(R.string.edit_profile_avatar_failed)
+    val scope = rememberCoroutineScope()
+    var avatarPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        SelfAvatar.ensureLoaded(context)
+        avatarPath = SelfAvatar.resolve(context, profile.avatarPath)
+    }
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val saved = SelfAvatar.save(context, uri)
+        if (saved == null) {
+            Toast.makeText(context, avatarFailedHint, Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        // 本机先立即生效。
+        avatarPath = saved
+        // 宿主上传接口在本版本不可用（详见 QqBridge.setSelfAvatar 注释），这里只做本机生效。
+        Toast.makeText(context, avatarSavedHint, Toast.LENGTH_SHORT).show()
+    }
+    val pickAvatar: () -> Unit = { avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -120,7 +155,7 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
 
             TonalCard(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = showComingSoon,
+                onClick = pickAvatar,
             ) {
                 Column(
                     modifier = Modifier
@@ -133,7 +168,7 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
                         avatarSeed = profile.avatarSeed,
                         isOnline = profile.isOnline,
                         size = 72.dp,
-                        avatarPath = profile.avatarPath,
+                        avatarPath = avatarPath ?: profile.avatarPath,
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(

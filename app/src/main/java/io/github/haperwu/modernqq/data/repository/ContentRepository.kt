@@ -1,7 +1,5 @@
 package io.github.haperwu.modernqq.data.repository
 
-import io.github.haperwu.modernqq.data.model.FavoriteItem
-import io.github.haperwu.modernqq.data.model.FavoriteType
 import io.github.haperwu.modernqq.data.model.FileItem
 import io.github.haperwu.modernqq.data.model.FileKind
 import io.github.haperwu.modernqq.data.model.FriendRequest
@@ -19,69 +17,6 @@ import io.github.haperwu.modernqq.data.model.WalletService
  * 我的页 / 联系人页各子页面的示例内容。第 1 步只用于把 UI 填满。
  */
 object ContentRepository {
-
-    // ===================== 我的收藏 =====================
-    val favorites: List<FavoriteItem> = listOf(
-        FavoriteItem(
-            id = "fav1",
-            type = FavoriteType.TEXT,
-            title = "Compose 重组优化的几个要点",
-            snippet = "1. 用 derivedStateOf 收敛高频变化；2. 避免在组合函数里创建大对象；3. 列表用 key ...",
-            source = "前端技术交流",
-            timeLabel = "今天 09:41",
-        ),
-        FavoriteItem(
-            id = "fav2",
-            type = FavoriteType.LINK,
-            title = "Material 3 Expressive 设计指南",
-            snippet = "https://m3.material.io/blog",
-            source = "产品讨论群",
-            timeLabel = "昨天 21:12",
-        ),
-        FavoriteItem(
-            id = "fav3",
-            type = FavoriteType.FILE,
-            title = "聊天列表视觉稿_v3.sketch",
-            snippet = "来自 ModernQQ 项目组",
-            source = "ModernQQ 项目组",
-            timeLabel = "今天 09:32",
-            fileSize = "8.6 MB",
-        ),
-        FavoriteItem(
-            id = "fav4",
-            type = FavoriteType.IMAGE,
-            title = "家里的猫",
-            snippet = "妈妈发来的照片",
-            source = "妈妈",
-            timeLabel = "今天 09:42",
-        ),
-        FavoriteItem(
-            id = "fav5",
-            type = FavoriteType.VOICE,
-            title = "语音消息",
-            snippet = "李娜 · 6″",
-            source = "ModernQQ 项目组",
-            timeLabel = "今天 10:02",
-            durationSeconds = 6,
-        ),
-        FavoriteItem(
-            id = "fav6",
-            type = FavoriteType.TEXT,
-            title = "周末聚餐地址",
-            snippet = "城关区万达广场 3 楼 海底捞，周六 18:00",
-            source = "大学同学群",
-            timeLabel = "3月12日",
-        ),
-        FavoriteItem(
-            id = "fav7",
-            type = FavoriteType.FILE,
-            title = "ModernQQ_v0.1.0.apk",
-            snippet = "来自文件传输助手",
-            source = "文件传输助手",
-            timeLabel = "今天 10:24",
-            fileSize = "2.3 MB",
-        ),
-    )
 
     // ===================== 我的文件 =====================
     val storage = StorageInfo()

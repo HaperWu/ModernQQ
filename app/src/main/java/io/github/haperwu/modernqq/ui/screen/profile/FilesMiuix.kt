@@ -30,6 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +51,10 @@ import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.FileItem
 import io.github.haperwu.modernqq.data.model.FileKind
 import io.github.haperwu.modernqq.data.model.StorageInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.haperwu.modernqq.data.repository.ContentRepository
+import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.CardItem
@@ -75,8 +83,23 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 internal fun FilesMiuix(onBack: () -> Unit) {
     val context = LocalContext.current
     val comingSoon = stringResource(R.string.feature_coming_soon)
-    val storage = ContentRepository.storage
-    val files = ContentRepository.files
+    // 宿主形态下**不要把示例数据当初始值**，否则真数据回来之前会闪一下假文件列表。
+    // 示例数据只在独立 App 形态（没有任何数据源）时使用。
+    val liveSource = AppDataSources.myFilesSource
+    var storage by remember { mutableStateOf(if (liveSource != null) null else ContentRepository.storage) }
+    var files by remember { mutableStateOf(if (liveSource != null) emptyList() else ContentRepository.files) }
+    var loading by remember { mutableStateOf(liveSource != null) }
+    LaunchedEffect(Unit) {
+        val source = liveSource ?: return@LaunchedEffect
+        try {
+            val loadedStorage = withContext(Dispatchers.IO) { source.loadStorage() }
+            if (loadedStorage != null) storage = loadedStorage
+            val loadedFiles = withContext(Dispatchers.IO) { source.loadFiles() }
+            if (loadedFiles != null) files = loadedFiles
+        } finally {
+            loading = false
+        }
+    }
     val todayLabel = stringResource(R.string.files_today)
     val yesterdayLabel = stringResource(R.string.files_yesterday)
     val sections = groupFiles(files, todayLabel, yesterdayLabel)
@@ -125,13 +148,15 @@ internal fun FilesMiuix(onBack: () -> Unit) {
                 contentPadding = innerPadding,
                 overscrollEffect = null,
             ) {
-                item(key = "storage") {
-                    StorageCardMiuix(
-                        storage = storage,
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(top = 12.dp, bottom = 6.dp),
-                    )
+                if (storage != null) {
+                    item(key = "storage") {
+                        StorageCardMiuix(
+                            storage = storage!!,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .padding(top = 12.dp, bottom = 6.dp),
+                        )
+                    }
                 }
                 sections.forEach { (section, sectionFiles) ->
                     item(key = "header_${section.name}") {
@@ -158,7 +183,7 @@ internal fun FilesMiuix(onBack: () -> Unit) {
                         },
                     )
                 }
-                if (files.isEmpty()) {
+                if (!loading && files.isEmpty()) {
                     item(key = "empty") {
                         Text(
                             text = stringResource(R.string.files_empty),

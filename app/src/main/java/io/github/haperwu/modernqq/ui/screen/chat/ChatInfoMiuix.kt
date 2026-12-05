@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -104,6 +105,7 @@ internal fun ChatInfoMiuix(
     chatId: String,
     onBack: () -> Unit,
     onViewAllMembers: () -> Unit = {},
+    onOpenMemberProfile: (ChatMember) -> Unit = {},
     onOpenNotice: () -> Unit = {},
     onSearchHistory: () -> Unit = {},
     onRefresh: () -> Unit = {},
@@ -339,6 +341,7 @@ internal fun ChatInfoMiuix(
                     when {
                         data.members.isNotEmpty() -> item(key = "members") {
                             ChatInfoMembersMiuix(
+                                onMemberClick = onOpenMemberProfile,
                                 members = data.members,
                                 memberCount = memberCount,
                                 onViewAll = onViewAllMembers,
@@ -691,6 +694,7 @@ private fun ChatInfoMembersMiuix(
     members: List<ChatMember>,
     memberCount: Int,
     onViewAll: () -> Unit,
+    onMemberClick: (ChatMember) -> Unit = {},
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -713,7 +717,11 @@ private fun ChatInfoMembersMiuix(
                 members.take(12).chunked(4).forEach { rowMembers ->
                     Row(modifier = Modifier.fillMaxWidth()) {
                         rowMembers.forEach { member ->
-                            MemberItemMiuix(member = member, modifier = Modifier.weight(1f))
+                            MemberItemMiuix(
+                                member = member,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onMemberClick(member) },
+                            )
                         }
                         repeat(4 - rowMembers.size) {
                             Spacer(Modifier.weight(1f))
@@ -730,9 +738,17 @@ private fun ChatInfoMembersMiuix(
 }
 
 @Composable
-private fun MemberItemMiuix(member: ChatMember, modifier: Modifier) {
+private fun MemberItemMiuix(
+    member: ChatMember,
+    modifier: Modifier,
+    onClick: () -> Unit = {},
+) {
     Column(
-        modifier = modifier,
+        // 头像/名字这一格自己消费点击：否则会冒泡到整张卡片的「查看全部成员」。
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ChatAvatar(

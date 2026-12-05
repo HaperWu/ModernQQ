@@ -94,7 +94,6 @@ import io.github.haperwu.modernqq.ui.screen.contacts.NewFriendsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.OfficialAccountsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.TagsScreen
 import io.github.haperwu.modernqq.ui.screen.profile.EditProfileScreen
-import io.github.haperwu.modernqq.ui.screen.profile.FavoritesScreen
 import io.github.haperwu.modernqq.ui.screen.profile.FilesScreen
 import io.github.haperwu.modernqq.ui.screen.profile.ProfilePager
 import io.github.haperwu.modernqq.ui.screen.profile.ServicesScreen
@@ -343,7 +342,6 @@ fun ModernQQRoot(
                         entry<Route.Tags>(swipeDismiss = swipeDismiss) { TagsScreen() }
                         entry<Route.OfficialAccounts>(swipeDismiss = swipeDismiss) { OfficialAccountsScreen() }
                         entry<Route.EditProfile>(swipeDismiss = swipeDismiss) { EditProfileScreen() }
-                        entry<Route.Favorites>(swipeDismiss = swipeDismiss) { FavoritesScreen() }
                         entry<Route.Files>(swipeDismiss = swipeDismiss) { FilesScreen() }
                         entry<Route.Wallet>(swipeDismiss = swipeDismiss) { WalletScreen() }
                         entry<Route.Services>(swipeDismiss = swipeDismiss) { ServicesScreen() }
@@ -363,7 +361,6 @@ fun ModernQQRoot(
                             "tags" -> navigator.push(Route.Tags)
                             "official" -> navigator.push(Route.OfficialAccounts)
                             "editprofile" -> navigator.push(Route.EditProfile)
-                            "favorites" -> navigator.push(Route.Favorites)
                             "files" -> navigator.push(Route.Files)
                             "wallet" -> navigator.push(Route.Wallet)
                             "services" -> navigator.push(Route.Services)

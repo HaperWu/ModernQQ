@@ -1,6 +1,15 @@
 package io.github.haperwu.modernqq.ui.screen.profile
 
 import androidx.compose.foundation.background
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,6 +40,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +53,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.UserProfile
 import io.github.haperwu.modernqq.data.repository.ChatRepository
+import io.github.haperwu.modernqq.data.repository.SelfAvatar
 import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.CardItem
@@ -73,7 +87,11 @@ fun ProfileMiuix(
     bottomInnerPadding: Dp,
 ) {
     val profile = ChatRepository.profile
+
     val context = LocalContext.current
+    // 自选头像：SelfAvatar.flow 一变就跟着换（换头像后无需重启）。
+    val selfAvatarPath by SelfAvatar.flow.collectAsState()
+    LaunchedEffect(Unit) { SelfAvatar.ensureLoaded(context) }
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val enableBlur = LocalEnableBlur.current
@@ -118,7 +136,13 @@ fun ProfileMiuix(
                 item(key = "header") {
                     ProfileHeaderMiuix(
                         profile = profile,
-                        onEditClick = { navigator.push(Route.EditProfile) },
+                        onEditClick = {
+                            // 宿主形态：直接跳 QQ 自己的「编辑资料」页，改完由 QQ 自己保存上传；
+                            // 独立 App 形态（source 为 null）才走我们自己的页面。
+                            if (AppDataSources.hostPageSource?.openNativeEditProfile() != true) {
+                                navigator.push(Route.EditProfile)
+                            }
+                        },
                         modifier = Modifier
                             .padding(horizontal = 12.dp)
                             .padding(top = 12.dp),
@@ -130,13 +154,6 @@ fun ProfileMiuix(
                     outerTopPadding = 6.dp,
                     outerBottomPadding = 6.dp,
                     items = listOf(
-                        CardItem("favorites") {
-                            ProfileEntryMiuix(
-                                icon = Icons.Filled.Star,
-                                title = stringResource(R.string.profile_favorites),
-                                onClick = { navigator.push(Route.Favorites) },
-                            )
-                        },
                         CardItem("files") {
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.Folder,
@@ -148,7 +165,13 @@ fun ProfileMiuix(
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.AccountBalanceWallet,
                                 title = stringResource(R.string.profile_wallet),
-                                onClick = { navigator.push(Route.Wallet) },
+                                onClick = {
+                                // 宿主形态直接开 QQ 自己的钱包页（QPublicFragmentActivity + QWalletHomeFragment），
+                                // 独立 App 形态才用我们自己的钱包页。
+                                if (AppDataSources.hostPageSource?.openNativeWallet() != true) {
+                                    navigator.push(Route.Wallet)
+                                }
+                            },
                             )
                         },
                         CardItem("services") {
@@ -207,23 +230,55 @@ fun ProfileMiuix(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun ProfileHeaderMiuix(
     profile: UserProfile,
     onEditClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 自选头像（本机换过的图）优先于宿主真实头像。
+    val selfContext = LocalContext.current
+    val selfAvatarPath by SelfAvatar.flow.collectAsState()
+    LaunchedEffect(Unit) { SelfAvatar.ensureLoaded(selfContext) }
+    // 长按头像 = 换本地头像（只本机生效，见 QqBridge.setSelfAvatar 注释）。
+    val avatarSavedHint = stringResource(R.string.edit_profile_avatar_saved)
+    val avatarFailedHint = stringResource(R.string.edit_profile_avatar_failed)
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val saved = SelfAvatar.save(selfContext, uri)
+        Toast.makeText(
+            selfContext,
+            if (saved != null) avatarSavedHint else avatarFailedHint,
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ProfileAvatar(
-                name = profile.name,
-                avatarSeed = profile.avatarSeed,
-                isOnline = profile.isOnline,
-                size = 64.dp,
-                avatarPath = profile.avatarPath,
-            )
+            Box(
+                // 不裁圆：在线小绿点画在头像圆外，clip 会把它切掉。
+                modifier = Modifier
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            avatarPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                    ),
+            ) {
+                ProfileAvatar(
+                    name = profile.name,
+                    avatarSeed = profile.avatarSeed,
+                    isOnline = profile.isOnline,
+                    size = 64.dp,
+                    avatarPath = selfAvatarPath ?: profile.avatarPath,
+                )
+            }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

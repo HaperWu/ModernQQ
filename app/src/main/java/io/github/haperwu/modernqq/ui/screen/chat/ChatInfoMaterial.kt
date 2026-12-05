@@ -94,6 +94,7 @@ internal fun ChatInfoMaterial(
     chatId: String,
     onBack: () -> Unit,
     onViewAllMembers: () -> Unit = {},
+    onOpenMemberProfile: (ChatMember) -> Unit = {},
     onOpenNotice: () -> Unit = {},
     onSearchHistory: () -> Unit = {},
     onRefresh: () -> Unit = {},
@@ -303,6 +304,7 @@ internal fun ChatInfoMaterial(
                             members = data.members,
                             memberCount = memberCount,
                             onViewAll = onViewAllMembers,
+                            onMemberClick = onOpenMemberProfile,
                         )
                     }
                     loading -> item(key = "members_loading") {
@@ -613,6 +615,7 @@ private fun ChatInfoMembersMaterial(
     members: List<ChatMember>,
     memberCount: Int,
     onViewAll: () -> Unit,
+    onMemberClick: (ChatMember) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     TonalCard(
@@ -634,7 +637,11 @@ private fun ChatInfoMembersMaterial(
                 members.take(12).chunked(4).forEach { rowMembers ->
                     Row(modifier = Modifier.fillMaxWidth()) {
                         rowMembers.forEach { member ->
-                            MemberItemMaterial(member = member, modifier = Modifier.weight(1f))
+                            MemberItemMaterial(
+                                member = member,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onMemberClick(member) },
+                            )
                         }
                         repeat(4 - rowMembers.size) {
                             Spacer(Modifier.weight(1f))
@@ -660,10 +667,18 @@ private fun ChatInfoMembersMaterial(
 }
 
 @Composable
-private fun MemberItemMaterial(member: ChatMember, modifier: Modifier) {
+private fun MemberItemMaterial(
+    member: ChatMember,
+    modifier: Modifier,
+    onClick: () -> Unit = {},
+) {
     val colorScheme = MaterialTheme.colorScheme
     Column(
-        modifier = modifier,
+        // 头像/名字这一格自己消费点击：否则会冒泡到整张卡片的「查看全部成员」。
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         ChatAvatar(
