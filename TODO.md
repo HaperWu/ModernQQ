@@ -1,6 +1,20 @@
 # TODO
 
 ## 正在进行
+- [x] **发布 v0.1.3** ✅ 2026-12-05 17:09 完成
+  - 版本：`versionCode 4` / `versionName 0.1.3`（`app/build.gradle.kts:84-85`）+ `module.prop` `version=0.1.3`/`versionCode=4`
+  - 内容：联系人详情「语音通话 / 视频通话」直接拉起 QQ 原生通话 + 桥接 `launched` 判定修复
+  - 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` BUILD SUCCESSFUL in 1m 23s，产物 4,310,161 B
+  - 签名：`CN=HaperWu, OU=ModernQQ`，SHA-256 `6eb546da…f6c7c3`（正式签名）
+  - sha256：`3360bb3aea0d619573194e2847d4b315601580e3f7ae09f7cb9b37a655b6de9a`
+
+- [x] **联系人详情「语音通话 / 视频通话」接 QQ 原生通话** ✅ 2026-12-05 16:22 装机真机复验通过
+  - 起因：用户「联系人详情『打电话』直接调用QQ原生电话即可」——原来两个按钮都只弹「敬请期待」Toast
+  - `ContactDetailScreen.kt` 新增 `onStartCall: (Boolean) -> Unit` 走 `AppDataSources.callSource`；Material/Miuix 的 `onCall` 由 `() -> Unit` 改为 `(Boolean) -> Unit`，语音传 `true`、视频传 `false`
+  - 桥接修复（`QqBridge.kt`）：`ChatActivityUtils.h0` 在 QQ 9.2.55 上拉起了 AVActivity 却返回 `false` → 新增 `awaitCallUiLaunch()` 用 `Application.registerActivityLifecycleCallbacks` 记录的最近 resume 类名兜底，`launched = ok || awaitCallUiLaunch()`
+  - 真机：语音 → `com.tencent.av.ui.AVActivity`「正在呼叫 HaHa」✅；视频 → AVActivity + 摄像头画面 ✅；日志 `raw=false launched=true`；挂断正常回详情页，无 FATAL
+  - 试错（勿重犯）：`ActivityThread.mActivities` 反射被新版 Android 隐藏 API 限制挡住，判不出 AV 界面，必须用公开 lifecycle 回调
+
 - [x] **发布 v0.1.2** ✅ 2026-12-05 15:32 完成
   - 版本：`versionCode 3` / `versionName 0.1.2`（`app/build.gradle.kts:84-85`）+ `module.prop` `version=0.1.2`/`versionCode=3`（此前滞后于 build.gradle）
   - 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` BUILD SUCCESSFUL in 1m 27s，产物 4,308,693 B

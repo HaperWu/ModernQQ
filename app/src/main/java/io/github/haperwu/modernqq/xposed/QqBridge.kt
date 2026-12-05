@@ -15972,8 +15972,58 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * h0/i0 的布尔返回值不可靠：实测 QQ 9.2.55 里通话界面已经拉起（`com.tencent.av.ui.AVActivity`
+     * 显示「正在呼叫」）但方法仍返回 false。用「宿主最近 resume 的 Activity 是不是 AV 界面」兜底。
+     *
+     * 不用 `ActivityThread.mActivities` 反射：新版 Android 的隐藏 API 限制会直接抛异常。
+     * 改用公开 API `Application.registerActivityLifecycleCallbacks`（宿主进程内与 AVActivity 同进程）。
+     */
+    private val lastResumedActivityName = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    private val callTrackerInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun ensureCallActivityTracker() {
+        if (callTrackerInstalled.get()) return
+        val app = runCatching { appContext() as? android.app.Application }.getOrNull() ?: return
+        if (!callTrackerInstalled.compareAndSet(false, true)) return
+        runCatching {
+            app.registerActivityLifecycleCallbacks(
+                object : android.app.Application.ActivityLifecycleCallbacks {
+                    override fun onActivityResumed(activity: Activity) {
+                        lastResumedActivityName.set(activity.javaClass.name)
+                    }
+
+                    override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) = Unit
+                    override fun onActivityStarted(activity: Activity) = Unit
+                    override fun onActivityPaused(activity: Activity) = Unit
+                    override fun onActivityStopped(activity: Activity) = Unit
+                    override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) = Unit
+                    override fun onActivityDestroyed(activity: Activity) = Unit
+                },
+            )
+        }.onFailure {
+            callTrackerInstalled.set(false)
+            Log.w(TAG, "call: activity tracker register failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
+    /** 当前前台是不是 QQ 的 AV（音视频通话）界面。 */
+    private fun callUiLaunched(): Boolean =
+        lastResumedActivityName.get()?.startsWith("com.tencent.av.") == true
+
+    /** 拉起通话后最多等 [timeoutMs]，用于确认 QQ 是否真的把 AV 界面带起来了。 */
+    private fun awaitCallUiLaunch(timeoutMs: Long = 1200L): Boolean {
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMs
+        while (android.os.SystemClock.uptimeMillis() < deadline) {
+            if (callUiLaunched()) return true
+            runCatching { Thread.sleep(80L) }
+        }
+        return callUiLaunched()
+    }
+
     private fun startCallInternal(chatId: String, video: Boolean): Boolean {
         if (!isHost) return false
+        ensureCallActivityTracker()
         val op = if (video) "video" else "voice"
         val started = android.os.SystemClock.uptimeMillis()
         return try {
@@ -16033,14 +16083,17 @@ internal object QqBridge {
                     "from_internal",
                     map,
                 ) as? Boolean) == true
+                // h0 返回 false 但 AV 界面已起来（实测 QQ 9.2.55）：以真实界面为准。
+                val launched = ok || awaitCallUiLaunch()
                 Log.i(
                     TAG,
                     "call: $op chat=$chatId uinType=$uinType peerUin=$peerUin " +
                         "peerUid=${peerUid.take(12)} group=$isGroup title=${peerNick.take(20)} " +
-                        "activity=${activity?.javaClass?.simpleName} impl=ChatActivityUtils.h0 ok=$ok " +
+                        "activity=${activity?.javaClass?.simpleName} impl=ChatActivityUtils.h0 " +
+                        "raw=$ok launched=$launched " +
                         "elapsedMs=${android.os.SystemClock.uptimeMillis() - started}",
                 )
-                return ok
+                return launched
             }
             val i0 = findChatActivityUtilsCallMethod(cl, 15)
             if (i0 != null) {
@@ -16064,13 +16117,15 @@ internal object QqBridge {
                     permissionId,
                     permissionScene,
                 ) as? Boolean) == true
+                val launched = ok || awaitCallUiLaunch()
                 Log.i(
                     TAG,
                     "call: $op chat=$chatId uinType=$uinType peerUin=$peerUin " +
-                        "activity=${activity?.javaClass?.simpleName} impl=ChatActivityUtils.i0 ok=$ok " +
+                        "activity=${activity?.javaClass?.simpleName} impl=ChatActivityUtils.i0 " +
+                        "raw=$ok launched=$launched " +
                         "elapsedMs=${android.os.SystemClock.uptimeMillis() - started}",
                 )
-                return ok
+                return launched
             }
             Log.w(
                 TAG,

@@ -15,9 +15,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
@@ -39,6 +41,7 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.screen.chat.GroupMemberRole
 import io.github.haperwu.modernqq.ui.screen.chat.canOperateMember
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -59,6 +62,8 @@ fun ContactDetailScreen(
     uin: String = "",
 ) {
     val navigator = LocalNavigator.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val liveSource = AppDataSources.contactSource
     // DataLine 设备会话（我的手机/电脑/平板）没有真实 QQ 资料：直接合成设备资料页。
     val dataLineKind = remember(uid) { DataLine.kindOf(uid) }
@@ -257,6 +262,33 @@ fun ContactDetailScreen(
             ),
         )
     }
+    // 语音/视频通话：直接拉起 QQ 原版通话界面（bridge CallSource），不自写通话页/权限逻辑。
+    // 独立 App（无 callSource）提示仅宿主可用；拉起失败 Toast「无法发起通话」。
+    val onStartCall: (Boolean) -> Unit = { voice ->
+        scope.launch {
+            val source = AppDataSources.callSource
+            if (source == null) {
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_call_host_only),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (voice) source.startVoiceCall(targetChatId) else source.startVideoCall(targetChatId)
+                    }.getOrDefault(false)
+                }
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.chat_call_failed),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
     val onProfileRefresh: () -> Unit = { refreshTick += 1 }
     // 仅「聊天头像入口且资料还没拿到」时显示局部 loading/失败态；拿到后（甚至刷新中）继续显示旧数据。
     val showProfilePlaceholders = isChatProfile && profile == null
@@ -275,6 +307,7 @@ fun ContactDetailScreen(
             isProfileLoadFailed = profileLoadFailed,
             onRetryProfile = { refreshTick += 1 },
             onAddFriend = onAddFriend,
+            onStartCall = onStartCall,
             manageRole = myRole,
             manageTarget = targetMember,
             manageChatId = groupChatId,
@@ -298,6 +331,7 @@ fun ContactDetailScreen(
             isProfileLoadFailed = profileLoadFailed,
             onRetryProfile = { refreshTick += 1 },
             onAddFriend = onAddFriend,
+            onStartCall = onStartCall,
             manageRole = myRole,
             manageTarget = targetMember,
             manageChatId = groupChatId,
