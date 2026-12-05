@@ -1,0 +1,360 @@
+# 项目交接
+
+## 更新时间
+2026-12-05 14:15（Asia/Shanghai）
+
+## 项目目标
+用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
+APK 双形态：装进 QQ 进程 = **LSPosed 模块**（数据来自 QQ 内核 / QRoute）；独立安装 = 普通演示 App（`AppDataSources` 全为 null，走示例数据，不能崩）。
+
+- 模块名 / 应用名：**ModernQQ**
+- `applicationId` / `namespace`：`io.github.haperwu.modernqq`
+- 上游参考（只读克隆，未入库）：`Material3TIM/`（https://github.com/linx3141/Material3Tim ，GPL-3.0）
+- 本仓库：https://github.com/HaperWu/ModernQQ
+- 发布仓库：https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq
+
+## 当前阶段
+**0.1.1 已发版（`versionCode 2`），真机可跑通主链路**，正在收尾细节适配。
+
+- 已完成：骨架改名、宿主层 QQ 适配、数据桥（最近会话 / 消息 / 联系人 / 自己资料）、头像（含 CDN 兜底）、两套 UI 编译通过、签名、GitHub + Xposed 模块仓库发布。
+- **真机验收已完成（2026-12-05 14:00–14:15，设备 `3B157N001GB00000`，宿主 QQ 9.2.55 (12840)，模块 0.1.1 (2)）**：
+  - 消息列表：7 条会话 6 条有头像，日志 `loadRecentChats: 7 conversations, avatars=6, c2cAvatars=5/6, groupAvatars=1/1`。唯一占位「QQ用户(0)」（我的关联QQ账号）本机无真实头像，属预期。
+  - 联系人：3/3 全部有头像（`loadContacts: 3 friends, avatars=3`）。
+  - 我的：自己头像（qlogo CDN）正常。
+  - 群聊：群头像正常；群成员 1533 人列表里 `,,`（QQ 3753519061）与 `Clark` 无头像，经用户确认为对方本身就没有头像（Clark 是文字头像），非缺陷。
+  - 表情面板：默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染；`sysFace: loadSystemFaces count=166 withImage=155`；插入输入框 → 删除均正常。
+- 未做：QQ 通知栏消息接入、部分二级页仍是示例数据（我的收藏 / 我的文件 / 钱包 / 服务 / 表情包）、群管理部分能力降级。
+- **新发现（表情包 tab 空列表）**：`emoji: stickerPacks count=0 raw=0 withCover=0 first=[]`，`emoji: favorites loaded count=0 withPath=0 raw=0`。原生 QQ 同机对照：原生表情面板「最近使用 / 超级表情」有内容，但原生表情包 tab 的封面格也是空的（只有 1 个绿色仙人掌图标 + 空灰格），底部「收藏」页同样无内容 → **本机未安装任何表情包/未收藏表情**，桥接返回 0 与宿主一致，不是桥接缺陷。
+
+## 技术栈
+
+| 项 | 版本 / 值 |
+|---|---|
+| Kotlin | 2.4.21 |
+| AGP | 9.4.1 |
+| Gradle | 9.7.1（`gradle/wrapper/gradle-wrapper.properties` 用腾讯镜像 `https://mirrors.cloud.tencent.com/gradle/gradle-9.7.1-bin.zip`） |
+| JDK | 21（`gradle.properties` 里 `org.gradle.java.home=/home/haper/jdk/jdk-21.0.13.1+2`，系统只有 JRE 25 无 javac） |
+| Android SDK | `/home/haper/android-sdk`（`local.properties` 的 `sdk.dir`） |
+| compileSdk / targetSdk | 37（`build.gradle.kts` 根 ext：`androidCompileSdkVersion=37`、`androidCompileSdkVersionMinor=2`） |
+| minSdk | 26 |
+| buildTools | 37.0.0（SDK 只装了 37.2 platform，**不要改成 37.2.0**，会找不到） |
+| Compose | BOM 2026.11.01 |
+| Miuix | 0.9.5-beta03（`miuix-ui/icons/nav/preference/blur/glass/glass-icons`） |
+| MaterialKolor | 6.0.0（`material-kolor-core` + `material-kolor-material3`，**不要用聚合 artifact `material-kolor`，6.0 不再发布**） |
+| Xposed | `io.github.libxposed:api:102.0.0`（compileOnly）、`annotation:1.0.0`（compileOnly）、**`service:102.0.0`（必须 implementation，见 DECISIONS 决策 2）** |
+| 签名 | `/home/haper/.keys/modernqq-release.jks`，证书 SHA-256 `6eb546daf2edb839e8c9e5b5d539b944278a419598b629faab4904f31ff6c7c3` |
+
+## 目录结构
+
+```
+ModernQQ/                                  # 仓库根 = Gradle 根工程
+├── app/
+│   ├── build.gradle.kts                   # 版本号、签名、R8、dependencies（libxposed 三件套在此）
+│   ├── proguard-rules.pro                 # keep xposed.** 与 io.github.libxposed.**
+│   └── src/main/
+│       ├── AndroidManifest.xml            # xposedmodule / queries(com.tencent.mobileqq) / 两套主题
+│       ├── java/io/github/haperwu/modernqq/
+│       │   ├── ModernQQApplication.kt     # 独立 App 形态入口
+│       │   ├── MainActivity.kt            # 独立 App 形态 Activity（Theme.ModernQQ.Starting）
+│       │   ├── xposed/                    # ★ 宿主侧（模块形态）
+│       │   ├── data/{model,source,repository}/
+│       │   ├── ui/{component,screen,navigation3,theme,viewmodel,util}/
+│       │   └── ui/ModernQQRoot.kt         # 导航入口，按 UiMode 分发
+│       └── res/                           # strings.xml 429 条 + 9 个分文件、图标 XML
+├── docs/
+│   ├── QQ适配.md                          # ★ QQ vs TIM 差异表 + 适配策略 + 升级检查清单 + LSPosed 排障
+│   ├── CHANGELOG-legacy.md                # 上游 130KB README 存档
+│   ├── at-sheet-predictive-back.md
+│   └── screenshots/                       # 被 .gitignore 排除（防真实聊天数据泄露）
+├── tools/
+│   ├── rename_to_modernqq.py              # 上游 → ModernQQ 的批量改名脚本（已跑完，留档）
+│   ├── lspd_enable.py                     # 直接改 LSPosed modules_config.db（无管理器 APK 时唯一办法）
+│   ├── install_and_enable.sh              # 构建产物 → 安装 → 注册作用域 → 重启
+│   └── gen_launcher_text_icon.py          # 图标文字轮廓生成（fonttools + Google Sans Flex）
+├── Material3TIM/                          # 上游只读克隆，.gitignore 已排除
+├── AGENTS.md / HANDOFF.md / TODO.md / DECISIONS.md / README.md
+└── gradle/libs.versions.toml              # 全部依赖版本
+```
+
+规模：208 个 `.kt` 文件 / 78,433 行；`res/values/strings.xml` 429 条 `string`。
+
+## 关键文件及作用
+
+### 宿主侧（`app/src/main/java/io/github/haperwu/modernqq/xposed/`）
+
+| 文件 | 行数 | 作用 |
+|---|---|---|
+| `ModernQQModule.kt` | 194 | libxposed 入口。`onModuleLoaded` 记录进程名（`:66 currentProcessName()` 读 `/proc/self/cmdline` 兜底）；`onPackageReady` 过滤非主进程（`:168-171`）；`logHostVersion`（`:121`）打 `host com.tencent.mobileqq 9.2.55 (12840)` |
+| `QqUiHook.kt` | 377 | Activity 生命周期 hook + 登录守卫。`MAIN_ACTIVITY = "com.tencent.mobileqq.activity.SplashActivity"`；`isHostLoggedIn()`（`:48`，读 `peekAppRuntime().getCurrentUid()/getCurrentUin()`）；`onActivityEvent`（`:324`）；未登录时 `scheduleLoginRetry`（1s × 180 次） |
+| `UiHost.kt` | 501 | 在宿主 decorView 顶层挂全屏 `ComposeView`，**不清空宿主 content**（避免宿主 NPE）；`ensureHosted` 是全仓唯一挂载点；提供「切回原生 QQ 界面」按钮 |
+| `QqBridge.kt` | **22,722** | ★ 宿主反射桥，约 730 个方法。所有数据能力的唯一实现 |
+| `QqCompat.kt` | 539 | ★ QQ 版本兼容层（日志前缀 `qqcompat:`）：`recentContacts()` 三级回退、`nativeAvatarService()` 三档回退、`capabilityReport()`、`findClassOrNull()` |
+| `HostPaths.kt` | 56 | ★ QQ 路径常量唯一出口：`PACKAGE`、`FILE_PROVIDER` / `FILE_PROVIDER_EXTERNAL` / `FILE_PROVIDER_AUTHORITIES`、`externalDataDir()`、`headCacheDirs()`、`shortVideoDirs()`、`HOST_PREFS="modernqq_host"` |
+| `ModuleContext.kt` | 51 | 指向模块 APK 资源的 Context；`getTheme()` 必须 `applyStyle(android.R.style.Theme_DeviceDefault, true)`（空主题会让长按放大镜 `Bitmap.createBitmap(0,0)` 崩） |
+| `ModuleResources.kt` | 220 | 模块 APK 资源加载 |
+| `HostSettingsPrefs.kt` | 151 | 宿主侧偏好读写（remote prefs `settings`） |
+| `HostOwners.kt` | 232 | 宿主对象持有/释放 |
+
+### 数据层
+
+| 文件 | 作用 |
+|---|---|
+| `data/source/AppDataSources.kt`（628 行） | 15 个接口（`ChatSource` / `MessageSource` / `ContactSource` / `ProfileSource` / `EmojiSource` / `SearchSource` / `GroupFileSource` / `ChatSettingSource` / `FriendManageSource` / `AddFriendSource` / `GroupCreateSource` / `GroupManageSource` / `QrActionSource` / `CallSource` / `NativeUiSource` 等），默认实现全部安全返回 null/false。UI **只**从这里取数 |
+| `data/source/LiveEvents.kt` | `messageEvents` / `dataUpdates`，局部刷新，不整页重载 |
+| `data/repository/ChatRepository.kt` | 示例数据（`sampleProfile` 的 `name = "Haper"`，会话 `ModernQQ 项目组` 等） |
+| `data/repository/ContentRepository.kt` | 收藏 / 文件 / 服务 / 公众号示例数据 |
+
+### UI 层
+
+| 路径 | 作用 |
+|---|---|
+| `ui/ModernQQRoot.kt`（389 行） | `NavDisplay` 路由注册 + `UiMode` 分发（Material / Miuix 两套） |
+| `ui/navigation3/Routes.kt` | 全部 Route 定义（`Main` / `Settings` / `ColorPalette` / `About` / `ChatDetail` / `GroupAssistant` …） |
+| `ui/screen/chat/ChatEmojiPanel.kt` | 表情面板。**默认 tab 在 `:343`（M3E）与 `:1121`（Miuix）** |
+| `ui/screen/profile/ProfileMaterial.kt` / `ProfileMiuix.kt` | 我的页面入口（编辑资料 → 收藏/文件/钱包/服务 → 设置 → 关于 → 进入原生 QQ） |
+| `ui/screen/about/AboutMaterial.kt` / `AboutMiuix.kt` | 关于页（只剩 GitHub 一个外链） |
+| `ui/component/material/*`、`ui/component/miuix/*` | 两套组件（`SearchAppBar` / `ExpressiveAlertDialog` / `ExpressiveMenu` / `SuperSearchBar` / `OverlayDialog` 等） |
+
+### 资源与元数据
+
+| 路径 | 作用 |
+|---|---|
+| `app/src/main/resources/META-INF/xposed/scope.list` | `com.tencent.mobileqq` |
+| `app/src/main/resources/META-INF/xposed/java_init.list` | `io.github.haiperwu…` 实为 `io.github.haperwu.modernqq.xposed.ModernQQModule` |
+| `app/src/main/resources/META-INF/xposed/module.prop` | `minApiVersion=101` / `targetApiVersion=101` / `staticScope=true`。**注意：`version=0.1.0` / `versionCode=1` 已滞后，见 TODO** |
+| `app/src/main/res/drawable/ic_launcher_{foreground,monochrome,splash}.xml` | 图标（两行文字 M3 / QQ，由 `tools/gen_launcher_text_icon.py` 生成） |
+
+## 已完成功能及对应文件
+
+| 功能 | 实现位置 | 状态 |
+|---|---|---|
+| 模块加载 + 主进程过滤 | `ModernQQModule.kt:168-171`、`QqUiHook.kt` | ✅ 真机验证 |
+| 全屏 Compose 接管（不清空宿主） | `UiHost.kt:ensureHosted` | ✅ `uiautomator dump` 见 `ComposeView` 全屏 |
+| 登录守卫（未登录不挂载） | `QqUiHook.kt:48 isHostLoggedIn` | ✅ |
+| 最近会话列表 | `QqBridge.loadRecentChats():3332` → `QqCompat.recentContacts()` | ✅ 6 条会话，L1 `getRecentContactListSync` 命中 |
+| 消息列表 / 发送文本 | `QqBridge`（`registerMsgListenerIfReady():2633` + `IKernelMsgService`） | ✅ 真机可收发 |
+| 联系人 | `QqBridge.loadContacts():7514` | ✅ 3 个好友 |
+| 自己资料 | `ensureServices():2214` 里 profile/uin 解析 | ✅ `self profile loaded: 2445076301` |
+| **头像（单聊/群/联系人/自己）** | `avatarPath():2370`、`avatarCdnPath():2307`、`chatAvatarPath():2577`、`userAvatarPath():2562`、`memberAvatarPath():2610`、`selfAvatarPath():2602` | 🔶 代码完成，日志 `avatars=5 / 4-5 单聊 / 1-1 群`，待目视确认 |
+| 群头像下载 | `ensureGroupAvatar():11384`、`scheduleGroupAvatarDownload():11418`（已改用 `nativeAvatarService`） | 🔶 同上 |
+| 表情面板（默认「表情」页） | `ChatEmojiPanel.kt:343`、`:1121` | ✅ 代码完成，待目视确认 |
+| 两套 UI（M3E + Miuix）同步 | `ui/screen/**/xxxMaterial.kt` + `xxxMiuix.kt` | ✅ 编译通过 |
+| 独立 App 形态（示例数据） | `MainActivity.kt` + `data/repository/*` | ✅ 可装可跑，`sampleProfile.name = "Haper"` |
+| 签名 release | `app/build.gradle.kts` `signingConfigs.release` + `~/.gradle/gradle.properties` | ✅ 证书已上机 |
+| 发版（GitHub + Xposed 仓库） | 见「安装/运行/测试/构建命令」 | ✅ `2-0.1.1` |
+| 关于页（仅 GitHub 外链） | `AboutMaterial.kt` / `AboutMiuix.kt` | ✅ Telegram 已移除 |
+| 我的页（无「支持开发」） | `ProfileMaterial.kt` / `ProfileMiuix.kt` | ✅ |
+
+## 进行中/未完成功能
+
+1. **头像目视验收**：`a17f162` 已装机，等用户点开「消息 / 群聊 / 联系人 / 我的」。日志已证明 4/5 单聊 + 1/1 群解析成功，但**截图未取到**（设备锁屏，`screencap` 全黑）。
+2. **1 个单聊头像缺失**（`c2cAvatars=4/5`）：怀疑是服务号/机器人会话，`peerUin` 为 0 且 `uinForUid()` 映射不到，CDN 兜底拿不到 uin。需要补「按 uid 查 uin 失败时的兜底」（如 `ProfileService` 兜底或跳过）。
+3. **群管理部分降级**：`com.tencent.qqnt.troop.h` 是接口且唯一方法 `b(III)V` 与期望回调形状不符 → 踢人/管理员等走不到内核。
+4. **仍依赖混淆名的点**：`QqBridge.kt:2948`（`name=="m" && parameterCount==2`）、`:3494`（`name=="o" && parameterCount==5`）。
+5. **二级页仍示例数据**：我的收藏 / 我的文件 / 钱包 / 服务 / 标签 / 公众号 / 表情包。
+6. **通知栏消息**未接（已读回执不做）。
+7. **Xposed 模块仓库 Description 仍为空** —— 不填就不会出现在 modules.lsposed.org 与 LSPosed 管理器列表（由用户在浏览器手动填 `ModernQQ`）。
+8. `module.prop` 的 `version=0.1.0` / `versionCode=1` 滞后于 `build.gradle.kts` 的 `0.1.1` / `2`。
+
+## 核心数据结构、接口、API、数据库表
+
+### 桥接调用的 QQ 内核 API（QQ 9.2.55 / 9.3.75 dexdump 实测）
+
+```
+mqq.app.MobileQQ.sMobileQQ            → peekAppRuntime()
+android.app.AppRuntime.getRuntimeService(IKernelService, "") → KernelServiceImpl
+IKernelService.getRecentContactService() → IKernelRecentContactService（CppProxy）
+   ├ getRecentContactListSync()             : CompleteRecentContactInfo
+   ├ getRecentContactListSyncLimit(int)     : CompleteRecentContactInfo
+   ├ getRecentContactInfos(cb)              : void，cb=IKernelRecentGetContactCallback
+   │     onResult(int code, String msg, ArrayList<RecentContactInfo>)
+   └ （9.2.55 上前两者 errCode=1 "msg service is nullptr"，只有回调那条可用）
+IKernelService.getMsgService()       → IKernelMsgService
+IKernelService.getBuddyService()     → IKernelBuddyService
+IKernelService.getProfileService()   → IKernelProfileService
+IKernelService.getAvatarService()    → Lcom/tencent/qqnt/kernel/api/h;   ← 混淆接口，只有两个方法
+   ├ getAvatarPath(String uid, AvatarSize size)      : String
+   └ getGroupAvatarPath(long groupUin, AvatarSize)   : String
+IKernelService.getWrapperSession()   → IQQNTWrapperSession
+IQQNTWrapperSession.getAvatarService() → IKernelAvatarService（★真正的原生头像服务）
+   ├ getAvatarPath(String, AvatarSize) / getAvatarPathByUin(long, AvatarSize)
+   ├ getAvatarPaths(ArrayList, AvatarSize) / getGroupAvatarPath(long, AvatarSize)
+   ├ getConfGroupAvatarPath(long) / getGroupPortraitPath(long, int, AvatarSize)
+   ├ forceDownloadAvatar(String, AvatarSize, IOperateCallback)
+   ├ forceDownloadAvatarByUin(long, AvatarSize, IOperateCallback)
+   ├ forceDownloadGroupAvatar(long, AvatarSize, IOperateCallback)
+   └ addAvatarListener(IKernelAvatarListener) / removeAvatarListener(long)
+com.tencent.qqnt.kernel.nativeinterface.AvatarSize   枚举只有 SMALL / BIG
+```
+
+**头像关键语义**：`getAvatarPath*` **只返回已落盘缓存**，从不触发下载；下载必须靠 `forceDownloadAvatar*`。
+QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远为空 → 必须自己触发下载或走 CDN。
+
+### 桥接对外接口（`data/source/AppDataSources.kt`，15 个接口 / 105 函数）
+
+适配器实现集中在 `QqBridge.kt` 末尾（约 `:22300` 之后），形如 `override fun loadContacts(): List<ContactItem>? = QqBridge.loadContacts()`。
+宿主注册在 `UiHost`。UI 侧只认接口，接口默认实现返回 null/false，所以独立 App 形态不会崩。
+
+### 数据库 / 配置文件
+
+| 路径 | 说明 |
+|---|---|
+| `/data/adb/lspd/config/modules_config.db` | LSPosed 配置（设备侧）。表：`modules(module_pkg_name, apk_path)`、`modules_state(module_pkg_name, user_id, enabled, scope_request_blocked)`、`scope(module_pkg_name, app_pkg_name, user_id)`、`module_configs`、`app_configs`、`lspd_configs`。`modules` 行由 LSPosed 的 PMS hook 在安装时自动写；`apk_path` **每次重装都变** |
+| 宿主共享偏好 `modernqq_host` | 见 `HostPaths.HOST_PREFS` |
+| 模块 remote prefs `settings` | 模块自身设置 |
+
+### 头像缓存（本项目新增）
+
+```
+/data/data/com.tencent.mobileqq/cache/modernqq_avatar/<md5(url)>.png
+```
+由 `QqBridge.avatarCdnPath():2307` 写入，URL 规则：
+- 单聊 `https://q1.qlogo.cn/g?b=qq&nk=<uin>&s=640`
+- 群 `https://p.qlogo.cn/gh/<groupCode>/<groupCode>/640`
+
+## 关键架构决策及原因
+详见 `DECISIONS.md`。摘要：
+
+1. **在仓库根做干净 fork，`Material3TIM/` 只读保留** —— 避免改名污染上游，必要时能 diff。
+2. **必须 `implementation("io.github.libxposed:service:102.0.0")`** —— 缺它就完全不加载（清单缺 `XposedProvider`）。
+3. **头像走 `wrapperSession.getAvatarService()` + CDN 兜底** —— QQ 的 wrapper 没有 `getService()`，且内核只认已落盘缓存。
+4. **`QqCompat` 分层回退（L1 公共接口 → L2 签名泛扫 → L3 null）** —— 按混淆名猜（`name=="a"`）在 QQ 上必然踩空。
+5. **`HostPaths` 收口所有宿主路径/authorities 常量** —— 换 QQ 版本只改一个文件。
+6. **不改协议层，不做自动化点按测试** —— 功能验收由用户点，用 logcat / 截图取证。
+
+## 已知 bug、坑、失败尝试
+
+### 踩过的坑（已验证，别再重复）
+
+1. **模块装了完全不加载**：只 `compileOnly("io.github.libxposed:api")` 会静默丢弃。必须有 `service` 依赖带出的 `<provider io.github.libxposed.service.XposedProvider authorities="<applicationId>.XposedService">`。验证：`aapt2 dump xmltree --file AndroidManifest.xml <apk> | grep XposedProvider`。
+2. **`am start` 起 QQ 拿不到注入**：OPPO AppQuickStart 预热进程绕过 Zygisk。必须让用户从桌面点开。（但 `am force-stop` 后 `am start` 在多数情况下可用，实测 13:36 那次成功。）
+3. **`adb logcat -d -s ModernQQ:*` 返回 0 行**：该设备 `-s` 与 `-d` 组合不可靠，用 `grep -a ModernQQ`。日志缓冲小，必要时 `adb shell su -c "logcat -G 16M"`。
+4. **`adb logcat -c` 报 `failed to clear the 'main,system,crash,kernel' logs.`**：不影响 `-d`。
+5. **正则批量改名会吃掉包名后缀**：`(?<![\w])material3tim(?![\w])` 把 `com.material3tim` 变成 `com.modernqq`（`.` 不是词字符），必须补一遍 `com.modernqq → io.github.haperwu.modernqq`。
+6. **换签名后不能覆盖安装**：`INSTALL_FAILED_UPDATE_INCOMPATIBLE`，先 `adb uninstall io.github.haperwu.modernqq`。
+7. **`git push` 到 github.com 极不稳定**：`Failed to connect ... after 132580 ms`。可用参数见「常用命令」。
+8. **dex 里 `grep -qx` 精确匹配会假阴性**：用宽松 `grep`（教训来源：一度误判 `SplashActivity` 不存在）。
+9. **Qt/Kotlin 混淆名会变**：`api.impl.c` / `api.h` 这类单字母类名只能当「当前版本事实」，升级 QQ 必须重跑 `dexdump`。
+10. **`insert or replace` 不清孤儿行**：python sqlite 默认 `foreign_keys=OFF`，改 db 后会留 `modules_state` / `scope` 孤儿，需手动删。
+11. **`adb shell su -c 'grep -a xxx $L'` 变量会被主机展开**：外层单引号 + 转义。
+
+### 当前已知 bug
+
+- 1 个单聊会话无头像（`c2cAvatars=4/5`，疑似 uin 映射失败）。
+- 群管理部分能力降级（`troop.h` 接口签名不符）。
+- `QqBridge.kt:2948`、`:3494` 仍按混淆名找方法。
+- `module.prop` 版本号滞后。
+- `docs/screenshots/` 被 `.gitignore` 排除，README 无截图。
+
+## 安装/运行/测试/构建命令
+
+### 环境准备（一次性）
+
+```bash
+# JDK 21（系统只有 JRE 25，无 javac）
+export JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2     # 已写入 gradle.properties 的 org.gradle.java.home
+# SDK 路径
+echo "sdk.dir=/home/haper/android-sdk" > local.properties
+```
+
+### 构建
+
+```bash
+cd /home/haper/Documents/deepseek-harness/ModernQQ
+./gradlew :app:assembleRelease --console=plain       # 约 1m10s
+./gradlew :app:compileDebugKotlin --console=plain    # 只查编译
+```
+
+产物：`app/build/outputs/apk/release/app-release.apk`
+
+### 安装 + 注册 + 重启（一键）
+
+```bash
+./tools/install_and_enable.sh                        # 默认序列号 3B157N001GB00000
+./tools/install_and_enable.sh <serial>
+```
+
+脚本 6 步：检查 APK → `adb install -r` → `pm path` 取真实路径 → 拉 `modules_config.db`(+wal+shm) → `tools/lspd_enable.py` 写 `modules` / `modules_state` / `scope` → 推回单文件 db、删 `-wal/-shm` → `adb reboot` 等 `sys.boot_completed=1`。
+
+### 快速迭代（不重启手机）
+
+```bash
+adb -s 3B157N001GB00000 install -r app/build/outputs/apk/release/app-release.apk
+# 重装后 apk_path 变了，必须同步 db（否则框架按旧路径打开失败）
+APK_PATH=$(adb -s 3B157N001GB00000 shell pm path io.github.haperwu.modernqq | head -1 | tr -d '\r' | sed 's/^package://')
+adb -s 3B157N001GB00000 shell su -c "cp /data/adb/lspd/config/modules_config.db /data/local/tmp/m.db"
+adb -s 3B157N001GB00000 pull /data/local/tmp/m.db /tmp/m.db
+python3 -c "import sqlite3;c=sqlite3.connect('/tmp/m.db');c.execute(\"update modules set apk_path=? where module_pkg_name='io.github.haperwu.modernqq'\",('$APK_PATH',));c.commit()"
+adb -s 3B157N001GB00000 push /tmp/m.db /data/local/tmp/m.db
+adb -s 3B157N001GB00000 shell su -c "cp /data/local/tmp/m.db /data/adb/lspd/config/modules_config.db && rm -f /data/adb/lspd/config/modules_config.db-wal /data/adb/lspd/config/modules_config.db-shm /data/local/tmp/m.db*"
+adb -s 3B157N001GB00000 shell am force-stop com.tencent.mobileqq
+# 然后让用户从桌面点开 QQ（不要用 am start）
+```
+
+### 运行 / 取证
+
+```bash
+# 模块日志（TAG 统一 ModernQQ）
+adb -s 3B157N001GB00000 logcat -d | grep -a ModernQQ | tail -40
+adb -s 3B157N001GB00000 logcat -d | grep -aE "qqcompat|avatars=|conversations|host "
+
+# LSPosed 侧日志
+adb -s 3B157N001GB00000 shell su -c 'L=$(ls -t /data/adb/lspd/log/modules_*.log | head -1); grep -a modernqq $L'
+
+# 挂载判定（根 FrameLayout 下是否有全屏 ComposeView）
+adb -s 3B157N001GB00000 shell uiautomator dump /sdcard/ui.xml
+adb -s 3B157N001GB00000 shell cat /sdcard/ui.xml | head -c 600
+
+# 截图
+adb -s 3B157N001GB00000 exec-out screencap -p > /tmp/shot.png
+```
+
+### 测试
+
+**没有自动化测试**。项目约定：不模拟点击/手势，功能由用户实际操作验收 + logcat/截图取证。
+
+### 发布
+
+```bash
+TOKEN=<github pat>
+# 源码
+git add -A && git commit -m "..."
+git -c http.postBuffer=52428800 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=300 \
+    push --force "https://x-access-token:$TOKEN@github.com/HaperWu/ModernQQ.git" main
+# 两个仓库各建 release（tag 必须 <versionCode>-<versionName>）
+# POST https://api.github.com/repos/{repo}/releases  {"tag_name":"2-0.1.1", ...}
+# 上传资产
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/vnd.android.package-archive" \
+  "https://uploads.github.com/repos/{repo}/releases/{id}/assets?name=ModernQQ-v0.1.1.apk" \
+  --data-binary @app/build/outputs/apk/release/app-release.apk
+```
+
+## 下一步最小任务（按优先级列 3 个）
+
+1. **头像收尾**：确认 4/5 的单聊是哪个会话；在 `QqBridge.memberAvatarPath():2610` / `chatAvatarPath():2577` 里给「`peerUin==0` 且 `uinForUid()` 返回 0」的会话补一条兜底（例如 `IKernelProfileService` 取 uin，或识别服务号跳过）。改动仅限 `QqBridge.kt` 头像段 + 一条 `avatarCdn:` 日志。
+2. **`module.prop` 版本对齐**：把 `version=0.1.0` / `versionCode=1` 改成与 `build.gradle.kts` 一致（0.1.1 / 2），避免 LSPosed 管理器显示旧版本号。文件：`app/src/main/resources/META-INF/xposed/module.prop`。
+3. **Xposed 仓库 Description**：用户在 https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/settings 填 `ModernQQ`（API 权限不足，只能网页填；不填不会出现在模块列表）。
+
+## 新 AI 开始前必读文件列表
+
+1. `AGENTS.md` —— 工作规则
+2. `HANDOFF.md`（本文件）
+3. `TODO.md` / `DECISIONS.md`
+4. `docs/QQ适配.md` —— QQ vs TIM 差异、升级检查清单、LSPosed 排障（**第 6 节尤其重要**）
+5. `app/build.gradle.kts` —— 版本、签名、libxposed 三件套依赖
+6. `app/src/main/java/io/github/haperwu/modernqq/xposed/QqCompat.kt` —— 兼容层怎么回退
+7. `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 的**头像段**（`:2300-2640`）与 `loadRecentChats():3332` —— 最能体现 QQ 与 TIM 的差异
+8. `app/src/main/java/io/github/haperwu/modernqq/data/source/AppDataSources.kt` —— UI 与宿主的数据契约
+9. `tools/install_and_enable.sh` + `tools/lspd_enable.py` —— 装机链路
+
+## 最近变更记录
+
+| 提交 | 内容 |
+|---|---|
+| `a17f162` | 0.1.1：头像补 CDN 兜底（`avatarCdnPath`）+ 群头像 `forceDownloadGroupAvatar` 改用 `nativeAvatarService` |
+| `928735b` | 0.1.1：`QqCompat.nativeAvatarService()` 走 `wrapperSession` 修头像链路；表情面板默认「表情」；版本 0.1.0→0.1.1 |
+| `1e342fe` | 0.1.0 首个公开提交（253 文件 / 82,703 行），含改名、宿主层、数据桥、品牌资源 |
+| `0097a5b` |  GitHub 侧 GPL-3.0 LICENSE 初始提交 |
+
+发布：`2-0.1.1`（两仓库均有 `ModernQQ-v0.1.1.apk`，4,308,493 B）。
