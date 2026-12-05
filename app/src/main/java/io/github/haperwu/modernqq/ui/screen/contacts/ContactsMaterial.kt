@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.SearchAppBar
 import io.github.haperwu.modernqq.ui.component.material.SegmentedItem
@@ -270,7 +271,8 @@ internal fun ContactListRowMaterial(contact: ContactItem, onClick: () -> Unit) {
                 seed = contact.avatarSeed,
                 size = 44.dp,
                 isOnline = contact.isOnline,
-                avatarPath = contact.avatarPath,
+                // 本机改过的对方头像优先（contact.id 是 tim_friend_xxx，按 uid 兜底也能命中）。
+                avatarPath = rememberContactAvatarPath(contact.id, contact.avatarPath),
             )
         },
         headlineContent = {

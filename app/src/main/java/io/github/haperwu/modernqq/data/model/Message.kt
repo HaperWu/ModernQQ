@@ -56,6 +56,17 @@ enum class ChatMessageType {
  * 一条聊天消息（示例数据）。
  * 第 1 步只做 UI，消息不落库、不发送。
  */
+/** 消息里的一个 `@某人`（来自 QQ TextElement 的 atType/atNtUid）。 */
+@Immutable
+data class ChatAt(
+    /** 文本里的显示片段，形如 `@昵称`（不含尾部空格）。 */
+    val display: String,
+    /** 被 @ 的人的内核 uid（`u_xxx`）；@全体成员时为空。 */
+    val uid: String = "",
+    /** atType：1=@全体成员，2=@某人。 */
+    val type: Int = 0,
+)
+
 @Immutable
 data class ChatMessage(
     val id: String,
@@ -65,6 +76,8 @@ data class ChatMessage(
     val isMe: Boolean = false,
     /** 这条消息是否 @ 了我（QQ NT MsgConstant.ATTYPEME=4；@全体不算） */
     val atMe: Boolean = false,
+    /** 这条消息里的所有 `@某人`（用于把文本里的 @ 片段着色 + 点击跳资料页）。 */
+    val atList: List<ChatAt> = emptyList(),
     val type: ChatMessageType = ChatMessageType.TEXT,
     val content: String = "",
     /** 气泡下方/时间分隔条上的时间文本 */

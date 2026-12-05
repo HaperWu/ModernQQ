@@ -51,7 +51,13 @@ fun ChatPager(
         onSearchStatusChange = viewModel::updateSearchStatus,
         onClearSearch = viewModel::clearSearch,
         onOpenChat = { chatId -> navigator.push(Route.ChatDetail(chatId)) },
-        onCreateGroup = { navigator.push(Route.CreateGroup) },
+        // 宿主形态优先拉 QQ 原生建群页（内核 createGroupV2 缺服务端 createFlag 配置，会回 code=2）；
+        // 独立 App 形态（无 hostPageSource）仍走自研选人页。
+        onCreateGroup = {
+            val launched = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
+                ?.openNativeCreateGroup() == true
+            if (!launched) navigator.push(Route.CreateGroup)
+        },
         onAddFriend = { navigator.push(Route.AddFriend) },
         onScan = { navigator.push(Route.ScanQr) },
         onSetPinned = { chat, pinned -> viewModel.setPinned(chat, pinned, onChatActionFailure) },

@@ -95,6 +95,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -104,7 +106,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -151,6 +152,7 @@ import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
+import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.model.ChatPart
@@ -1282,15 +1284,45 @@ private fun TextBubbleMiuix(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
         ) {
+            val navigator = LocalNavigator.current
+            val mentionScope = rememberCoroutineScope()
+            val mentionFailed = stringResource(R.string.chat_mention_open_failed)
+        var numberAction by remember { mutableStateOf<Pair<String, LinkSpanKind>?>(null) }
             Text(
                 // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
                 text = linkifyContent(
                     message.content,
                     if (message.isMe) content else colorScheme.primary,
+                    // 自己的气泡是 primary 底，@ 用 onPrimary 之外的浅蓝才看得清。
+                    mentionColor = if (message.isMe) {
+                        androidx.compose.ui.graphics.Color(0xFFBBDEFB)
+                    } else {
+                        colorScheme.primary
+                    },
+                    mentionDisplays = message.atList.map { it.display },
+                    onMention = { name ->
+                        openMentionProfile(
+                            context = context,
+                            navigator = navigator,
+                            scope = mentionScope,
+                            chatId = message.chatId,
+                            name = name,
+                            failedMessage = mentionFailed,
+                            uid = message.atList
+                                .firstOrNull { it.display.removePrefix("@").trim() == name }
+                                ?.uid
+                                .orEmpty(),
+                        )
+                    },
+                    numberColor = if (message.isMe) Color(0xFFBBDEFB) else MiuixTheme.colorScheme.primary,
+                    onNumber = { value, kind -> numberAction = value to kind },
                 ),
                 fontSize = 15.sp,
                 color = content,
             )
+            numberAction?.let { (value, kind) ->
+                NumberActionSheet(number = value, kind = kind) { numberAction = null }
+            }
         }
     }
 }
@@ -2780,6 +2812,11 @@ private fun ChatFloatingActionsMiuix(
  */
 @Composable
 private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
+    // 聊天信息页长按对方头像改的本机头像，这里也要跟着变。
+    val barContext = LocalContext.current
+    val contactAvatars by ContactAvatar.flow.collectAsState()
+    LaunchedEffect(Unit) { ContactAvatar.ensureLoaded(barContext) }
+    val barAvatarPath = contactAvatars[chat.id] ?: chat.avatarPath
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val barHeight = 64.dp
@@ -2798,7 +2835,7 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
                         size = 44.dp,
                         isOnline = chat.isOnline,
                         isGroup = chat.isGroup,
-                        avatarPath = chat.avatarPath,
+                        avatarPath = barAvatarPath,
                     )
                 }
             },
