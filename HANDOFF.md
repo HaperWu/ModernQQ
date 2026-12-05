@@ -1,7 +1,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-05 14:15（Asia/Shanghai）
+2026-12-05 14:37（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -352,9 +352,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 | 提交 | 内容 |
 |---|---|
+| `0e2a8c7` | 0.1.1：补齐交接文档（HANDOFF/TODO/DECISIONS/AGENTS-detail）；`module.prop` 版本号 0.1.0/1 → 0.1.1/2；重打 release 并替换两个仓库的 `ModernQQ-v0.1.1.apk` |
 | `a17f162` | 0.1.1：头像补 CDN 兜底（`avatarCdnPath`）+ 群头像 `forceDownloadGroupAvatar` 改用 `nativeAvatarService` |
 | `928735b` | 0.1.1：`QqCompat.nativeAvatarService()` 走 `wrapperSession` 修头像链路；表情面板默认「表情」；版本 0.1.0→0.1.1 |
 | `1e342fe` | 0.1.0 首个公开提交（253 文件 / 82,703 行），含改名、宿主层、数据桥、品牌资源 |
 | `0097a5b` |  GitHub 侧 GPL-3.0 LICENSE 初始提交 |
 
-发布：`2-0.1.1`（两仓库均有 `ModernQQ-v0.1.1.apk`，4,308,493 B）。
+发布：`2-0.1.1`（两仓库均有 `ModernQQ-v0.1.1.apk`，4,308,493 B，sha256 `d6d9da64…229c82`，APK 内 `module.prop` 已为 `0.1.1`/`2`）。
+
+**注意：设备上当前安装的仍是旧包**（sha256 `24061eab…52235`，APK 内 `module.prop` 还是 `0.1.0`/`1`），需要用新 APK 覆盖安装一次，LSPosed 管理器里才会显示 0.1.1。

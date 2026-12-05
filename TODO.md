@@ -8,11 +8,22 @@
   - 剩余占位（经用户确认均为对方本身无头像，不是缺陷）：「QQ用户(0)」= 我的关联QQ账号；群成员 `,,`（QQ 3753519061）、`Clark`（文字头像）
   - 截图存档：`docs/screenshots/2026-12-05-{msglist,contacts,profile,groupmembers}-ok.png`（该目录被 `.gitignore` 排除）
 - [x] **表情面板默认页验收** ✅ 2026-12-05 14:15 完成
-  - 默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染（`sysFace: loadSystemFaces count=166 withImage=155`）
+  - 默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染（`sysFace: loadSystemFaces count=16... withImage=155`）
   - 插入输入框、删除、切换「表情包」tab 均正常
   - 截图：`docs/screenshots/2026-12-05-emoji-default.png`
+- [x] **GitHub 发布 v0.1.1（含替换错误资产）** ✅ 2026-12-05 14:37 完成
+  - 提交 `0e2a8c7` 补齐交接文档 + `module.prop` 对齐 `0.1.1`/`2`，已 push 到 `origin/main`
+  - tag `2-0.1.1` 从 `928735b` 移到 `0e2a8c7`（`PATCH /git/refs/tags/2-0.1.1`，`git push` 到 github 会超时，别用）
+  - **原发布资产是坏的**：`ModernQQ-v0.1.1.apk`（sha256 `24061eab…`）里打包的 `module.prop` 仍是 `0.1.0`/`1`，LSPosed 会显示成旧版本
+  - 已重打 `./gradlew :app:assembleRelease --rerun-tasks`（BUILD SUCCESSFUL in 1m 22s），新包 sha256 `d6d9da64…229c82`，APK 内 `module.prop` 为 `0.1.1`/`2`
+  - 两个仓库的资产均已替换：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`
 
 ## 待办（按优先级）
+
+0. **设备覆盖安装新 APK**（最高优先，当前设备装的是坏包）
+   - 设备 `3B157N001GB00000` 上仍是 sha256 `24061eab…`，`module.prop` 为 `0.1.0`/`1`
+   - 命令：`./tools/install_and_enable.sh`（或 `adb -s 3B157N001GB00000 install -r app/build/outputs/apk/release/app-release.apk`）
+   - 装完在 LSPosed 管理器里确认显示 `0.1.1 (2)`，再重启 QQ 验证模块仍加载
 
 1. ~~**补最后 1 个单聊头像**~~ ✅ 无需修（2026-12-05 14:15 结案）
    - 原判断 `c2cAvatars=4/5` 是会话数统计口径差异；实机日志已变 `avatars=6, c2cAvatars=5/6`（7 条会话，含 1 个群）
@@ -21,6 +32,7 @@
 
 2. ~~**`module.prop` 版本号对齐**~~ ✅ 已完成
    - `app/src/main/resources/META-INF/xposed/module.prop` 已改为 `version=0.1.1` / `versionCode=2`，与 `app/build.gradle.kts:84-85` 一致
+   - ⚠️ 但 `module.prop` 只影响**新打的包**；旧 release 资产里打包的仍是 0.1.0，见上方「正在进行」第 3 项
 
 3. **Xposed 仓库 Description（只能用户在网页填）**
    - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/settings
