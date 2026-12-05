@@ -105,6 +105,7 @@ internal fun ContactDetailMaterial(
     isProfileLoadFailed: Boolean = false,
     onRetryProfile: () -> Unit = {},
     onAddFriend: () -> Unit = {},
+    onStartCall: (Boolean) -> Unit = {},
     manageRole: GroupMemberRole? = null,
     manageTarget: ChatMember? = null,
     manageChatId: String = "",
@@ -227,7 +228,7 @@ internal fun ContactDetailMaterial(
                 ContactDetailActionsMaterial(
                     isFriend = isFriend,
                     onSendMessage = onSendMessage,
-                    onCall = showComingSoon,
+                    onCall = onStartCall,
                     onAddFriend = onAddFriend,
                 )
             }
@@ -590,7 +591,7 @@ private fun ContactDetailHeaderMaterial(
 private fun ContactDetailActionsMaterial(
     isFriend: Boolean,
     onSendMessage: () -> Unit,
-    onCall: () -> Unit,
+    onCall: (Boolean) -> Unit,
     onAddFriend: () -> Unit,
 ) {
     if (!isFriend) {
@@ -623,7 +624,7 @@ private fun ContactDetailActionsMaterial(
             )
         }
         FilledTonalButton(
-            onClick = onCall,
+            onClick = { onCall(true) },
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
         ) {
@@ -633,7 +634,7 @@ private fun ContactDetailActionsMaterial(
             )
         }
         FilledTonalButton(
-            onClick = onCall,
+            onClick = { onCall(false) },
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
         ) {

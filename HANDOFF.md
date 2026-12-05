@@ -1,7 +1,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-05 15:32（Asia/Shanghai）
+2026-12-05 17:09（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -37,6 +37,14 @@ APK 双形态：装进 QQ 进程 = **LSPosed 模块**（数据来自 QQ 内核 /
   - `ui/screen/chat/ChatDetailMaterial.kt`：Material 顶栏原本**左对齐**且长名被截成「PenOSCrack 交…」，同步改。**踩了两个坑**：① 换 `CenterAlignedTopAppBar` 后长群名整组中心 570（右偏 30px），因为它把 title 放在扣除返回键宽度后的剩余区域居中；② 在 title 里放 `Modifier.fillMaxWidth()` 的 Box 仍偏 60px。**最终方案**：照抄 Miuix 策略——`TopAppBar(title = {})` 标题槽留空，外套 `Box`，再叠一层自绘 overlay `ChatTopBarTitleOverlayMaterial(chat, showAvatar)`：`fillMaxWidth().padding(top = statusBarTop).height(64.dp).padding(horizontal = 48.dp)` + `contentAlignment = Alignment.Center`，内部 `Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center)` 放 40.dp 头像 + `Spacer(8.dp)` + `ChatTopBarTitleMaterial(chat, modifier = Modifier.weight(1f, fill = false))`。`weight(fill = false)` 让短名按内容收缩、长名吃满剩余宽度被 `TextOverflow.Ellipsis` 截断。`ChatTopBarTitleMaterial` 新增 `modifier: Modifier = Modifier` 形参。需补 `import androidx.compose.foundation.layout.statusBars`（原文件没导，编译报 `Unresolved reference 'statusBars'`）。
   - 验证：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL in 3–4s；`./gradlew :app:assembleRelease` BUILD SUCCESSFUL in 1m 2s。
   - **真机复验通过（15:15–15:25）**：Miuix 单聊头像 `[381,150][513,282]` + 名字 `[537,180][699,251]` → 整组 381..699 中心 **540** ✅；Miuix 群聊整组中心同样 540 ✅。Material 群聊整组 `[174,156][906,258]` 中心 **540** ✅。截断验证：`wm size 480x2376` 压窄后长群名自动变「PenOSCrack…」不压按钮，验证完 `wm size reset` 恢复 1080x2376。logcat 无 FATAL。截图 `docs/screenshots/2026-12-05-chat-topbar-centered.png`。
+
+- **2026-12-05 16:23 小修：联系人详情「语音通话 / 视频通话」直接拉起 QQ 原生通话**（用户要求「联系人详情『打电话』直接调用QQ原生电话即可」）。
+  - 原来两套 UI 的 `ContactDetailActions*` 里两个通话按钮都接到 `showComingSoon`（Toast「敬请期待」），从未接线。
+  - `ui/screen/contacts/ContactDetailScreen.kt`：新增 `onStartCall: (Boolean) -> Unit`（`true` = 语音），走既有 `AppDataSources.callSource`（`QqCallSource` → `QqBridge.startVoiceCall/startVideoCall`）；无 `callSource`（独立 App）Toast `chat_call_host_only`，拉起失败 Toast `chat_call_failed`。补 `import androidx.compose.runtime.rememberCoroutineScope` / `androidx.compose.ui.platform.LocalContext` / `kotlinx.coroutines.launch`，函数头加 `val context = LocalContext.current` + `val scope = rememberCoroutineScope()`。
+  - `ui/screen/contacts/ContactDetailMaterial.kt` / `ContactDetailMiuix.kt`：顶层签名加 `onStartCall: (Boolean) -> Unit = {}`；`ContactDetailActionsMaterial` / `ContactDetailActionsMiuix` 的 `onCall: () -> Unit` 改为 `onCall: (Boolean) -> Unit`，语音按钮 `onClick = { onCall(true) }`、视频按钮 `onClick = { onCall(false) }`（原来是两个按钮共用同一个 lambda）。
+  - **桥接 bug 一并修好**（`xposed/QqBridge.kt`）：实测 QQ 9.2.55 里 `ChatActivityUtils.h0` 已经把 `com.tencent.av.ui.AVActivity` 拉起来（界面显示「正在呼叫 HaHa」）却仍返回 `false`，导致 UI 误弹「无法发起通话」。新增 `lastResumedActivityName` + `ensureCallActivityTracker()`（用公开 API `Application.registerActivityLifecycleCallbacks` 记录 `onActivityResumed` 的类名）、`callUiLaunched()`、`awaitCallUiLaunch(timeoutMs = 1200L)`；`startCallInternal` 开头调 `ensureCallActivityTracker()`，h0/i0 分支改为 `val launched = ok || awaitCallUiLaunch()` 并返回 `launched`，日志改为 `raw=$ok launched=$launched`。**踩坑**：先试 `ActivityThread.mActivities` 反射取当前 Activity，被新版 Android 隐藏 API 限制挡住直接失败（日志 `launched=false` 但界面确实起来了），换公开 lifecycle 回调才通过。
+  - 验证：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL in 9–10s；`./gradlew :app:assembleRelease` BUILD SUCCESSFUL in 1m 2s。
+  - **真机复验通过（16:16–16:22，QQ 9.2.55 / 模块 0.1.2 现场重装）**：联系人 HaHa（QQ 2909828061）→ 点「语音通话」`AM start` `com.tencent.av.ui.AVActivity`，界面「正在呼叫 HaHa」✅，日志 `call: voice chat=tim_1_u_nG02j6ZjCZtlOdY-PlKJGQ uinType=0 peerUin=2909828061 ... impl=ChatActivityUtils.h0 raw=false launched=true`；点「视频通话」同样拉起 AVActivity 且带摄像头画面 ✅，日志 `raw=false launched=true`；挂断后正常回到联系人详情页，logcat 无 FATAL。
 
 ## 技术栈
 

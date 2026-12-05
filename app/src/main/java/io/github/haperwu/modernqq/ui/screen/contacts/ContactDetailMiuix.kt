@@ -102,6 +102,7 @@ internal fun ContactDetailMiuix(
     isProfileLoadFailed: Boolean = false,
     onRetryProfile: () -> Unit = {},
     onAddFriend: () -> Unit = {},
+    onStartCall: (Boolean) -> Unit = {},
     manageRole: GroupMemberRole? = null,
     manageTarget: ChatMember? = null,
     manageChatId: String = "",
@@ -236,7 +237,7 @@ internal fun ContactDetailMiuix(
                     ContactDetailActionsMiuix(
                         isFriend = isFriend,
                         onSendMessage = onSendMessage,
-                        onCall = showComingSoon,
+                        onCall = onStartCall,
                         onAddFriend = onAddFriend,
                     )
                 }
@@ -548,7 +549,7 @@ private fun ContactDetailHeaderMiuix(
 private fun ContactDetailActionsMiuix(
     isFriend: Boolean,
     onSendMessage: () -> Unit,
-    onCall: () -> Unit,
+    onCall: (Boolean) -> Unit,
     onAddFriend: () -> Unit,
 ) {
     if (!isFriend) {
@@ -570,12 +571,12 @@ private fun ContactDetailActionsMiuix(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 text = stringResource(R.string.contact_audio_call),
-                onClick = onCall,
+                onClick = { onCall(true) },
                 modifier = Modifier.weight(1f),
             )
             TextButton(
                 text = stringResource(R.string.contact_video_call),
-                onClick = onCall,
+                onClick = { onCall(false) },
                 modifier = Modifier.weight(1f),
             )
         }
