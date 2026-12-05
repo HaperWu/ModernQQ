@@ -2238,11 +2238,11 @@ internal object QqBridge {
             avatarService = runCatching {
                 kernel.javaClass.getMethod("getAvatarService").invoke(kernel)
             }.getOrNull()
-            if (avatarService != null) {
-                nativeAvatarService = runCatching {
-                    avatarService!!.javaClass.getMethod("getService").invoke(avatarService)
-                }.getOrNull()
-            }
+        }
+        // QQ 上 getAvatarService() 返回的是只有两个方法的混淆接口，真正能触发下载的原生
+        // IKernelAvatarService 要从 wrapperSession 取；这条链路不通就会「有路径但不下载」。
+        if (nativeAvatarService == null) {
+            nativeAvatarService = QqCompat.nativeAvatarService(kernel, hostClassLoader())
         }
         registerMsgListenerIfReady()
         if (myUid == null || myUin == null) {
