@@ -5,6 +5,8 @@ import io.github.haperwu.modernqq.data.model.GroupAssistantData
 import io.github.haperwu.modernqq.data.model.GroupNotice
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.model.FileItem
+import io.github.haperwu.modernqq.data.model.StorageInfo
 import io.github.haperwu.modernqq.data.model.ChatMember
 import io.github.haperwu.modernqq.data.model.ContactDetail
 import io.github.haperwu.modernqq.data.model.ContactItem
@@ -361,6 +363,22 @@ interface SearchSource {
 }
 
 /** 收藏表情数据源：用户「添加到表情」收集的单张表情图片。 */
+/** 「换头像」上传：把本地图片路径交给宿主，由 QQ 自己完成上传。 */
+interface SelfAvatarSource {
+    /** 直接上传指定图片。@return true = 宿主已受理并上传成功。 */
+    fun setSelfAvatar(path: String): Boolean = false
+
+}
+
+/** 「跳宿主原生页面」：这些页面 QQ 自己就有，直接打开比我们重做一遍靠谱。 */
+interface HostPageSource {
+    /** 宿主原生「编辑资料」页（`FriendProfileMoreInfoActivity`）。@return true = 已拉起。 */
+    fun openNativeEditProfile(): Boolean = false
+
+    /** 宿主「QQ 钱包」页（`QPublicFragmentActivity` + `QWalletHomeFragment`）。@return true = 已拉起。 */
+    fun openNativeWallet(): Boolean = false
+}
+
 interface EmojiSource {
     /** 阻塞加载 QQ 超级表情列表；失败/宿主未就绪返回 null。必须在后台线程调用。 */
     fun loadSuperEmojis(): List<io.github.haperwu.modernqq.data.model.SuperEmojiItem>? = null
@@ -539,6 +557,19 @@ interface NativeUiSource {
 }
 
 /** 可插拔的数据源注册表（第 3 步：真实 QQ 数据接入）。 */
+/**
+ * 「我的文件」数据源：宿主会话里的文件消息 + 存储概览。
+ *
+ * 独立 App 形态（没有宿主）时所有用 side 都不注入，页面回退到 `ContentRepository` 的示例数据。
+ */
+interface MyFilesSource {
+    /** 会话里出现过的文件（按时间倒序，最多 [limit] 条）；不可用时返回 null。 */
+    fun loadFiles(limit: Int = 60): List<FileItem>? = null
+
+    /** 存储空间概览（真机磁盘 + QQ 目录占用）；不可用时返回 null。 */
+    fun loadStorage(): StorageInfo? = null
+}
+
 object AppDataSources {
 
     @Volatile
@@ -552,6 +583,18 @@ object AppDataSources {
 
     @Volatile
     var emojiSource: EmojiSource? = null
+
+
+    @Volatile
+    var myFilesSource: MyFilesSource? = null
+
+    /** 「换头像」上传数据源；null = 独立 App 形态，只做本机生效。 */
+    @Volatile
+    var selfAvatarSource: SelfAvatarSource? = null
+
+    /** 跳宿主原生页面（编辑资料 / 钱包）的数据源；null = 独立 App 形态，走我们自己的页面。 */
+    @Volatile
+    var hostPageSource: HostPageSource? = null
 
     @Volatile
     var chatSettingSource: ChatSettingSource? = null

@@ -1,6 +1,9 @@
 package io.github.haperwu.modernqq.ui.screen.profile
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -24,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.repository.ChatRepository
+import io.github.haperwu.modernqq.data.repository.SelfAvatar
 import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.CardItem
@@ -92,6 +97,33 @@ internal fun EditProfileMiuix(onBack: () -> Unit) {
     var genderIndex by remember { mutableIntStateOf(genderItems.lastIndex) }
     val showComingSoon: () -> Unit = {
         Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
+    }
+
+    // 「头像」：系统图片选择器 → 复制到私有目录 → 本机立即生效（SelfAvatar.flow 通知各页）。
+    // 宿主上传接口在 QQ 9.2.55 上不可用，详见 QqBridge.setSelfAvatar 的说明。
+    val avatarSavedHint = stringResource(R.string.edit_profile_avatar_saved)
+    val avatarFailedHint = stringResource(R.string.edit_profile_avatar_failed)
+    var avatarPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        SelfAvatar.ensureLoaded(context)
+        avatarPath = SelfAvatar.resolve(context, profile.avatarPath)
+    }
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val saved = SelfAvatar.save(context, uri)
+        if (saved == null) {
+            Toast.makeText(context, avatarFailedHint, Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        avatarPath = saved
+        Toast.makeText(context, avatarSavedHint, Toast.LENGTH_SHORT).show()
+    }
+    val pickAvatar: () -> Unit = {
+        avatarPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
     }
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -153,13 +185,14 @@ internal fun EditProfileMiuix(onBack: () -> Unit) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(onClick = showComingSoon)
+                                    .clickable(onClick = pickAvatar)
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 ProfileAvatar(
                                     name = nickname,
                                     avatarSeed = profile.avatarSeed,
+                                    avatarPath = avatarPath ?: profile.avatarPath,
                                     isOnline = profile.isOnline,
                                     size = 72.dp,
                                 )

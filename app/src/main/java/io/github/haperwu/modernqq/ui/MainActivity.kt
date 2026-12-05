@@ -82,7 +82,6 @@ import io.github.haperwu.modernqq.ui.screen.contacts.NewFriendsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.OfficialAccountsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.TagsScreen
 import io.github.haperwu.modernqq.ui.screen.profile.EditProfileScreen
-import io.github.haperwu.modernqq.ui.screen.profile.FavoritesScreen
 import io.github.haperwu.modernqq.ui.screen.profile.FilesScreen
 import io.github.haperwu.modernqq.ui.screen.profile.ProfilePager
 import io.github.haperwu.modernqq.ui.screen.profile.ServicesScreen

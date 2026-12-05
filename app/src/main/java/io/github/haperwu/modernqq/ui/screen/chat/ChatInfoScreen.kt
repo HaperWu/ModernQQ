@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
@@ -166,6 +167,26 @@ fun ChatInfoScreen(chatId: String) {
     val onViewAllMembers: () -> Unit = {
         navigator.push(io.github.haperwu.modernqq.ui.navigation3.Route.ChatMembers(chatId))
     }
+    // 点群成员宫格里的任意一个成员 → 该成员的用户资料页（与「查看全部成员」列表页同款跳转）。
+    val context = LocalContext.current
+    val onOpenMemberProfile: (io.github.haperwu.modernqq.data.model.ChatMember) -> Unit = { member ->
+        if (member.uid.isBlank() && member.uin.isBlank()) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.member_open_profile_failed),
+                Toast.LENGTH_SHORT,
+            ).show()
+        } else {
+            navigator.push(
+                io.github.haperwu.modernqq.ui.navigation3.Route.ContactDetail(
+                    contactId = "",
+                    chatId = chatId,
+                    uid = member.uid,
+                    uin = member.uin,
+                ),
+            )
+        }
+    }
     val onOpenNotice: () -> Unit = {
         navigator.push(io.github.haperwu.modernqq.ui.navigation3.Route.ChatNotice(chatId))
     }
@@ -184,6 +205,7 @@ fun ChatInfoScreen(chatId: String) {
             chatId = chatId,
             onBack = onBack,
             onViewAllMembers = onViewAllMembers,
+            onOpenMemberProfile = onOpenMemberProfile,
             onOpenNotice = onOpenNotice,
             onSearchHistory = onSearchHistory,
             onRefresh = onRefresh,
@@ -197,6 +219,7 @@ fun ChatInfoScreen(chatId: String) {
             chatId = chatId,
             onBack = onBack,
             onViewAllMembers = onViewAllMembers,
+            onOpenMemberProfile = onOpenMemberProfile,
             onOpenNotice = onOpenNotice,
             onSearchHistory = onSearchHistory,
             onRefresh = onRefresh,

@@ -14,6 +14,9 @@ import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMember
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.model.ChatMessageType
+import io.github.haperwu.modernqq.data.model.FileItem
+import io.github.haperwu.modernqq.data.model.FileKind
+import io.github.haperwu.modernqq.data.model.StorageInfo
 import io.github.haperwu.modernqq.data.model.ChatPart
 import io.github.haperwu.modernqq.data.model.ChatPartKind
 import io.github.haperwu.modernqq.data.model.ChatPreviewTag
@@ -46,6 +49,7 @@ import io.github.haperwu.modernqq.data.source.ChatSource
 import io.github.haperwu.modernqq.data.source.ContactSource
 import io.github.haperwu.modernqq.data.source.EmojiSource
 import io.github.haperwu.modernqq.data.source.GroupCreateSource
+import io.github.haperwu.modernqq.data.source.MyFilesSource
 import io.github.haperwu.modernqq.data.source.CallSource
 import io.github.haperwu.modernqq.data.source.FriendManageSource
 import io.github.haperwu.modernqq.data.source.GroupFileSource
@@ -2245,6 +2249,7 @@ internal object QqBridge {
             nativeAvatarService = QqCompat.nativeAvatarService(kernel, hostClassLoader())
         }
         registerMsgListenerIfReady()
+        if (AVATAR_DIAG_TEMP) runCatching { diagnoseAvatarApis() }
         if (myUid == null || myUin == null) {
             runCatching {
                 val cl = hostClassLoader() ?: return@runCatching
@@ -4313,8 +4318,10 @@ internal object QqBridge {
                 if (records.isEmpty()) return null
             }
             triggerMissingImageDownloads(chatId, records)
+            // 通话记录（AVRecordElement）的 getMsgSeq() 返回 0，sortTime 只剩雪花 msgId（比 seq 大得多），
+            // 只按 sortTime 排会把这些消息全部挤到列表末尾。这里改为时间优先、seq 兜底。
             val mapped = records.mapNotNull { record -> mapMsgRecord(chatId, record) }
-                .sortedWith(compareBy({ it.sortTime }))
+                .sortedWith(compareBy({ it.timeMillis }, { it.sortTime }))
             var previousTime = 0L
             val messages = mapped.map { item ->
                 val timeMillis = item.timeMillis
@@ -4328,7 +4335,7 @@ internal object QqBridge {
             }
             // 初始化「加载更早消息」的游标：本页最早一条的 seq（已存在则不动，避免轮询把游标冲掉）。
             if (olderStates[chatId] == null) {
-                val minSeq = mapped.mapNotNull { it.sortTime.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
+                val minSeq = mapped.mapNotNull { it.message.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
                 olderStates[chatId] = OlderState(nextSeq = minSeq)
             }
             Log.i(TAG, "loadMessages($chatId): ${messages.size} msgs")
@@ -4383,7 +4390,7 @@ internal object QqBridge {
                 record ?: return@mapNotNull null
                 val recordSeq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
                 if (recordSeq <= 0L || recordSeq > seq) null else mapMsgRecord(chatId, record)
-            }.sortedWith(compareBy { it.sortTime })
+            }.sortedWith(compareBy({ it.timeMillis }, { it.sortTime }))
             if (mapped.isEmpty()) return null
             val existing = olderStates[chatId]
             if (existing != null) {
@@ -4396,7 +4403,7 @@ internal object QqBridge {
                     id != 0L && id !in known
                 }
                 synchronized(existing.rawRecords) { existing.rawRecords.addAll(0, extras) }
-                val minSeq = mapped.minOf { it.sortTime }
+                val minSeq = mapped.map { it.message.seq }.filter { it > 0L }.minOrNull() ?: 0L
                 if (existing.nextSeq <= 0L || existing.nextSeq > minSeq) {
                     existing.nextSeq = minSeq
                 }
@@ -4459,7 +4466,7 @@ internal object QqBridge {
                     val seq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
                     if (seq <= 0L || seq >= cursor) null else mapMsgRecord(chatId, record)
                 }
-                .sortedWith(compareBy { it.sortTime })
+                .sortedWith(compareBy({ it.timeMillis }, { it.sortTime }))
             if (older.isEmpty()) {
                 state.nextSeq = 0L
                 Log.i(TAG, "loadOlderMessages($chatId): no more")
@@ -4477,7 +4484,7 @@ internal object QqBridge {
             }
             synchronized(state.rawRecords) { state.rawRecords.addAll(0, newRecords) }
             triggerMissingImageDownloads(chatId, records)
-            state.nextSeq = older.minOf { it.sortTime }
+            state.nextSeq = older.map { it.message.seq }.filter { it > 0L }.minOrNull() ?: 0L
             Log.i(
                 TAG,
                 "loadOlderMessages($chatId): +${older.size}, cachedRecords=" +
@@ -10798,7 +10805,7 @@ internal object QqBridge {
         synchronized(state.rawRecords) {
             state.rawRecords.toList()
         }.mapNotNull { record -> runCatching { mapMsgRecord(chatId, record) }.getOrNull() }
-            .sortedWith(compareBy { it.sortTime })
+            .sortedWith(compareBy({ it.timeMillis }, { it.sortTime }))
             .map { it.message.copy(timeSeparator = null) }
 
     private fun reloadOlderMediaOnly(chatId: String, state: OlderState) {
@@ -15980,6 +15987,12 @@ internal object QqBridge {
      * 改用公开 API `Application.registerActivityLifecycleCallbacks`（宿主进程内与 AVActivity 同进程）。
      */
     private val lastResumedActivityName = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    private val lastResumedActivity = java.util.concurrent.atomic.AtomicReference<Activity?>(null)
+
+    /** 由 [UiHost] 在挂载覆盖层时把宿主 Activity 交进来（起裁剪等界面要用它当调用方）。 */
+    fun rememberHostActivity(activity: Activity) {
+        lastResumedActivity.set(activity)
+    }
     private val callTrackerInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun ensureCallActivityTracker() {
@@ -15991,6 +16004,7 @@ internal object QqBridge {
                 object : android.app.Application.ActivityLifecycleCallbacks {
                     override fun onActivityResumed(activity: Activity) {
                         lastResumedActivityName.set(activity.javaClass.name)
+                        lastResumedActivity.set(activity)
                     }
 
                     override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) = Unit
@@ -16008,6 +16022,170 @@ internal object QqBridge {
     }
 
     /** 当前前台是不是 QQ 的 AV（音视频通话）界面。 */
+    // ---- 「换头像」真上传：IQQAvatarIpcUpdateAvatarUtilsApi.setUserAvatar ----
+    /**
+     * 把本地图片交给宿主上传成 QQ 头像。
+     *
+     * 宿主链路（QQ 9.2.55 实测）：`QRoute.api(IQQAvatarIpcUpdateAvatarUtilsApi).setUserAvatar(
+     * path, needCrop, callback)`，回调接口
+     * `IQQAvatarIpcUpdateAvatarUtilsApi$a.onResult(boolean, String)`。
+     *
+     * @return true = 宿主回调成功。
+     */
+    /**
+     * 打开 QQ 自己的「编辑资料」页（`FriendProfileMoreInfoActivity`）。
+     *
+     * 这个 Activity 不需要任何 extra 就能独立打开（真机实测 2026-12-05），
+     * 头像/签名/昵称/性别/生日/标签/教育经历/公司都在里面，改完由 QQ 自己保存上传。
+     *
+     * @return true = 已拉起。
+     */
+    fun openNativeEditProfile(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val className = "com.tencent.mobileqq.activity.FriendProfileMoreInfoActivity"
+        return runCatching {
+            val intent = android.content.Intent().apply { setClassName(context.packageName, className) }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeEditProfile: launched via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { t ->
+            Log.w(TAG, "openNativeEditProfile: failed ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    /**
+     * 打开 QQ 自己的「钱包」页。
+     *
+     * QQ 9.2.55 里钱包是 `QPublicFragmentActivity` + `com.tencent.mobileqq.qwallet.home.QWalletHomeFragment`，
+     * 靠 `public_fragment_class` extra 指定 Fragment（`QPublicFragmentActivity` 只认这一个键，
+     * 见 `/tmp/c7.dump` 里该类的 const-string）。直接起 `com.tencent.biz.TenpayActivity` 会因为缺这个
+     * extra 立刻 `finish()`（`QWalletToolFragmentActivity.doOnCreate` 里判空退出）。
+     *
+     * @return true = 已拉起。
+     */
+    fun openNativeWallet(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(context.packageName, "com.tencent.mobileqq.activity.QPublicFragmentActivity")
+                putExtra("public_fragment_class", "com.tencent.mobileqq.qwallet.home.QWalletHomeFragment")
+            }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeWallet: launched via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeWallet: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * 把头像上传到 QQ 服务器。
+     *
+     * **当前返回 false（本版本没有可用的宿主上传入口）**，理由见 HANDOFF「换头像」小节：
+     * 1) 老 QIPC `CommonModule/set_avatar` 在 9.2.55 上恒回 `code: -10000, desc: file not exist`（10 种路径写法全灭）；
+     * 2) NT 内核 `IKernelProfileService.setHeader` 的实现类 `ProfileService` 是混淆包装类，
+     *    按签名 `(String, IOperateCallback)` 唯一命中的 `x0` 实际是**改昵称**
+     *    （NTKernel 日志 `[set profile]->info: ; nick: …`）—— 拿它当上传会把昵称写成文件路径。
+     *
+     * 因此头像只做本机生效（[io.github.haperwu.modernqq.data.repository.SelfAvatar]），
+     * 这里保留入口，等找到真正的 `setHeader` 实现再接。
+     */
+    fun setSelfAvatar(path: String): Boolean {
+        Log.i(TAG, "setAvatar: host upload unavailable, skip path=$path")
+        return false
+    }
+
+    // ---- 临时诊断（定位宿主「换头像」上传入口，确认后删除）----
+    private const val AVATAR_DIAG_TEMP = false
+
+    private fun diagnoseAvatarApis() {
+        runCatching {
+            val cl = hostClassLoader() ?: return@runCatching
+            // 1) 宿主里带 avatar/profile/edit 字样的 Activity
+            val pkg = appContext()?.packageManager ?: return@runCatching
+            val info = pkg.getPackageInfo("com.tencent.mobileqq", android.content.pm.PackageManager.GET_ACTIVITIES)
+            val acts = info.activities.orEmpty().mapNotNull { it.name }
+                .filter { n ->
+                    val l = n.lowercase()
+                    l.contains("avatar") || l.contains("editinfo") || l.contains("profilecard") ||
+                        l.contains("personinfo")
+                }
+            Log.i(TAG, "avatarDiag: activities=${acts.size}")
+            acts.take(40).forEach { Log.i(TAG, "avatarDiag: act $it") }
+            // 2) 内核 avatarService 暴露的方法
+            val svc = avatarService
+            if (svc != null) {
+                val ms = svc.javaClass.methods.map { it.name }.distinct().sorted()
+                Log.i(TAG, "avatarDiag: avatarServiceCls=${svc.javaClass.name} methods=${ms.size}")
+                Log.i(TAG, "avatarDiag: avatarServiceMethods=${ms.joinToString(",")}")
+            } else {
+                Log.w(TAG, "avatarDiag: avatarService null")
+            }
+            // 3a) setUserAvatar 的第三个参数类型 + QRoute 取实现
+            runCatching {
+                val iface = Class.forName(
+                    "com.tencent.mobileqq.avatar.api.IQQAvatarIpcUpdateAvatarUtilsApi", false, cl)
+                val m = iface.methods.firstOrNull { it.name == "setUserAvatar" }
+                Log.i(TAG, "avatarDiag: setUserAvatar params=" +
+                    m?.parameterTypes?.joinToString(",") { it.name })
+                val cb = m?.parameterTypes?.getOrNull(2)
+                if (cb != null) {
+                    Log.i(TAG, "avatarDiag: cb=${cb.name} isInterface=${cb.isInterface} " +
+                        "methods=" + cb.methods.filter { it.declaringClass == cb }
+                            .joinToString(" | ") { x ->
+                                x.name + x.parameterTypes.joinToString("", "(", ")") { y -> y.simpleName } +
+                                    ":" + x.returnType.simpleName
+                            })
+                }
+                val qroute = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+                val api = qroute.getMethod("api", Class::class.java).invoke(null, iface)
+                Log.i(TAG, "avatarDiag: qrouteImpl=${api?.javaClass?.name}")
+            }.onFailure { Log.w(TAG, "avatarDiag: route ${it.javaClass.simpleName} ${it.message}") }
+            // 3) 候选 api 接口的方法
+            listOf(
+                "com.tencent.qqnt.kernel.nativeinterface.IKernelAvatarService",
+                "com.tencent.qqnt.kernel.nativeinterface.IKernelProfileService",
+                "com.tencent.qqnt.kernel.api.IKernelService",
+                "com.tencent.mobileqq.avatar.api.IQQAvatarService",
+                "com.tencent.mobileqq.avatar.api.IQQAvatarHandlerService",
+                "com.tencent.mobileqq.avatar.api.IQQAvatarIpcUpdateAvatarUtilsApi",
+                "com.tencent.mobileqq.avatar.api.IAvatarPhotoPickerHelperApi",
+                "com.tencent.mobileqq.avatar.api.IQQAvatarManagerService",
+                "com.tencent.mobileqq.avatar.api.IQQAvatarUtilApi",
+                "com.tencent.mobileqq.avatar.api.IQQAvatarDataService",
+            ).forEach { cn ->
+                runCatching {
+                    val iface = Class.forName(cn, false, cl)
+                    val ms = iface.methods
+                        .filter { it.declaringClass == iface }
+                        .map { it.name + it.parameterTypes.joinToString("", "(", ")") { p -> p.simpleName } + ":" + it.returnType.simpleName }
+                        .sorted()
+                    Log.i(TAG, "avatarDiag: ${iface.simpleName} = ${ms.joinToString(" | ")}")
+                }.onFailure { Log.w(TAG, "avatarDiag: $cn ${it.javaClass.simpleName}") }
+            }
+        }.onFailure { Log.w(TAG, "avatarDiag: fail ${it.javaClass.simpleName} ${it.message}") }
+    }
+
     private fun callUiLaunched(): Boolean =
         lastResumedActivityName.get()?.startsWith("com.tencent.av.") == true
 
@@ -22350,6 +22528,137 @@ internal object QqBridge {
         return groupManageQuitDestroyViaTrpc("destroy", groupCode, destroy = true)
     }
 
+
+    // ---------------------------------------------------------------------
+    // 「我的文件」：把会话里出现过的文件消息汇总成一页（QQ 没有可直接列举的本地文件目录，
+    // 真机 Tencent/QQfile_recv 为空是常态，所以以会话文件消息为数据源）。
+    // ---------------------------------------------------------------------
+
+    /** 会话里出现过的文件，按时间倒序。 */
+    fun loadMyFiles(limit: Int = 60): List<FileItem>? {
+        if (!isHost) return null
+        val chats = loadRecentChats() ?: return null
+        val started = perfUptime()
+        val out = ArrayList<FileItem>()
+        for (chat in chats) {
+            if (out.size >= limit) break
+            val messages = runCatching { loadMessages(chat.id, count = 40) }.getOrNull().orEmpty()
+            for (message in messages.asReversed()) {
+                if (message.type != ChatMessageType.FILE) continue
+                val name = message.content.ifBlank { "未命名文件" }
+                out += FileItem(
+                    id = "${chat.id}:${message.id}",
+                    name = name,
+                    kind = fileKindOf(name),
+                    size = message.fileSize,
+                    timeLabel = if (message.timestampMs > 0) {
+                        formatSeparator(message.timestampMs)
+                    } else {
+                        message.timeLabel
+                    },
+                    from = chat.name,
+                )
+                if (out.size >= limit) break
+            }
+        }
+        Log.i(TAG, "myFiles: count=${out.size} chats=${chats.size} elapsedMs=${perfUptime() - started}")
+        return out
+    }
+
+    /** 存储概览：真机磁盘已用/总量 + QQ 目录占用按类型拆分。 */
+    fun loadFileStorage(): StorageInfo? {
+        if (!isHost) return null
+        val started = perfUptime()
+        return runCatching {
+            val stat = android.os.StatFs(android.os.Environment.getDataDirectory().absolutePath)
+            val total = stat.totalBytes
+            val available = stat.availableBytes
+            val used = (total - available).coerceAtLeast(0L)
+            var image = 0L
+            var video = 0L
+            var doc = 0L
+            var other = 0L
+            var scanned = 0
+            val roots = ArrayList<java.io.File>()
+            HostPaths.externalDataDir()?.let { roots += java.io.File(it, "Tencent") }
+            roots += java.io.File("/data/data/${HostPaths.PACKAGE}")
+            val stack = java.util.ArrayDeque<java.io.File>()
+            roots.filter { it.isDirectory }.forEach { stack.push(it) }
+            while (stack.isNotEmpty() && scanned < 40000) {
+                val dir = stack.pop()
+                val children = dir.listFiles() ?: continue
+                for (child in children) {
+                    scanned++
+                    if (child.isDirectory) {
+                        if (stack.size < 4096) stack.push(child)
+                        continue
+                    }
+                    val size = child.length()
+                    if (size <= 0L) continue
+                    when (fileKindOf(child.name)) {
+                        FileKind.IMAGE -> image += size
+                        FileKind.VIDEO, FileKind.MUSIC -> video += size
+                        FileKind.DOC, FileKind.PDF, FileKind.ZIP, FileKind.APK -> doc += size
+                        FileKind.OTHER -> other += size
+                    }
+                }
+            }
+            val info = StorageInfo(
+                usedText = formatFileSize(used),
+                totalText = formatFileSize(total),
+                usedFraction = if (total > 0L) (used.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                imageText = formatFileSize(image),
+                videoText = formatFileSize(video),
+                docText = formatFileSize(doc),
+                otherText = formatFileSize(other),
+            )
+            Log.i(
+                TAG,
+                "myFiles: storage used=${info.usedText}/${info.totalText} " +
+                    "img=${info.imageText} vid=${info.videoText} doc=${info.docText} " +
+                    "other=${info.otherText} files=$scanned elapsedMs=${perfUptime() - started}",
+            )
+            info
+        }.getOrElse { t ->
+            Log.w(TAG, "myFiles: storage failed ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
+    }
+
+    /** 按扩展名猜文件类型（只影响图标分组）。 */
+    private fun fileKindOf(name: String): FileKind {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv" -> FileKind.DOC
+            "pdf" -> FileKind.PDF
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif" -> FileKind.IMAGE
+            "mp4", "mov", "avi", "mkv", "3gp", "webm", "flv" -> FileKind.VIDEO
+            "zip", "7z", "rar", "tar", "gz", "bz2", "xz" -> FileKind.ZIP
+            "apk", "apks", "xapk" -> FileKind.APK
+            "mp3", "flac", "wav", "m4a", "aac", "ogg", "amr", "silk" -> FileKind.MUSIC
+            else -> FileKind.OTHER
+        }
+    }
+
+}
+
+/** 宿主里的「我的文件」数据源（会话文件消息 + 存储概览）。 */
+/** 宿主侧的「换头像」上传实现。 */
+internal class QqSelfAvatarSource : io.github.haperwu.modernqq.data.source.SelfAvatarSource {
+    override fun setSelfAvatar(path: String): Boolean = QqBridge.setSelfAvatar(path)
+}
+
+/** 宿主侧「跳原生页面」实现（编辑资料 / 钱包）。 */
+internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPageSource {
+    override fun openNativeEditProfile(): Boolean = QqBridge.openNativeEditProfile()
+
+    override fun openNativeWallet(): Boolean = QqBridge.openNativeWallet()
+}
+
+internal class QqMyFilesSource : MyFilesSource {
+    override fun loadFiles(limit: Int): List<FileItem>? = QqBridge.loadMyFiles(limit)
+
+    override fun loadStorage(): StorageInfo? = QqBridge.loadFileStorage()
 }
 
 /** 宿主里的群文件数据源（QQ NT IKernelRichMediaService）。 */

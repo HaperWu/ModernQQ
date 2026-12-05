@@ -2,22 +2,6 @@ package io.github.haperwu.modernqq.data.model
 
 import androidx.compose.runtime.Immutable
 
-/** ===================== 我的页子页面：收藏 ===================== */
-
-enum class FavoriteType { TEXT, LINK, IMAGE, FILE, VOICE }
-
-@Immutable
-data class FavoriteItem(
-    val id: String,
-    val type: FavoriteType,
-    val title: String,
-    val snippet: String = "",
-    val source: String = "",
-    val timeLabel: String = "",
-    val fileSize: String = "",
-    val durationSeconds: Int = 0,
-)
-
 /** ===================== 我的页子页面：我的文件 ===================== */
 
 enum class FileKind { DOC, PDF, IMAGE, VIDEO, ZIP, APK, MUSIC, OTHER }

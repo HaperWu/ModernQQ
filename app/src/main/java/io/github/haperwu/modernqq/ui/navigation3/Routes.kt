@@ -177,10 +177,6 @@ sealed interface Route : NavKey, Parcelable {
 
     @Parcelize
     @Serializable
-    data object Favorites : Route
-
-    @Parcelize
-    @Serializable
     data object Files : Route
 
     @Parcelize

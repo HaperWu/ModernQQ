@@ -1,7 +1,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-05 17:09（Asia/Shanghai）
+2026-12-05 22:03（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -14,6 +14,13 @@ APK 双形态：装进 QQ 进程 = **LSPosed 模块**（数据来自 QQ 内核 /
 - 发布仓库：https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq
 
 ## 当前阶段
+**「我的收藏」已移除，「我的文件」已接宿主真实数据，「编辑资料 → 头像」可换（本机生效）**，全部双 UI 装机验过。
+
+**换头像「真上传」进展（2026-12-05 20:25）**：已定位并打通宿主上传 API —— `IQQAvatarIpcUpdateAvatarUtilsApi.setUserAvatar(String path, boolean syncQzone, callback)`（实现 `com.tencent.mobileqq.avatar.api.impl.QQAvatarIpcUpdateAvatarUtilsApiImpl`，经 `QRoute.api(...)` 取），内部走 QIPC `QIPCClientHelper.getClient().callServer("CommonModule", "set_avatar", bundle, cb)`，Bundle 键 `param_avatar_path` / `PhotoConst.SYNCQZONE` / `param_need_crop_to_square`，回调 `onResult(boolean, String)`，服务端结果码键 `param_result_code`。**当前阻塞**：服务端对所有由我们提供的路径一律回 `code: -10000, desc: file not exist`（已试 10 种写法：私有 `filesDir`、`getExternalFilesDir`、`/sdcard/Pictures`、`/sdcard/DCIM/Camera`、`cacheDir`、`externalCacheDir`，以及是否加 `file://` 前缀），判断应在服务端而非文件系统 —— QQ 自己的流程是先走它内部裁剪（`PhotoCropForPortraitActivity` / `SDKAvatarSettingManager.q(path)`）再把裁剪产物交给上传，路径可能限定在它自己的临时目录。UI 侧已接：上传成功弹「头像已上传到 QQ」，失败弹「头像已更换（仅本机生效）」。
+
+- 2026-12-05 19:40 我的文件：`MyFilesSource` + `loadMyFiles()` / `loadFileStorage()`，真机 `myFiles: count=1 chats=8`、`storage used=12.7 GB/935.9 GB`。
+- 2026-12-05 20:00 换头像：新增 `data/repository/SelfAvatar.kt`（复制到 `filesDir/modernqq_self_avatar.jpg` + 独立 prefs + `StateFlow`），编辑资料页头像卡片改为系统 `PickVisualMedia` 选图；`ProfileHeaderMaterial` / `ProfileHeaderMiuix` 用 `collectAsState` 跟随。**只在本机生效，不上传 QQ 服务器**（`IKernelProfileService` 无写入接口）。
+- 观察（非本轮引入）：`self profile loaded: 2445076301 / 2445076301` 出现过一次宿主昵称返回成 QQ 号，前几次都是 `Haper / 2445076301`，属宿主侧返回波动。
 **0.1.2 已发版（`versionCode 3`），真机可跑通主链路**，正在收尾细节适配。
 
 - 已完成：骨架改名、宿主层 QQ 适配、数据桥（最近会话 / 消息 / 联系人 / 自己资料）、头像（含 CDN 兜底）、两套 UI 编译通过、签名、GitHub + Xposed 模块仓库发布。
@@ -23,7 +30,46 @@ APK 双形态：装进 QQ 进程 = **LSPosed 模块**（数据来自 QQ 内核 /
   - 我的：自己头像（qlogo CDN）正常。
   - 群聊：群头像正常；群成员 1533 人列表里 `,,`（QQ 3753519061）与 `Clark` 无头像，经用户确认为对方本身就没有头像（Clark 是文字头像），非缺陷。
   - 表情面板：默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染；`sysFace: loadSystemFaces count=166 withImage=155`；插入输入框 → 删除均正常。
-- 未做：QQ 通知栏消息接入、部分二级页仍是示例数据（我的收藏 / 我的文件 / 钱包 / 服务 / 表情包）、群管理部分能力降级。
+- **2026-12-05 19:40 变更：移除「我的收藏」，修复「我的文件」**（用户要求：「移除我的收藏功能 修复我的文件功能」）。
+  - **移除我的收藏**（彻底删除，不留死代码）：
+    - 删文件 `ui/screen/profile/FavoritesMaterial.kt`、`FavoritesMiuix.kt`、`FavoritesScreen.kt`
+    - `ui/navigation3/Routes.kt` 删 `data object Favorites : Route`（**踩坑**：它上面两行 `@Parcelize` / `@Serializable` 必须一起删，否则变成孤立注解，编译报 `This annotation is not repeatable` 并连带 `Files` 报错）
+    - `ui/ModernQQRoot.kt` 删 import、`entry<Route.Favorites>`、`"favorites" ->` 分支；`ui/MainActivity.kt` 删 import
+    - `ProfileMaterial.kt` / `ProfileMiuix.kt` 删「我的收藏」入口
+    - `data/source/AppDataSources.kt` 删 `FavoritesSource` / `favoritesSource` / `hasLiveFavorites`；`xposed/UiHost.kt` 删注册
+    - `xposed/QqBridge.kt` 删 `loadFavorites` / `mapCollectionItem` / `cleanFavoriteText` / `QqFavoritesSource`（**踩坑**：整段删除会把 `object QqBridge` 的闭合 `}` 一起吃掉，编译报 `QqBridge.kt:22776:2 Syntax error: Missing '}'` 并连带 `UiHost.kt` 一堆 `Unresolved reference 'QqChatSource'`；修法是在 `/** 宿主里的群文件数据源… */` 前补回 `}`）
+    - `data/model/Content.kt` 删 `FavoriteType` / `FavoriteItem`；`data/repository/ContentRepository.kt` 删 `val favorites`
+    - `res/values/strings.xml` 删 `profile_favorites` / `favorites_*` 共 9 条（**保留** `emoji_favorites_empty` / `emoji_add_to_favorites_failed`，表情收藏仍在用）
+  - **修复我的文件**：原页面 `ContentRepository.storage` / `.files` 全是硬编码示例，现在读宿主真数据。
+    - 新数据源：`data/source/AppDataSources.kt` 增 `interface MyFilesSource { fun loadFiles(limit: Int = 60): List<FileItem>? = null; fun loadStorage(): StorageInfo? = null }` + `@Volatile var myFilesSource: MyFilesSource?`；`xposed/UiHost.kt` 注册 `QqMyFilesSource()`
+    - 桥接（`xposed/QqBridge.kt`）：`loadMyFiles(limit: Int = 60)` 遍历 `loadRecentChats()` 逐会话 `loadMessages(chat.id, count = 40)`，取 `ChatMessageType.FILE` 映射成 `FileItem`（`id = "<chatId>:<msgId>"`、`name = content`、`size = fileSize`、`from = chat.name`、`timeLabel` 由 `timestampMs` 走 `formatSeparator`）；新增 `fileKindOf(name)` 按扩展名分 DOC/PDF/IMAGE/VIDEO/ZIP/APK/MUSIC/OTHER；新增 `loadFileStorage()` 用 `StatFs(Environment.getDataDirectory())` 取真机已用/总量，再递归扫 `HostPaths.externalDataDir()/Tencent` 与 `/data/data/com.tencent.mobileqq`（上限 40000 项）按类型累计
+    - `QqMyFilesSource` 必须放在 `object QqBridge` **外面**（与 `QqGroupFileSource` 同级），放在里面会导致 `UiHost.kt` 报 `Unresolved reference 'QqMyFilesSource'`
+    - 两套 UI（`FilesMaterial.kt` / `FilesMiuix.kt`）同步改为 `remember { mutableStateOf(...) }` + `LaunchedEffect(Unit)` + `withContext(Dispatchers.IO)`，失败回退示例数据
+    - 真机日志：`myFiles: storage used=12.7 GB/935.9 GB img=165.7 MB vid=34.2 MB doc=342.8 MB other=487.9 MB files=8757 elapsedMs=52`；`myFiles: count=1 chats=8 elapsedMs=50`（列出真实文件 `Zygisk - Sui-v13.5.4.3.zip 1.5 MB · 今天 19:18 · Haper`）
+    - 构建/装机器材：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 8s；`:app:assembleRelease` BUILD SUCCESSFUL in 1m 27s（4,290,169 B）；两套 UI 均真机通过，FATAL 0
+
+- **2026-12-05 17:43 小修：「我的收藏」接 QQ NT 内核真实数据**（用户要求）。原页面是 7 条 `ContentRepository.favorites` 硬编码示例，现在读宿主 `IKernelCollectionService`。
+  - 新数据源接口：`data/source/AppDataSources.kt` 增 `interface FavoritesSource { fun loadFavorites(limit: Int = 50): List<FavoriteItem>? = null }`，`object AppDataSources` 增 `@Volatile var favoritesSource: FavoritesSource?` 与 `hasLiveFavorites`。默认返回 null，保证独立 App 形态（所有 source 为 null）不崩。
+  - 桥接：`xposed/QqBridge.kt` 增 `fun loadFavorites(limit: Int = 50): List<FavoriteItem>?` + `mapCollectionItem(raw: Any?): FavoriteItem?`；服务链是现成的 `kernelService` → `getCollectionService()` → `getCollectionItemList(CollectionSearchInfo, IGetCollectionItemListCallback)`，回调用 `awaitCallback()` + `Proxy.newProxyInstance`。
+  - **内核参数校验（踩坑，勿重犯）**：`CollectionSearchInfo.count` 上限 **50**、`groupId` 必须 **-1**，否则返回 `code=5 err=param.count is error`。依据是宿主自己的写法（`/tmp/c26.dump` 里 `com.tencent.mobileqq.fav.nt.service.c.j(JZ)V`：`const/16 v0,#int 50` → `iput count`；`const/4 v2,#int -1` → `iput groupId`）。
+  - 只读本地库要 `forceFromDb=true`（快，3 ms）；要拉服务端漫游必须 `forceDb=false + forceSync=true`（约 400–1300 ms）。
+  - 类型映射：`KTEXT→TEXT`、`KLINK→LINK`、`KGALLERY→IMAGE`、`KFILE→FILE`（`fileSize` 由 `CollectionFileInfo.size` 格式化）、`KAUDIO/KHIGHQUALITYAUDIO→VOICE`（`durationSeconds`）；**`KRICHMEDIA/KVIDEO`（聊天记录、图片卡、视频卡）带 `picList` 走 IMAGE、否则走 FILE**；`KLOCATION→TEXT`（名字 + 地址）；只剩 `KUNKNOWN/KALL` 跳过。`id=cid`、`source=author.groupName(空则 strId)`、`timeLabel` 由 `collectTime` 秒级时间戳格式化。
+  - **文本清洗（踩坑）**：QQ 的聊天气泡类收藏 `brief` 前缀带私有标记 `0x16`（SYN）+ `U+01AB`，不清掉会在 UI 上渲染成乱码字形（实测截图里标题显示成 `ɸModernQQfavoritetest`、副标题 `ƫModernQQfavoritetest`）。新增 `cleanFavoriteText()` 去掉开头的控制字符（`< 0x20`）与 `U+01A0..U+01BF` 段标记后再展示。
+  - 同一坑：`snippet = brief.takeIf { it != title }` 里的 `title` 必须用**最终展示标题**（`cleanTitle.ifBlank { cleanBrief }`），用原始空 `title` 变量会导致标题和副标题重复显示同一行。
+  - **真机复验（多轮，用户逐条收藏后）**：最终 `favorites: count=7 raw=7 hasMore=true code=0 elapsedMs=716`，页面正确渲染 7 条，覆盖到 4 种真实形态：
+    - `KGALLERY`（图片收藏）→ IMAGE 绿图标
+    - `KRICHMEDIA pics=1 head=`（纯图聊天记录）→ IMAGE，标题兜底「图片」
+    - `KRICHMEDIA head=https://github.com/Xposed-…`（只发链接的聊天记录）→ 自动识别成 **LINK**，蓝色链接图标，顶部「链接」筛选生效
+    - `KFILE`（`Zygisk - Sui-v13.5.4.3.zip`）→ FILE，`1.5 MB` 由 `CollectionFileInfo.size` 格式化
+    - `KRICHMEDIA pics=0`（纯文字聊天记录「啥啊？」「ModernQQfavoritetest」）→ **TEXT**（不能用文件图标）
+    - `KRICHMEDIA pics=1 head=Haper:[视频]` → IMAGE，标题取 `brief` 首行、次行 `Haper:/菜汪` 当摘要
+  - 截图 `docs/screenshots/2026-12-05-favorites-live-material.png`、`-miuix.png`、`-favorites-filter-link.png`（目录被 `.gitignore` 排除）。
+  - 已知小瑕疵：一条收藏的 `brief` 是单个 `U+013D`（`Ľ`），`cleanFavoriteText()` 只清 `0x01A0..0x01BF` 段没清掉它，页面显示成一个怪字符；该条很可能是 QQ 用标记字符表示「大表情」的消息，暂未处理。
+  - 两套 UI（`FavoritesMaterial.kt` / `FavoritesMiuix.kt`）均改为 `var favorites by remember { mutableStateOf(ContentRepository.favorites) }` + `LaunchedEffect(Unit) { withContext(Dispatchers.IO) { AppDataSources.favoritesSource?.loadFavorites() }?.let { favorites = it } }`，`remember(selectedFilterIndex, favorites)`。宿主不可用/异常时仍回退示例数据。
+  - 每条映射独立 `runCatching`，单条坏数据只丢它自己，不拖垮整表。
+  - **真机结果**：`favorites: count=0 raw=0 hasMore=false code=0 err= elapsedMs=406` —— 接口打通、无报错，但**本机账号（QQ 2445076301）一条收藏都没有**（收藏库 `/data/data/com.tencent.mobileqq/databases/nt_db/nt_qq_b7f306f59fffc33f8b49507b5893e5fe/collection.db` 只有 5120 B 空骨架）。因此页面显示「暂无收藏内容」空态，两套 UI 均正常；各类型映射分支因无数据尚未在真机执行到。
+  - 已解决的确认点：原生 QQ 消息长按菜单只有「删除 / 多选 / 截图」，没有「收藏」入口；改由用户手动收藏一条消息后复验，`KRICHMEDIA` 分支已验证通过。TEXT/LINK/IMAGE/FILE/VOICE 五个原生类型分支仍待有对应数据时复验。
+- 未做：QQ 通知栏消息接入、部分二级页仍是示例数据（我的文件 / 钱包 / 服务 / 表情包）、群管理部分能力降级。
 - **新发现（表情包 tab 空列表）**：`emoji: stickerPacks count=0 raw=0 withCover=0 first=[]`，`emoji: favorites loaded count=0 withPath=0 raw=0`。原生 QQ 同机对照：原生表情面板「最近使用 / 超级表情」有内容，但原生表情包 tab 的封面格也是空的（只有 1 个绿色仙人掌图标 + 空灰格），底部「收藏」页同样无内容 → **本机未安装任何表情包/未收藏表情**，桥接返回 0 与宿主一致，不是桥接缺陷。
 - **2026-12-05 14:52 小修：聊天详情顶栏去掉「语音通话」按钮**（用户要求）。单聊页顶栏原来右侧是「语音通话 + 更多」两个图标，现在只剩「更多」。改动仅删代码，无新增：
   - `ui/screen/chat/ChatDetailMaterial.kt`：删 `actions` 里 `if (!chat.isGroup) { IconButton(comingSoon, Icons.Filled.Call) }` 整块；删随之无用的 `val comingSoon = remember(context) {...}`（原 :472-476）。
@@ -171,7 +217,7 @@ ModernQQ/                                  # 仓库根 = Gradle 根工程
 2. **1 个单聊头像缺失**（`c2cAvatars=4/5`）：怀疑是服务号/机器人会话，`peerUin` 为 0 且 `uinForUid()` 映射不到，CDN 兜底拿不到 uin。需要补「按 uid 查 uin 失败时的兜底」（如 `ProfileService` 兜底或跳过）。
 3. **群管理部分降级**：`com.tencent.qqnt.troop.h` 是接口且唯一方法 `b(III)V` 与期望回调形状不符 → 踢人/管理员等走不到内核。
 4. **仍依赖混淆名的点**：`QqBridge.kt:2948`（`name=="m" && parameterCount==2`）、`:3494`（`name=="o" && parameterCount==5`）。
-5. **二级页仍示例数据**：我的收藏 / 我的文件 / 钱包 / 服务 / 标签 / 公众号 / 表情包。
+5. **二级页仍示例数据**：钱包 / 服务 / 标签 / 公众号 / 表情包（「我的收藏」已移除、「我的文件」已接真实数据，见下）。
 6. **通知栏消息**未接（已读回执不做）。
 7. **Xposed 模块仓库 Description 仍为空** —— 不填就不会出现在 modules.lsposed.org 与 LSPosed 管理器列表（由用户在浏览器手动填 `ModernQQ`）。
 8. ~~`module.prop` 版本滞后~~ —— 已在 0.1.2 修正为 `version=0.1.2` / `versionCode=3`，与 `build.gradle.kts` 一致。
@@ -244,7 +290,162 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
 
 ## 已知 bug、坑、失败尝试
 
+### 0.2.0 发布（2026-12-05 22:03）
+
+- 版本：`app/build.gradle.kts` `versionCode = 5` / `versionName = "0.2.0"`；`module.prop` `version=0.2.0` / `versionCode=5`。
+- 相对 0.1.3 的变化：
+  - 移除「我的收藏」（页面 / 路由 / `FavoritesSource` / 桥接 `loadFavorites` / 字符串），避免示例数据误导。
+  - 「我的文件」接宿主真实数据（会话里的文件消息 + 存储分类统计），并且不再闪现示例数据。
+  - 「编辑资料」直接跳宿主原生页 `com.tencent.mobileqq.activity.FriendProfileMoreInfoActivity`（零 extras）。
+  - 「钱包」直接跳宿主原生页 `QPublicFragmentActivity` + `public_fragment_class=com.tencent.mobileqq.qwallet.home.QWalletHomeFragment`。
+  - 聊天信息页「群成员」宫格：点任意成员头像 → 该成员用户资料页。
+  - 「我的」页长按头像 → 换本地头像（本机生效；不要加 `.clip(CircleShape)`，会裁掉在线绿点）。
+  - 通话记录按时间正确插入（`getMsgSeq()==0` 导致 `sortTime` 退化成雪花 msgId 的老问题）。
+  - 另含远端两个 fix：`module.prop` 补 `description`、`targetApiVersion=102` 对齐 libxposed 102。
+- 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` → BUILD SUCCESSFUL。
+
+### 通话记录不再沉到聊天底部（2026-12-05 22:00，已完成）
+
+- 现象：`User said: "个人聊天界面视频/语音通话记录会在普通消息的下面"` —— 语音/视频通话气泡全被排到最新消息之后。
+- 根因（真机日志实测）：`mapMsgRecord` 里 `sortTime = recordSeq.takeIf { it != 0L } ?: msgId`，而**通话记录（AVRecordElement）
+  的 `getMsgSeq()` 返回 0**，于是 `sortTime` 退化成雪花 `msgId`（`7715…`），比普通消息的 `seq`（`267…`）大得多 →
+  `.sortedWith(compareBy { it.sortTime })` 把所有通话气泡推到列表末尾。日志证据：
+  `order: type=CALL seq=0 sort=7715731111966368408 t=1796458641000` vs `order: type=TEXT seq=267906 sort=267906 …`。
+- 修法（`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`）：**展示排序改成时间优先、seq 兜底**
+  `compareBy({ it.timeMillis }, { it.sortTime })`，共 4 处：`loadMessages`、`loadHistoryAround`、`loadOlderMessages`、
+  `cachedOlderMessages`；同时把「加载更早消息」/`loadHistoryAround` 的游标从 `sortTime` 改成真实 `message.seq`
+  （`mapped.mapNotNull { it.message.seq.takeIf { s -> s > 0L } }.minOrNull()`、`older.map { it.message.seq }.filter { it > 0L }.minOrNull()`），
+  避免通话记录的 msgId 污染分页游标。
+- 真机（HaHa 单聊）：改前顺序 `111(19:18)` → `16:22 通话` → `17:12` → `18:55`；改后 `16:17/16:22 → 17:12 → 18:55 → 111(19:18)`，与 QQ 原生一致。
+- 调试用的 `DEBUG_ORDER` / `order: type=…` 日志已删除（`grep -c DEBUG_ORDER` = 0）。
+
+### 「我的」页长按头像 → 换本地头像（2026-12-05 21:50，已完成）
+
+- 需求：`User said (m03939): "长按我的头像本地修改我的头像"`。
+- 实现（`ProfileMaterial.kt` / `ProfileMiuix.kt` 的 `ProfileHeaderMaterial` / `ProfileHeaderMiuix`）：
+  - 头像外面套 `Box`，`Modifier.combinedClickable(onClick = {}, onLongClick = { avatarPicker.launch(
+    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) })`；
+  - `rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia())` → `SelfAvatar.save(selfContext, uri)`
+    → 成功/失败分别 Toast `R.string.edit_profile_avatar_saved` / `edit_profile_avatar_failed`；
+  - 头像仍取 `selfAvatarPath ?: profile.avatarPath`（`SelfAvatar.flow.collectAsState()`），换完立刻生效。
+- **踩坑（已修）**：一开始给 `Box` 加了 `.clip(CircleShape)`，导致**在线小绿点被裁掉一半**
+  （用户反馈「在线绿色圆点被裁切」）——`ProfileAvatar` 把在线圆点画在头像圆外，任何 shape clip 都会切掉它。
+  去掉 `clip` 即可（点击指示波纹是瞬时的，不影响观感）。
+- 真机：长按头像 → 系统 `PhotoPickerActivity` → 选图 → 「我的」页头像立刻换成本地图，绿色在线圆点完整显示。
+
+### 聊天信息页「群成员」宫格：点头像直接进用户资料（2026-12-05 21:40，已完成）
+
+- 现象：聊天信息页群成员宫格里点头像没有反应，只会进「查看全部成员」列表页。
+- 根因：Material 侧整张成员卡是 `TonalCard(onClick = onViewAll)`，每个 `MemberItemMaterial` 没有自己的点击，
+  点宫格里的头像会冒泡到卡片 → 走 `onViewAllMembers`；Miuix 侧同理（`Card` + `ArrowPreference(onClick = onViewAll)`）。
+- 修法（两套 UI 同步）：
+  - `ChatInfoScreen.kt`：新增 `onOpenMemberProfile: (ChatMember) -> Unit` —— uid/uin 都为空时 Toast
+    `R.string.member_open_profile_failed`，否则 `navigator.push(Route.ContactDetail(contactId = "", chatId = chatId,
+    uid = member.uid, uin = member.uin))`（与 `ChatMembersScreen` 里那条完全一致）。
+  - `ChatInfoMaterial.kt` / `ChatInfoMiuix.kt`：`onOpenMemberProfile: (ChatMember) -> Unit = {}` 一路透传到
+    `ChatInfoMembersMaterial/Miuix` 的 `onMemberClick`；`MemberItemMaterial/Miuix` 加 `onClick: () -> Unit`
+    并把根 `Column` 改成 `modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp)`
+    —— **子项自己消费点击**，卡片级「查看全部」不再被宫格点击触发。
+- 真机：Material 点 `Huhu (接 有道 安卓 蛋 科大解锁)` → 用户资料页（QQ 3778463774）；Miuix 点 `申辰` → 用户资料页。
+  「查看全部 N 位成员」行为不变。
+
+### 「我的文件」不再闪现示例数据（2026-12-05 21:29，已完成）
+
+- 现象：进「我的文件」时先闪一帧示例数据（`2.3 GB / 64 GB`、`ModernQQ_v0.1.0.apk` 之类），再被真数据替换。
+- 根因：`FilesMaterial.kt` / `FilesMiuix.kt` 的初始值是 `ContentRepository.storage` / `ContentRepository.files`（示例），
+  `LaunchedEffect` 拿到真数据才覆盖，中间那一帧就是假数据。
+- 修法（两套 UI 同步）：
+  ```kotlin
+  val liveSource = AppDataSources.myFilesSource
+  var storage by remember { mutableStateOf(if (liveSource != null) null else ContentRepository.storage) }
+  var files by remember { mutableStateOf(if (liveSource != null) emptyList() else ContentRepository.files) }
+  var loading by remember { mutableStateOf(liveSource != null) }
+  LaunchedEffect(Unit) {
+      val source = liveSource ?: return@LaunchedEffect
+      try { …加载并赋值… } finally { loading = false }
+  }
+  ```
+  渲染侧：`if (storage != null) { item(key="storage") { StorageCardMaterial(storage = storage!!) } }`；
+  空态改成 `if (!loading && files.isEmpty())`。
+  → **示例数据只在独立 App 形态（没有任何数据源）出现**，宿主形态从第一帧就是真数据。
+- 真机：Material / Miuix 都在点击后 0.3 s 抓帧，第一帧已是 `已用 12.6 GB，共 935.9 GB / 图片 114.0 MB …`，无假数据闪现。
+- 经验：以后凡是「示例数据 → 真数据」的页面，初始值都要按 `AppDataSources.xxxSource != null` 分流，别拿示例数据当默认。
+
+### 「钱包」直接跳宿主原生页（2026-12-05 21:25，已完成）
+
+- 宿主钱包页 = `com.tencent.mobileqq/com.tencent.biz.TenpayActivity`，但它**不能单独起**
+  （`am start -n …/.TenpayActivity` 会立刻 `checkFinished=true` 自杀，logcat 是
+  `QWalletToolFragmentActivity.doOnCreate` → `QPublicFragmentActivity.finish()`）。
+  该 Activity 继承 `cooperation.qwallet.plugin.QWalletToolFragmentActivity`，自身和父类在
+  `/tmp/c22.dump`（类在 `:51510` 与 `:51038`）里都没有 const-string，真正逻辑在
+  `com.tencent.mobileqq.qwallet.home.QWalletHomeFragment`。
+- **正解**：`QPublicFragmentActivity` 只认两个 extra（`/tmp/c7.dump` 该类在 `:223913`，
+  const-string 只有 `public_fragment_class` 与 `public_fragment_window_feature`）：
+  ```bash
+  am start -n com.tencent.mobileqq/com.tencent.mobileqq.activity.QPublicFragmentActivity \
+    --es public_fragment_class com.tencent.mobileqq.qwallet.home.QWalletHomeFragment
+  ```
+  真机实测打开完整「QQ钱包」页（待认证/余额/Q币/领福利 + 金融理财/游戏娱乐/生活服务/腾讯公益）。
+- 实现：
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：`fun openNativeWallet(): Boolean`
+    （起 `QPublicFragmentActivity` + `putExtra("public_fragment_class", "com.tencent.mobileqq.qwallet.home.QWalletHomeFragment")`，
+    优先 `lastResumedActivity`，退回 `appContext + FLAG_ACTIVITY_NEW_TASK`，日志 `openNativeWallet: launched via=…`）。
+  - `AppDataSources.kt`：`ProfileEditSource` 重命名为 `interface HostPageSource { openNativeEditProfile(); openNativeWallet() }`，
+    变量 `profileEditSource` → `hostPageSource`。
+  - `UiHost.kt`：`AppDataSources.hostPageSource = QqHostPageSource()`（`QqHostPageSource` 实现两个方法，
+    定义在 `object QqBridge` 外部）。
+  - `ProfileMaterial.kt` / `ProfileMiuix.kt`：钱包行 `onClick` →
+    `if (AppDataSources.hostPageSource?.openNativeWallet() != true) navigator.push(Route.Wallet)`。
+- 真机：Miuix 与 Material 都点过「钱包」→ `QPublicFragmentActivity`，BACK 正常回 ModernQQ。
+
+### 「编辑资料」直接跳宿主原生页（2026-12-05 21:15，已完成）
+
+- 宿主原生编辑资料页 = `com.tencent.mobileqq.activity.FriendProfileMoreInfoActivity`（真机 `dumpsys activity activities`
+  从 `FriendProfileCardActivity` 用 `resultCode=1022` 拉起时抓到的）。
+- **零 extras 就能独立打开**（`am start -n com.tencent.mobileqq/.activity.FriendProfileMoreInfoActivity` 实测出图），
+  不需要像旧 scheme 那样带 `uin`/`uid`。
+- 页面内容：头像、签名、昵称、性别、生日、个性标签、精选照片、教育经历（大学/中学/小学）、公司 ——
+  全部由 QQ 自己保存上传，**点「头像」进的是 `AIAvatarProfileThemeActivity`（AI 头像页），那里才是真正能改服务器头像的入口**。
+  这条比我们自研上传靠谱得多，别再折腾 `setHeader`/QIPC。
+- 实现：
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：`fun openNativeEditProfile(): Boolean`
+    用 `lastResumedActivity`（由 `UiHost` 挂载覆盖层时 `rememberHostActivity` 注入）`startActivity`，
+    拿不到实例时退回 `appContext + FLAG_ACTIVITY_NEW_TASK`；日志 `openNativeEditProfile: launched via=…`。
+  - `app/src/main/java/io/github/haperwu/modernqq/data/source/AppDataSources.kt`：新增
+    `interface ProfileEditSource { fun openNativeEditProfile(): Boolean = false }` + `@Volatile var profileEditSource`。
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/UiHost.kt`：
+    `AppDataSources.profileEditSource = QqProfileEditSource()`。
+  - `ProfileMaterial.kt` / `ProfileMiuix.kt`：`onEditClick` 改为
+    `if (AppDataSources.profileEditSource?.openNativeEditProfile() != true) navigator.push(Route.EditProfile)` ——
+    宿主形态跳原生页，独立 App 形态仍走我们自己的编辑资料页（`EditProfileMaterial/Miuix` 保留作回退）。
+
 ### 踩过的坑（已验证，别再重复）
+
+> **换头像「真上传」整条路走不通（2026-12-05 结论，勿再重复尝试）**
+>
+> 1. **老 QIPC `CommonModule/set_avatar`**（`IQQAvatarIpcUpdateAvatarUtilsApi.setUserAvatar`）在 QQ 9.2.55 上恒回
+>    `code: -10000, desc: file not exist`。10 种路径写法（`filesDir` / `getExternalFilesDir` / `cacheDir` /
+>    `externalCacheDir` / `/sdcard/Pictures` / `/sdcard/DCIM/Camera`，带与不带 `file://`）全灭，耗时 5–70 ms、
+>    报错完全一致 → 是服务端规则拒绝，不是文件路径问题。反编译证据：`/tmp/c17.dump` 里
+>    `QQAvatarIpcUpdateAvatarUtilsApiImpl.callIpcSetAvatar` 组 `Bundle{"param_avatar_path", "PhotoConst.SYNCQZONE",
+>    "param_need_crop_to_square"}` → `QIPCClientHelper…callServer("CommonModule","set_avatar",bundle,cb)`。
+> 2. **NT 内核 `IKernelProfileService.setHeader(String, IOperateCallback)`** 看着是正解，但
+>    `IKernelService.getProfileService()` 返回的实现类 `com.tencent.qqnt.kernel.api.impl.ProfileService` 是**混淆包装类**：
+>    它既不实现 `IKernelProfileService`（直接 invoke 会抛 `IllegalArgumentException: Expected receiver of type
+>    …IKernelProfileService, but got …ProfileService`），方法名也全混淆。按签名 `(String, String→IOperateCallback)`
+>    在本类里**唯一**命中的 `x0` 其实是**改昵称**——`NTKernel` 日志明确写着
+>    `[set profile]->info: ; nick: /sdcard/Pictures/modernqq_self_avatar.jpg`，也就是说拿它当上传
+>    **会把 QQ 昵称写成文件路径**（本次已发生并已用同一方法改回 `Haper`，别重犯）。
+> 3. **宿主自己的头像裁剪界面可以起**：`com.tencent.mobileqq.activity.photo.PhotoCropForPortraitActivity` +
+>    extras `PhotoConst.SINGLE_PHOTO_PATH` / `PhotoConst.TARGET_PATH` / `PhotoConst.TARGET_WIDTH` /
+>    `PhotoConst.TARGET_HEIGHT` / `PhotoConst.CLIP_WIDTH` / `PhotoConst.CLIP_HEIGHT` /
+>    `PhotoConst.START_ACTIVITY_FOR_RESULT` 能拉起 QQ 自己的「移动和缩放」（截图 `/tmp/cr2s.png`），
+>    点「完成」产出 199,175 B 的裁剪图 —— 但产物同样过不了上面两条上传入口。启动它需要宿主 `Activity` 实例
+>    （`QqBridge.rememberHostActivity` 由 `UiHost` 挂载覆盖层时注入），否则报 `cropAvatar: no resumed activity`。
+> 4. 结论：**头像只做本机生效**（`data/repository/SelfAvatar.kt`，复制到 `filesDir` + `SharedPreferences`）。
+>    `QqBridge.setSelfAvatar` 保留为「恒返回 false」的入口 + 说明。真要上传，下一步应该找 `ProfileService`
+>    混淆方法里真正的 `setHeader`（目前只有 28 个方法，其中 `(String, IOperateCallback)` 只有 `x0`，
+>    说明 `setHeader` 可能根本不在这个 impl 上，需要找另一条 NT 上传链路，例如 `updateProfileData(String, byte[], cb)`）。
 
 1. **模块装了完全不加载**：只 `compileOnly("io.github.libxposed:api")` 会静默丢弃。必须有 `service` 依赖带出的 `<provider io.github.libxposed.service.XposedProvider authorities="<applicationId>.XposedService">`。验证：`aapt2 dump xmltree --file AndroidManifest.xml <apk> | grep XposedProvider`。
 2. **`am start` 起 QQ 拿不到注入**：OPPO AppQuickStart 预热进程绕过 Zygisk。必须让用户从桌面点开。（但 `am force-stop` 后 `am start` 在多数情况下可用，实测 13:36 那次成功。）

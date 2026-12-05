@@ -56,7 +56,6 @@
     <string name="profile">我的</string>
     <string name="profile_signature">这个人很懒，什么都没有留下</string>
     <string name="profile_edit">编辑资料</string>
-    <string name="profile_favorites">我的收藏</string>
     <string name="profile_files">我的文件</string>
     <string name="profile_wallet">钱包</string>
     <string name="profile_services">服务</string>
@@ -268,19 +267,14 @@
     <string name="edit_profile_birthday">生日</string>
     <string name="edit_profile_region">地区</string>
     <string name="edit_profile_saved">资料已保存</string>
+    <string name="edit_profile_avatar_saved">头像已更换（仅本机生效）</string>
+    <string name="edit_profile_avatar_failed">换头像失败，请重试</string>
+    <string name="edit_profile_avatar_reset">长按恢复原头像</string>
     <string name="gender_male">男</string>
     <string name="gender_female">女</string>
     <string name="gender_secret">保密</string>
 
     <!-- ========== 我的收藏 / 我的文件 ========== -->
-    <string name="favorites_title">我的收藏</string>
-    <string name="favorites_all">全部</string>
-    <string name="favorites_text">文字</string>
-    <string name="favorites_link">链接</string>
-    <string name="favorites_image">图片</string>
-    <string name="favorites_file">文件</string>
-    <string name="favorites_voice">语音</string>
-    <string name="favorites_empty">暂无收藏内容</string>
     <string name="files_title">我的文件</string>
     <string name="files_storage">存储空间</string>
     <string name="files_storage_used">已用 %1$s，共 %2$s</string>

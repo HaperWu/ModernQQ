@@ -204,6 +204,9 @@ internal object UiHost {
         io.github.haperwu.modernqq.data.source.AppDataSources.messageSource = QqMessageSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.contactSource = QqContactSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.emojiSource = QqEmojiSource()
+        io.github.haperwu.modernqq.data.source.AppDataSources.myFilesSource = QqMyFilesSource()
+        io.github.haperwu.modernqq.data.source.AppDataSources.selfAvatarSource = QqSelfAvatarSource()
+        io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource = QqHostPageSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.chatSettingSource = QqChatSettingSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.addFriendSource = QqAddFriendSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.qrActionSource = QqQrActionSource()
@@ -397,6 +400,8 @@ internal object UiHost {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
+        // 把当前 Activity 交给桥接：起宿主裁剪/分享等界面时需要它当调用方。
+        io.github.haperwu.modernqq.xposed.QqBridge.rememberHostActivity(activity)
         Log.i(
             TAG,
             "compose overlay attached to decorView (${activity.javaClass.simpleName})",
