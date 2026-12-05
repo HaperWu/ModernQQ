@@ -1,4 +1,45 @@
 # TODO
+- [x] 发布 0.2.1（2026-12-06 00:18）
+  - `versionCode 6` / `versionName 0.2.1`；APK 4,315,181 B，sha256 `c5d28e8e1d28da7ea3203aa97e464f5ee8d59a138973d753a186c351e90df671`。
+  - 提交 `3ce5247` + tag `6-0.2.1`；两仓库 release 均已上传 `ModernQQ-v0.2.1.apk`（下载复算一致）。
+
+- [x] 「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」（2026-12-06 00:07）
+  - 根因：`mapRecentContact` 标题兜底 `QQ用户($peerUin)`，而 chatType=16（频道）/ 131（关联账号）的 peerUin 恒为 0。
+  - 修法：`associatedAccountUid = 9992L` → 「我的关联QQ账号」；`chatType == 16` → `guildNameOf()` 取频道名、取不到回退「频道」；兜底改 `peerUin > 0 ? QQ用户(n) : 会话`。
+  - 真机：频道行显示「频道」、「我的关联QQ账号」正常；临时 `recentDebug` 日志已删。
+  - 遗留：频道行还没显示真实频道名（`guildNameOf` 同步取 `getGuildInfoFromCache` 目前拿不到，等内核缓存后再说）。
+
+- [x] 「加号 → 创建群聊」不再报「群创建失败」（2026-12-05 23:57）
+  - 修 `createGroupByBean` 回调：`com.tencent.qqnt.troop.b` 只有 `onResult(int,String,String,boolean)`，之前拦错了方法名所以永远超时。
+  - 内核两条路仍不可用：带成员 → `1006`；去掉成员 → `code=2 服务器忙`（原生页同样参数 `errCode:0`，推测缺 `refreshCreateInfo` 的服务端配置）。
+  - 定案：+ 菜单改走宿主原生建群页 `QRoute.api(ITroopCreatePage).launchCreatePage(Activity)`（`QqBridge.openNativeCreateGroup()` + `HostPageSource.openNativeCreateGroup()`）。
+  - 真机：原生建群页正常拉起，选 2 人创建成功（群号 1136847965，测试群）。
+
+- [x] 本机改过的他人头像在「消息」「联系人」列表生效（2026-12-05 23:32）
+  - `ContactAvatar` 加 `uidKeyOf` / `pick`（`tim_(数字|friend|group)_` → uid），save 同时写原 id 与 uid 两个键，老数据在 `ensureLoaded` 里补 uid 键。
+  - 新增 `ui/component/ContactAvatarPath.kt` 的 `rememberContactAvatarPath(id, fallback)`，会话行 ×2 + 联系人行 ×2 接入。
+  - **踩坑**：保存文件名固定时换图不刷新（Compose 按路径缓存图片）；改成带时间戳的文件名并删旧图。
+  - 真机验证：Haper 改洋红 → 消息列表 + 联系人列表同时变，重启保持。
+
+- [x] 修「长按改他人头像」的 Toast 文案（2026-12-05 23:12）
+  - 原来误用预览下载的 `chat_avatar_saved`「头像已保存到相册」；新增 `chat_contact_avatar_saved` / `_failed`，两套 UI 改指向；真机验证通过。
+
+- [x] 消息里的号码识别 + 四项操作（2026-12-05 22:57）
+  - 桥接不用改：号码直接从消息文本里正则识别。
+  - `ui/screen/chat/LinkText.kt`：新增 `LinkSpanKind { URL, MENTION, QQ, PHONE }`；`linkifyContent` 加 `numberColor` / `onNumber`；`PhoneRegex = (?<!\d)(?:\+?86[-\s]?)?(?:1[3-9]\d{9}|0\d{2,3}[-\s]?\d{7,8})(?!\d)`、`QqNumberRegex = (?<!\d)[1-9]\d{4,11}(?!\d)`，先电话后 QQ，跳过与 URL/@ 重叠的片段；数字带下划线提示可点。
+  - 新增 `ui/screen/chat/NumberActionSheet.kt`：Dialog 面板，四项 = 复制 / 呼叫（`ACTION_DIAL tel:`，仅电话）/ 添加到手机通讯录（`ACTION_INSERT` + `ContactsContract.Intents.Insert.PHONE`，仅电话）/ 找人/群（`Route.GlobalSearch(number)`）。
+  - `Route.GlobalSearch` 从 `data object` 改成 `data class GlobalSearch(val keyword: String = "")`；`ModernQQRoot` 传 `key.keyword`；`GlobalSearchScreen(initialKeyword: String = "")`。
+  - 两套气泡都接入（`TextBubbleMaterial` / `TextBubbleMiuix`），`userId` 判定沿用 `message.atList`。**注意**：纯文字消息走的是 `TextBubble*`；带真实图片的走 `MultiPartBubble*`（那里的 `linkifyContent` 还没传 mention/number 参数，属已知缺口）。
+  - 真机（Material）：`tel13800138000qq123456789` 里 `13800138000` 与 `123456789` 均着色（采样像素 `#BBDEFB`）；点号码弹出面板，标题为号码本身，四项齐全；点「找人/群」跳到全局搜索并预填号码、命中该消息。
+  - strings 新增 `chat_number_copied / copy / call / add_contact / find / action_failed / add_contact_failed`。
+
+
+- [x] 消息里 `@某人` 标蓝 + 点击跳资料页（2026-12-05 22:47）
+  - 模型 `ChatAt` / `ChatMessage.atList`；桥接 `collectAtList` 从 TextElement 取 `atType` + `atNtUid`。
+  - `linkifyContent` 支持 mention（先按 `atList` 原文精确匹配带空格的昵称，正则兜底）。
+  - 新增 `openMentionProfile`：有 uid 直接跳 `Route.ContactDetail`，无 uid 再查群成员。
+  - 踩坑：只按昵称匹配会失败（`@花开富贵`），必须用元素里的 uid；ADB 点击要落在蓝色文字上。
+  - 遗留：Miuix 侧代码与 Material 完全同源（同一个 `linkifyContent` + `openMentionProfile`），本轮真机只在 Material 上复核过。
 
 ## 正在进行
 
@@ -44,6 +85,18 @@
 ## 已完成：0.2.0 发版（2026-12-05 22:03）
 - ✅ versionCode 5 / versionName 0.2.0；module.prop 同步。
 - 内容：移除我的收藏、我的文件接真数据且不闪示例、编辑资料/钱包跳原生页、群成员宫格进资料页、长按我的头像换本地头像、通话记录排序修复。
+
+## 已完成：聊天信息页头像预览 + 长按下载（2026-12-05 22:23）
+- ✅ 单聊聊天信息页点头像 → 全屏预览（`ChatInfoAvatarPreview` 共享组件，两套 UI 都接）。
+- ✅ 预览内长按头像 → 保存到 `Pictures/ModernQQ`（API 29+ 走 MediaStore），Toast 提示。
+- 群聊有管理权限时仍走「更换群头像」，行为不变。
+- 坑：QQ 头像缓存名常是 `xxx.0`，扩展名要白名单兜底成 `jpg`，否则存成 `.0.jpg`。
+
+## 已完成：长按他人头像 → 本机改他人头像（2026-12-05 22:34）
+- ✅ 新增 `data/repository/ContactAvatar.kt`（chatId → 本地图片，SharedPreferences 行格式 + StateFlow）。
+- ✅ 聊天信息页长按头像选图 → 本页 + 聊天页顶栏都换图；重启后仍在。
+- 群聊不受影响（仍走「更换群头像」）。
+- 待办：会话列表行还没用这层覆盖（仍显示宿主原头像）。
 
 ## 待办（按优先级）
 

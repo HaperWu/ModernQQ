@@ -1,7 +1,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-05 22:03（Asia/Shanghai）
+2026-12-06 00:18（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -146,6 +146,7 @@ ModernQQ/                                  # 仓库根 = Gradle 根工程
 
 ## 关键文件及作用
 
+
 ### 宿主侧（`app/src/main/java/io/github/haperwu/modernqq/xposed/`）
 
 | 文件 | 行数 | 作用 |
@@ -289,6 +290,170 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
 6. **不改协议层，不做自动化点按测试** —— 功能验收由用户点，用 logcat / 截图取证。
 
 ## 已知 bug、坑、失败尝试
+
+### 00:18 发布 0.2.1
+
+- 版本：`app/build.gradle.kts:84-85` `versionCode = 6` / `versionName = "0.2.1"`；`module.prop` `version=0.2.1` / `versionCode=6`。
+- 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` BUILD SUCCESSFUL in 1m 24s。
+  产物 4,315,181 B，sha256 `c5d28e8e1d28da7ea3203aa97e464f5ee8d59a138973d753a186c351e90df671`。
+  签名 `CN=HaperWu, OU=ModernQQ, O=ModernQQ, L=Beijing, ST=Beijing, C=CN`，证书 SHA-256 `6eb546daf2edb839e8c9e5b5d539b944278a419598b629faab4904f31ff6c7c3`。
+- 提交 `3ce5247`「0.2.1：…」→ tag `6-0.2.1` → push 成功（第一次 push 失败，重试后成功；`git ls-remote origin refs/heads/main` = `3ce5247`）。
+- 两仓库 release 均有 `ModernQQ-v0.2.1.apk`，下载复算 sha256 与本地一致：
+  - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
+  - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
+- 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 00:07 「QQ频道」「我的关联QQ账号」不再显示成「QQ用户(0)」
+
+- 现象：会话列表里 QQ 频道会话显示「QQ用户(0)」。
+- 根因：`QqBridge.mapRecentContact` 的标题兜底是 `"QQ用户($peerUin)"`，而这几类伪会话 `peerUin` 恒为 0。
+- 真机取证（临时 `recentDebug:` 日志抓到两个零 uin 会话）：
+  - `chatType=16 peerUid=580418224080898225` → QQ 频道（guild）
+  - `chatType=131 peerUid=9992` → 「我的关联QQ账号」（宿主这几个版本不再给 `peerName`）
+- 修法（`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`）：
+  - 新增 `associatedAccountUid = 9992L`（与既有 `troopAssistantUin = 9994L` 同风格）；
+    `isAssociatedAccount = chatType == 131 && (peerUid == "9992" || peerUin == 9992L)` → 标题「我的关联QQ账号」。
+  - `isGuild = chatType == 16` → 标题走 `guildNameOf(peerUid) ?: "频道"`；`guildNameOf` 用
+    `kernelService.getGuildService().getGuildInfoFromCache(longGuildId).getGuildName()`。
+  - 兜底不再是 `QQ用户($peerUin)`：改为 `if (peerUin > 0L) "QQ用户($peerUin)" else "会话"`。
+- 真机：频道行显示「频道」（`guildNameOf` 目前返回 null，即内核缓存里还没这个频道的信息），
+  「我的关联QQ账号」行恢复正常；无 FATAL。
+- 待办：频道行想显示真实频道名，需要等 `GProGuild` 进缓存（`guildNameOf` 目前是同步取缓存）。
+
+### 23:57 「加号 → 创建群聊」改走宿主原生建群页（修「群创建失败」）
+
+- 现象：+ 菜单「创建群聊」选人后确认 → Toast「群创建失败」。
+- 排查过程与结论：
+  1. `createGroupByBean` 的回调签名写错了：`com.tencent.qqnt.troop.b` 只有
+     `onResult(int code, String groupCode, String groupName, boolean success)`，
+     我们原先只拦 `m.name == "a"`，所以永远收不到回调 → 15 s 超时。已改对。
+  2. 改对后两条路都回 `code=1006`（100 ms 内，说明是**本地/参数**校验）：把 `classify` 从 10010 改 0 无效；
+     把邀请成员从请求里去掉后变成 `code=2 抱歉，服务器忙`（说明已经发到服务端、被服务端拒）。
+  3. 用 QQ 原生建群页抓到了「成功请求」的真实参数：
+     `gSize:1, gOption:2, class:10010, type:1, inviteMembers:[自己+选中的人]`，
+     返回 `errCode:0, groupCode=1136847965`。把我们的 `TroopCreateInfo` 按这个原样对齐
+     （`groupOption=2`、`classify=10010`、`inviteMembers` 含自己、`troopSize=1`、群名留空）后，
+     服务端**仍然**回 `code=2 抱歉，服务器忙`。
+  4. 判断：原生页面在发请求前会先走 `ITroopCreateInfoService.refreshCreateInfo` 拉服务端建群配置
+     （`createFlag`/`appId` 等），自研请求拿不到这些值，所以服务端不认。
+- 定案：UI 侧「+ → 创建群聊」改为**直接拉起宿主原生建群页**
+  `QRoute.api(ITroopCreatePage).launchCreatePage(Activity)`（实现在 `QqBridge.openNativeCreateGroup()`，
+  接进 `AppDataSources.HostPageSource`，`ChatPager.kt` 的 `onCreateGroup` 优先用它，独立 App 形态才回退自研选人页）。
+  自研 `QqBridge.createGroup` 保留但只作为无宿主时的兜底，函数注释已写清「两条 API 路都建不出群」的原因。
+- 真机：+ → 创建群聊 → `QPublicFragmentActivity` 原生建群页；选 2 人 → 立即创建 → `errCode:0`，
+  新群「Haper、Haper」出现在会话列表（群号 1136847965，测试群，可自行解散）。
+- 备注：`TroopCreateLogicActivity` 是 manifest 里唯一的建群 Activity，但 `am start` 后立刻自毁，
+  不能作为入口。
+
+### 23:32 本机改过的他人头像在「消息」「联系人」列表也生效
+
+- 需求：改了对方头像后，消息列表行 / 联系人列表行还在显示宿主原头像。
+- 根因两条：
+  1. 列表行完全没读 `ContactAvatar`，只用 `chat.avatarPath` / `contact.avatarPath`；
+  2. **同一个人的 id 在不同页面不一样**：聊天页 `tim_1_u_xxx`、会话列表 `tim_103_u_xxx`、联系人 `tim_friend_u_xxx`，
+     所以就算加了一层覆盖，也会因为 key 对不上而 miss。
+- 改法：
+  - `data/repository/ContactAvatar.kt` 新增 `uidKeyOf(id)`（正则 `^tim_(?:\d+|friend|group)_(.+)$` 取尾部 uid）、
+    `pick(map, id)`（先按原 id、再按 uid 兜底）、`ensureLoaded` 里对老数据补一份 uid 键；
+    `save` 时同时写「原 id」与「uid」两个键。
+  - 新增 `ui/component/ContactAvatarPath.kt`：`rememberContactAvatarPath(id, fallback)` = `flow.collectAsState()` +
+    `ensureLoaded` + `pick(...) ?: fallback`，列表行一行接入。
+  - `ChatMaterial.kt` / `ChatMiuix.kt` 的会话行、`ContactsMaterial.kt` / `ContactsMiuix.kt` 的联系人行改用该 helper。
+  - **踩坑（重要）**：一开始文件名是固定的 `contact_avatar_<hash>.jpg`，换图后路径不变 → Compose 的
+    `rememberLocalImage(path)` 按路径缓存，界面继续显示旧图（表现为「Toast 成功但列表没变」）。
+    改成 `contact_avatar_<hash>_<时间戳>.jpg` 并删掉旧文件后，换图立刻刷新。
+- 真机（Miuix 列表）：把 Haper 的头像改成纯洋红测试图 → 消息列表行、联系人列表行**同时**变洋红，重启后保持。
+- 调试期加的 `rowAvatar` / `avatarList` 临时日志已删（`grep -c` 均为 0）。
+
+### 23:12 修「长按聊天信息头像改他人头像」的 Toast 文案
+
+- 现象：长按对方头像选好图片后，Toast 弹的是「头像已保存到相册」——那是预览页「长按可下载」的文案，语义完全不对。
+- 根因：`ChatInfoHeaderMaterial` / `ChatInfoHeaderMiuix` 里 `avatarSavedText` / `avatarFailedText` 直接取
+  `R.string.chat_avatar_saved` / `R.string.chat_avatar_save_failed`（给下载头像用的那两条）。
+- 修法：`res/values/strings.xml` 新增 `chat_contact_avatar_saved`「已更换对方头像（仅本机生效）」、
+  `chat_contact_avatar_failed`「更换对方头像失败」；两套 UI 的 `stringResource` 改指向新文案，并留注释说明不能复用下载文案。
+- 真机（Material）：聊天信息页长按 Haper 头像 → 选图 → Toast「已更换对方头像（仅本机生效）」✅
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 3s；`:app:assembleRelease` BUILD SUCCESSFUL in 1m 4s。
+
+### 22:58 消息里的号码（QQ 号 / 电话）标蓝 + 四项操作
+
+- `ui/screen/chat/LinkText.kt`：新增 `internal enum class LinkSpanKind { URL, MENTION, QQ, PHONE }`；
+  `linkifyContent` 增加 `numberColor: Color? = null` / `onNumber: ((String, LinkSpanKind) -> Unit)? = null`。
+  电话 `PhoneRegex = (?<!\d)(?:\+?86[-\s]?)?(?:1[3-9]\d{9}|0\d{2,3}[-\s]?\d{7,8})(?!\d)`，
+  QQ 号 `QqNumberRegex = (?<!\d)[1-9]\d{4,11}(?!\d)`；先电话再 QQ，跳过与 URL / `@` 重叠的片段；
+  数字 SpanStyle 带 `TextDecoration.Underline`（自己的蓝气泡上纯浅色不够显眼）。
+- 新增 `ui/screen/chat/NumberActionSheet.kt`（普通 `Dialog` 实现，两套 UI 共用）：
+  标题是号码本身，四项 —— 复制（`ClipboardManager` + Toast 已复制）、呼叫（`Intent.ACTION_DIAL`，
+  仅电话号）、添加到手机通讯录（`Intent.ACTION_INSERT` + `ContactsContract.Intents.Insert.PHONE`，仅电话号）、
+  找人/群（`navigator.push(Route.GlobalSearch(number))`）。
+- 路由：`Route.GlobalSearch` 由 `data object` 改为 `data class GlobalSearch(val keyword: String = "")`；
+  `ModernQQRoot` 里 `GlobalSearchScreen(initialKeyword = key.keyword)`；`ChatMiuix.kt` 的搜索框 push 改成 `Route.GlobalSearch()`。
+- 两套气泡接入：`TextBubbleMaterial` / `TextBubbleMiuix` 传 `numberColor`（自己气泡 `inversePrimary` / `Color(0xFFBBDEFB)`）
+  与 `onNumber = { value, kind -> numberAction = value to kind }`，并把 `NumberActionSheet` 挂在同一 composable 末尾。
+- strings：`chat_number_copied`、`chat_number_copy`、`chat_number_call`、`chat_number_add_contact`、
+  `chat_number_find`、`chat_number_action_failed`、`chat_number_add_contact_failed`。
+- 真机（Material）：发一条 `tel13800138000qq123456789` → `13800138000`、`123456789` 均着色（像素采样 `#BBDEFB`）；
+  点号码弹面板（标题 `13800138000`，四项齐全）；点「找人/群」进全局搜索且预填号码、命中该条消息。
+- 已知缺口：带真实图片的多元素气泡走 `MultiPartBubbleMaterial/Miuix`，那里的 `linkifyContent` 仍只传 `linkColor`，
+  所以图片混排消息里的 @ / 号码不会着色也不会响应点击。
+
+### 22:47 消息里的 @ 艾特标蓝 + 点击跳资料页
+
+- **需求**：消息里的 `@某人` 标蓝，点击直接打开对方主页。
+- **模型**（`data/model/Message.kt`）：新增 `@Immutable data class ChatAt(display, uid, type)`；`ChatMessage` 在 `atMe` 后加 `val atList: List<ChatAt> = emptyList()`。
+- **桥接**（`xposed/QqBridge.kt`）：新增 `private fun collectAtList(elements)`，遍历 `ELEMENT_TYPE_TEXT` 元素读 `getTextElement().getAtType() > 0` 与 `getAtNtUid()`；`ElementInfo` 加 `atList`；`describeElements` / `describeElementsWithParts` 的 TEXT 分支都带上；`mapMsgRecord` 传 `atList = described.atList`。
+  - 关键：**必须用元素里的 uid**，只靠昵称匹配会失败（实测 `@花开富贵` 名字对不上群成员列表，Toast「找不到该成员」）。
+- **着色/点击**（`ui/screen/chat/LinkText.kt`）：`linkifyContent` 扩参 `mentionColor` / `onMention` / `mentionDisplays`；先用 `mentionDisplays` 原文精确 `indexOf`（昵称可能带空格，如 `@[X7p长续航] meowjiao`），再用 `MentionRegex = Regex("""@[^\s@，。！？；：、]{1,40}""")` 兜底补漏并跳过重叠；mention 走 `LinkAnnotation.Clickable` + `SpanStyle(color, FontWeight.Medium)`，URL 逻辑不变。
+- **跳转**（新增 `ui/screen/chat/MentionProfile.kt`）：`openMentionProfile(context, navigator, scope, chatId, name, failedMessage, uid)` —— `uid` 非空直接 `Route.ContactDetail(chatId, uid)`；否则 `loadChatInfoFast().members` 按名找，再 `loadGroupMembers` 兜底，都没有 Toast `chat_mention_open_failed`。
+- **两套 UI 同步**：`ChatDetailMaterial.kt` 的 `TextBubbleMaterial` 与 `ChatDetailMiuix.kt` 的文本气泡都传 `mentionColor`（自己气泡用 `inversePrimary` / `Color(0xFFBBDEFB)`，他人气泡用 `primary`）、`mentionDisplays`、`onMention`。
+- **真机（Material，QQ 9.2.55）**：`@[X7P]WozkyBiander(开发証吹中)`、`@花开富贵`、`@[X7p长续航] meowjiao` 全部整段标蓝；点他人气泡的 `@[云浏览器开发者]Magniswan` → 用户资料页（QQ 3457461770）；点自己气泡的 `@[X7p长续航] meowjiao` → 资料页（QQ 3493487882）。
+- **踩坑**：ADB 点击要落在蓝色文字本身；自己气泡是右对齐，x 要往右（≈560），y 按内容行算，点偏了落在普通文字上就没反应。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL；`:app:assembleRelease` BUILD SUCCESSFUL in 1m 5s（装机验证用）。
+
+### 聊天信息页长按对方头像 → 本机改他人头像（2026-12-05 22:34）
+
+- 需求：`User said: "在他人聊天信息界面长按他人头像可以本地修改他人头像"`。
+- 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/ContactAvatar.kt`（照 `SelfAvatar` 的思路）：
+  - `object ContactAvatar`，prefs `modernqq_contact_avatar` 里存 `key \t path` 行格式（key = `chat.id`，含 `/`、`:` 等字符所以不用 `=`）；
+  - `flow: StateFlow<Map<String, String>>` 供界面响应式读取；`ensureLoaded` / `resolve` / `save(context, key, uri)` / `clear`；
+  - 文件落 `filesDir/contact_avatar_<key.hashCode().toUInt().toString(16)>.jpg`，读回时校验 `File.isFile`。
+- 接入（两套 UI 同构）：
+  - `ChatInfoMaterial.kt` / `ChatInfoMiuix.kt` 的 `ChatInfoHeaderMaterial` / `ChatInfoHeaderMiuix`：
+    `collectAsState` 读覆盖表 + `LaunchedEffect(Unit) { ContactAvatar.ensureLoaded(ctx) }`，
+    `val effectiveAvatarPath = contactAvatars[chat.id] ?: chat.avatarPath`；
+    头像 modifier 从 `clickable` 改成 `combinedClickable(onClick = 预览, onLongClick = 选图器)`；
+    选图回调用 `ContactAvatar.save(ctx, chat.id, uri)` + Toast `chat_avatar_saved` / `chat_avatar_save_failed`。
+  - `ChatDetailMaterial.kt` 的 `ChatTopBarTitleOverlayMaterial` 与 `ChatDetailMiuix.kt` 的 `ChatTopBarTitleWithAvatarMiuix`
+    也读同一张覆盖表，聊天页顶栏头像跟着变。
+  - 群聊不受影响（长按无动作，仍走原来的「更换群头像」）。
+- 真机（Material 实测）：聊天信息页长按 HaHa 头像 → 系统 `PhotoPickerActivity` → 选蓝色测试图 → 本页与聊天顶栏头像都变蓝；
+  重启 App 后仍是蓝图（`/data/data/com.tencent.mobileqq/files/contact_avatar_85710653.jpg` +
+  `shared_prefs/modernqq_contact_avatar.xml` 里 `tim_1_u_nG02j6ZjCZtlOdY-PlKJGQ → 该路径`）。
+- 已知限制：会话列表行仍显示宿主原头像（本次只覆盖「聊天信息页 + 聊天页顶栏」两个位置）。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 6s。
+
+### 聊天信息页点头像可预览、长按可下载（2026-12-05 22:23）
+
+- 需求：`User said: "在他人聊天信息界面点击他人头像可以预览他人头像"` + `"长按可下载"`。
+- 现状改前：`ChatInfoMaterial.kt:283` / `ChatInfoMiuix.kt:323` 只在 `chat.isGroup && role.canManage` 时挂
+  `onAvatarClick`（打开「更换群头像」），**单聊头像完全不可点**。
+- 实现：
+  - `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatInfoScreen.kt` 新增共享
+    `@Composable internal fun ChatInfoAvatarPreview(name, seed, avatarPath, isGroup, isOnline, onDismiss)`：
+    `Dialog(usePlatformDefaultWidth = false)` + 黑色 0.92 遮罩的 `Column`，240.dp `ChatAvatar` + 底部提示
+    `R.string.chat_avatar_long_press_hint`（「长按可下载」）；点遮罩/头像关闭，**长按头像**调
+    `saveAvatarToGallery(context, avatarPath)` 并 Toast `chat_avatar_saved` / `chat_avatar_save_failed`。
+  - `saveAvatarToGallery`：`SDK_INT >= Q` 走 `MediaStore.Images.Media` 写入 `Pictures/ModernQQ`
+    （`IS_PENDING` 两段式），低版本直接写 `Environment.getExternalStoragePublicDirectory(DIRECTORY_PICTURES)/ModernQQ`。
+    扩展名只认 `png/jpg/jpeg/webp/gif`，否则回落 `jpg`（QQ 缓存名常是 `xxx.0`，不修会存成 `.0.jpg`）。
+  - 两套 UI 的 `ChatInfoHeaderMaterial` / `ChatInfoHeaderMiuix` 内部各加
+    `var showAvatarPreview by remember { mutableStateOf(false) }` 与
+    `val avatarClick = onAvatarClick ?: if (!chat.isGroup) { { showAvatarPreview = true } } else null`，
+    两处 `Modifier.clip(CircleShape).clickable(...)` 由 `onAvatarClick` 改为 `avatarClick`（群聊有权限仍是换群头像）。
+  - `strings.xml` 新增 `chat_avatar_saved` / `chat_avatar_save_failed` / `chat_avatar_long_press_hint`。
+- 真机（Material 与 Miuix 都验）：HaHa 单聊 → 聊天信息 → 点头像 → 全屏预览 + 「长按可下载」；
+  长按 → Toast「头像已保存到相册」，文件落到 `/sdcard/Pictures/ModernQQ/modernqq_avatar_<ts>.jpg`。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 4s。
 
 ### 0.2.0 发布（2026-12-05 22:03）
 
