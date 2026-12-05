@@ -380,6 +380,15 @@ interface HostPageSource {
 
     /** 宿主原生「创建群聊」页（QRoute `ITroopCreatePage.launchCreatePage`）。@return true = 已拉起。 */
     fun openNativeCreateGroup(): Boolean = false
+
+    /** 打开宿主「频道」主界面。 */
+    fun openNativeGuild(guildId: String): Boolean = false
+
+    /** 打开宿主「我的关联QQ账号」页。 */
+    fun openNativeAssociatedAccounts(): Boolean = false
+
+    /** 打开宿主原生「找人 / 找群」页（`contact.addcontact.AddContactsActivity`）。 */
+    fun openNativeAddContact(): Boolean = false
 }
 
 interface EmojiSource {

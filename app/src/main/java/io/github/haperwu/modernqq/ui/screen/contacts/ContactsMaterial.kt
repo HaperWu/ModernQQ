@@ -80,6 +80,7 @@ fun ContactsPagerMaterial(
     searchText: String,
     onSearchTextChange: (String) -> Unit,
     bottomInnerPadding: Dp,
+    onAddContact: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val listState = rememberLazyListState()
@@ -87,9 +88,7 @@ fun ContactsPagerMaterial(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val navigator = LocalNavigator.current
-    val onFeatureComingSoon: () -> Unit = {
-        Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
-    }
+    val onFeatureComingSoon: () -> Unit = onAddContact
     val searchResults = if (searchText.isBlank()) {
         emptyList()
     } else {

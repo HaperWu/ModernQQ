@@ -1,7 +1,22 @@
+### 00:58 原生界面模式下返回键直接回桌面（**未修好，进行中**）
+
+- 用户报：进原生 QQ 页面 → 打开一个会话 → 返回 → 直接到桌面（应回原生消息列表）。
+- 取证：`ActivityClient: activity finished by caller` 的 finish 栈为
+  `SplashActivity.finish ← SplashActivity.doOnBackPressed ← mqq.app.AppActivity.onBackPressed ← HostOwners.platformBackInvoked ← UiHost$registerPredictiveBack$callback$1.onBackInvoked`。
+  即 `QQ 的 AppActivity.onBackPressed()` 不调 super，最终直接 `finish()`。
+- `dumpsys activity activities`：原生聊天时任务里只有 `SplashActivity`（`sz=1`），聊天页是它内部的 Fragment。
+- 对照：我们自己的 Compose 界面里返回是正常的（`platformBackInvoked handled=true`，聊天 → 列表）。
+- 已落地但**未解决问题**的改动（`UiHost.kt` / `HostOwners.kt`）：
+  - `switchToNativeUi()` 增调 `unregisterPredictiveBack(activity)` 与 `clearViewTreeOwners(activity)`（把 decorView 的 `ViewTreeOnBackPressedDispatcherOwner` 换回 Activity）；
+  - `switchToOurUi()` 重新 `registerPredictiveBack`；
+  - `HostOwners.platformBackInvoked()` 的 native 分支只 `platformBackInProgress = false; return`。
+- 验证：`predictive back registered/unregistered` 日志都出现；但原生聊天里按返回仍退到桌面。
+- 下一步见 `TODO.md` 顶部该条。
+
 # 项目交接
 
 ## 更新时间
-2026-12-06 00:18（Asia/Shanghai）
+2026-12-06 01:22（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -291,6 +306,20 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
 
 ## 已知 bug、坑、失败尝试
 
+### 00:26 聊天信息页名字过长自动滚动（跑马灯）
+
+- 现象：聊天信息页头部名字超长时只被截断，不会滚动。
+- 修法（两套 UI 同改）：
+  - `ui/screen/chat/ChatInfoMaterial.kt` 的 `ChatInfoHeaderMaterial`：名字 `Text` 由
+    `overflow = TextOverflow.Ellipsis` 改为 `overflow = TextOverflow.Clip` + `softWrap = false`，
+    modifier 前面加 `Modifier.basicMarquee()`（`basicMarquee()` 只在内容溢出时才滚），
+    再接原来的 `.clickable(onClick = onNameClick)`。
+  - `ui/screen/chat/ChatInfoMiuix.kt` 的 `ChatInfoHeaderMiuix` 同样处理（原本是 19.sp / FontWeight(600)）。
+  - 两个文件都补了 `import androidx.compose.foundation.basicMarquee`。
+- 真机验收：用被改名成长数字串的群（群号 1136847965，列表里显示 `12345667646464646…`），
+  进「聊天信息」连拍 3 帧，Material 与 Miuix 两套的名字都在左右移动（帧间数字位置不同）。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 4s；`:app:assembleRelease` BUILD SUCCESSFUL in 55s。
+
 ### 00:18 发布 0.2.1
 
 - 版本：`app/build.gradle.kts:84-85` `versionCode = 6` / `versionName = "0.2.1"`；`module.prop` `version=0.2.1` / `versionCode=6`。
@@ -302,6 +331,56 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 01:22 「腾讯QQ频道」「我的关联QQ账号」图标恢复
+
+- 这两行是伪会话，宿主不给头像文件，之前 `ChatAvatar` 只能画首字（「频」「我」）。
+- 改法（3 处，两套 UI 共用）：
+  - `ui/component/ChatAvatar.kt`：新增 `avatarIcon: String? = null` 参数，没有真实头像时按值画内置图标
+    （`"guild"` → `Icons.Filled.Forum`，`"associated"` → `Icons.Filled.Link`），都取不到才回落首字。
+  - `data/model/Chat.kt`：`ChatItem` 新增 `avatarIcon: String? = null`。
+  - `xposed/QqBridge.kt` 的 `mapRecentContact`：`avatarIcon = when { isGuild -> "guild"; isAssociatedAccount -> "associated"; else -> null }`；
+    `ui/screen/chat/ChatMaterial.kt` / `ChatMiuix.kt` 的列表行把 `chat.avatarIcon` 透传给 `ChatAvatar`。
+- 真机：Material 与 Miuix 两套消息列表里「腾讯QQ频道」显示频道图标、「我的关联QQ账号」显示链接图标；其余行头像不受影响，FATAL 0。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 24s；`:app:assembleRelease` BUILD SUCCESSFUL in 1m 25s。
+
+### 01:16 「原生界面里会话页按返回直接回桌面」——已定位但**未修好**
+
+- 现象：进原生 QQ → 打开任意会话 → 按返回 → 直接看到桌面（整任务消失），而不是回到原生消息列表。
+- **stock 对照**：把本模块在 LSPosed 里 `enabled=0`，同样操作停在 `SplashActivity`（正常回列表）→ 确认是本模块注入导致的回归。
+- 硬事实（临时日志 `backDiag`）：返回时只有 `backDiag: doOnKeyDown passthrough native=true result=true finishing=false`，
+  `AppActivity.onBackPressed` 一次没走到；紧接着 `dumpsys activity activities` 里 QQ 的 Task/Activity 全部消失 ——
+  是 **`SplashActivity` 被真正 finish**，不是 `moveTaskToBack`。
+- 原生会话页不是独立 Activity：`SplashActivity tNNN sz=1` 里只有一个 Activity，会话是它内部的 Fragment 页面。
+- 已排除的假设（都在真机装过）：
+  1. `platformBackInvoked` 里改调 `activity.onBackPressed()` → 走 `SplashActivity.doOnBackPressed` → `finish()`（更糟）。
+  2. 合成 `dispatchKeyEvent(ACTION_DOWN/UP, KEYCODE_BACK)` → 仍回桌面。
+  3. 切原生时 `unregisterPredictiveBack(activity)` → 日志确认已注销，仍回桌面。
+  4. owner 拆分：生命周期类留 decorView、`OnBackPressedDispatcherOwner` + `NavigationEventDispatcherOwner` 只挂我们自己的 ComposeView → 仍回桌面。
+  5. 切原生时把 ComposeView 从 decor `removeView`（不只 `GONE`）→ 仍回桌面。
+  6. **不能**把 lifecycle owner 从 decor 摘掉：QQ 自己的视图（`o0.onAttachedToWindow`）会抛
+     `IllegalStateException: ViewTreeLifecycleOwner not found from DecorView … [SplashActivity]`，宿主首帧崩。
+- 当前状态：`UiHost.kt` 已 `git checkout HEAD --` 回退到实验前版本（decor 上挂全套 owner、切原生只 `GONE`）；
+  保留 `HostOwners.platformBackInvoked()` 里「native 模式不 `moveTaskToBack`」的守卫，
+  以及 `QqUiHook.kt` 的 `backDiag` 诊断日志（临时，修好后要删）。
+- 下一步方向：hook `SplashActivity.doOnBackPressed` 与 `MainFragment` 的返回处理打点，看 QQ 为什么认为自己在根页面；
+  或检查我们注销 `OnBackInvokedCallback` 是否把 QQ 自己的回调一起弄丢（Android 13+ 的 `OnBackInvokedDispatcher` 是 LIFO 栈）。
+
+### 00:42 频道显示真名 + 「频道」「我的关联QQ账号」点击进宿主原页面
+
+- 频道真名：内核里没有频道资料（`KernelServiceImpl` 只有 `getGuildMsgService`，那里面全是消息方法）。
+  改走 QQ 侧 `com.tencent.mobileqq.guild.util.bf.f()` → `IGPSService.getGuildInfo(String)` → `IGProGuildInfo.getGuildName()`，
+  失败再退回原来的 `getGuildService().getGuildInfoFromCache(long)`。真机现在显示「腾讯QQ频道」。
+- 点击行为：`ChatPager.onOpenChat` 按 `chatId` 分流（这两种不是普通聊天）：
+  - `tim_16_<guildId>` → `QqBridge.openNativeGuild(guildId)`：
+    `QRoute.api(IGuildMainFrameApi).gotoConversationGuild(Context, JumpGuildParam(guildId, ""))`。
+    **注意** `gotoGuild(Context, BaseGuildShareParam)` 用不了——`BaseGuildShareParam` 没有无参构造。
+  - `tim_131_9992` → `QqBridge.openNativeAssociatedAccounts()`：
+    `Intent` 指到 `com.tencent.mobileqq.activity.AssociatedAccountActivity`。
+  - 两者失败才回退 `navigator.push(Route.ChatDetail(chatId))`。
+- 真机：点频道行 → `QPublicFragmentActivityForMainWebActivity` 打开「腾讯QQ频道」页（2339 成员、帖子流）；
+  点「我的关联QQ账号」→ `AssociatedAccountActivity`「我的关联QQ账号」页（含「添加关联QQ账号」）。无 FATAL。
+- 踩坑：`uiautomator` 里这两行的坐标常被底部悬浮 Tab 条盖住，点击要点在 Tab 条右侧（x≈1000）才命中行。
 
 ### 00:07 「QQ频道」「我的关联QQ账号」不再显示成「QQ用户(0)」
 

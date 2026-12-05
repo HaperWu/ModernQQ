@@ -112,6 +112,7 @@ fun ContactsPagerMiuix(
     searchStatus: SearchStatus,
     onSearchStatusChange: (SearchStatus) -> Unit,
     bottomInnerPadding: Dp,
+    onAddContact: () -> Unit = {},
 ) {
     val enableBlur = LocalEnableBlur.current
     val density = LocalDensity.current
@@ -125,9 +126,7 @@ fun ContactsPagerMiuix(
     // Phase 2b：页面级 Glass 采样 backdrop；关闭模糊/无 runtime shader 时 null → 纯色回退。
     val backdrop = rememberPageBackdrop(enableBlur)
     val lazyListState = rememberLazyListState()
-    val onFeatureComingSoon: () -> Unit = {
-        Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
-    }
+    val onFeatureComingSoon: () -> Unit = onAddContact
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
     Scaffold(

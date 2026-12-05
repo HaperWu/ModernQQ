@@ -4065,17 +4065,35 @@ internal object QqBridge {
      * QQ 频道会话（`RecentContactInfo.chatType = 16`，peerUin=0、peerUid=频道号）的名字。
      * 内核缓存里有 `GProGuild`，取 `guildName`；取不到返回 null，调用方回退成「频道」。
      */
+    /**
+     * 频道名：优先走 QQ 侧的频道服务（`IGPSService.getGuildInfo` 带资料），
+     * 拿不到再退回内核里可能存在的 `getGuildService().getGuildInfoFromCache`。
+     */
     private fun guildNameOf(peerUid: String): String? {
         val guildId = peerUid.toLongOrNull() ?: return null
         if (guildId <= 0L) return null
-        val service = kernelService?.let { invokeGetter(it, "getGuildService") } ?: return null
-        return runCatching {
-            val guild = service.javaClass.methods
-                .firstOrNull { it.name == "getGuildInfoFromCache" && it.parameterCount == 1 }
-                ?.invoke(service, guildId)
-            val name = guild?.let { invokeGetter(it, "getGuildName") } as? String
-            name?.takeIf { it.isNotBlank() }
-        }.getOrNull()
+        // 1) com.tencent.mobileqq.guild.util.bf.f() -> IGPSService
+        runCatching {
+            val cls = Class.forName("com.tencent.mobileqq.guild.util.bf", false, hostClassLoader())
+            val instance = cls.getMethod("f").invoke(null)
+            val info = instance?.javaClass?.methods
+                ?.firstOrNull { it.name == "getGuildInfo" && it.parameterCount == 1 }
+                ?.invoke(instance, guildId.toString())
+            val name = info?.let { invokeGetter(it, "getGuildName") } as? String
+            if (!name.isNullOrBlank()) return name
+        }.onFailure { Log.w(TAG, "guildNameOf: gp failed ${it.javaClass.simpleName} ${it.message}") }
+        // 2) 内核缓存（旧路径）
+        val service = kernelService?.let { invokeGetter(it, "getGuildService") }
+        if (service != null) {
+            runCatching {
+                val guild = service.javaClass.methods
+                    .firstOrNull { it.name == "getGuildInfoFromCache" && it.parameterCount == 1 }
+                    ?.invoke(service, guildId)
+                val name = guild?.let { invokeGetter(it, "getGuildName") } as? String
+                if (!name.isNullOrBlank()) return name
+            }
+        }
+        return null
     }
 
     private fun loadDataLineChatInfo(chat: ChatItem): ChatInfoData = ChatInfoData(
@@ -4235,6 +4253,12 @@ internal object QqBridge {
             isOnline = online,
             draft = draft,
             avatarPath = avatarPath,
+            // 这两个是宿主内部的伪会话，没有头像文件，用内置图标顶替首字。
+            avatarIcon = when {
+                isGuild -> "guild"
+                isAssociatedAccount -> "associated"
+                else -> null
+            },
             dataLineKind = dataLineKind,
             previewTag = previewTagInfo.tag,
             previewEventSeqs = previewTagInfo.eventSeqs,
@@ -16160,6 +16184,107 @@ internal object QqBridge {
     }
 
     /**
+     * 打开宿主「频道」主界面。
+     *
+     * QQ 9.2.55 的频道主界面在动态插件里，manifest 没有对应 Activity；唯一可用的路由是
+     * `IGuildMainFrameApi.gotoConversationGuild(Context, JumpGuildParam)`（另一个
+     * `gotoGuild(Context, BaseGuildShareParam)` 的参数类没有无参构造，无法反射构造）。
+     */
+    fun openNativeGuild(guildId: String): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val api = qrouteApiClass(
+                "com.tencent.mobileqq.guild.mainframe.api.IGuildMainFrameApi",
+            )?.first ?: return false
+            val paramClass = Class.forName(
+                "com.tencent.mobileqq.guild.jump.model.JumpGuildParam",
+                false,
+                hostClassLoader(),
+            )
+            val param = paramClass.getConstructor(String::class.java, String::class.java)
+                .newInstance(guildId, "")
+            val method = api.javaClass.methods.firstOrNull {
+                it.name == "gotoConversationGuild" && it.parameterCount == 2
+            } ?: return false
+            method.invoke(
+                api,
+                activity ?: context,
+                param,
+            )
+            Log.i(TAG, "openNativeGuild: launched guild=$guildId via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeGuild: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    /** 打开宿主「我的关联QQ账号」页。 */
+    fun openNativeAssociatedAccounts(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    context.packageName,
+                    "com.tencent.mobileqq.activity.AssociatedAccountActivity",
+                )
+            }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeAssociatedAccounts: launched via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeAssociatedAccounts: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * 打开宿主原生「找人 / 找群」页（`com.tencent.mobileqq.activity.contact.addcontact.AddContactsActivity`）。
+     *
+     * 优先用当前活动的 Activity 起，失败退回 application context + NEW_TASK。
+     * @return true = 已拉起
+     */
+    fun openNativeAddContact(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    context.packageName,
+                    "com.tencent.mobileqq.activity.contact.addcontact.AddContactsActivity",
+                )
+            }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeAddContact: launched via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeAddContact: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    /**
      * 把头像上传到 QQ 服务器。
      *
      * **当前返回 false（本版本没有可用的宿主上传入口）**，理由见 HANDOFF「换头像」小节：
@@ -22777,6 +22902,12 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeWallet(): Boolean = QqBridge.openNativeWallet()
 
     override fun openNativeCreateGroup(): Boolean = QqBridge.openNativeCreateGroup()
+
+    override fun openNativeGuild(guildId: String): Boolean = QqBridge.openNativeGuild(guildId)
+
+    override fun openNativeAssociatedAccounts(): Boolean = QqBridge.openNativeAssociatedAccounts()
+
+    override fun openNativeAddContact(): Boolean = QqBridge.openNativeAddContact()
 }
 
 internal class QqMyFilesSource : MyFilesSource {

@@ -522,6 +522,7 @@ internal fun ChatListRowMaterial(
                         isGroup = chat.isGroup,
                         // 本机改过的对方头像优先（与聊天信息页/聊天页顶栏共用同一张）。
                         avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
+                        avatarIcon = chat.avatarIcon,
                     )
                 }
             },

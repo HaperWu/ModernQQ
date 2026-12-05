@@ -1,4 +1,29 @@
+- [ ] **原生界面模式下按返回直接回桌面**（2026-12-06 00:58 进行中，**未修好**）
+      - 现象：进原生 QQ → 打开一个会话 → 按返回 → 整任务退到后台（看到桌面），而不是回到原生消息列表。
+      - 已确认：原生聊天页不是独立 Activity（`dumpsys activity activities` 里 `SplashActivity tNNN sz=1`，只有这一个 Activity），是 `SplashActivity` 内的 Fragment 页面。
+      - 已确认：我们自己的 Compose 界面里「聊天页返回 → 回到列表」是正常的（logcat `platformBackInvoked handled=true`），问题只在 `UiHost.isNativeUiMode()`。
+      - 试过但无效：① `platformBackInvoked` 里改调 `activity.onBackPressed()`（会走到 `SplashActivity.doOnBackPressed` → `finish()`，整任务关闭）；② 合成 `dispatchKeyEvent(ACTION_DOWN/UP, KEYCODE_BACK)`；③ 切原生时 `unregisterPredictiveBack`；④ 切原生时把 decorView 的 `ViewTreeOnBackPressedDispatcherOwner` 换回 Activity。
+      - **stock 对照已完成**：把本模块在 LSPosed 里 `enabled=0`，同样「原生列表 → 会话 → 返回」停在 `SplashActivity`（正常回列表）→ 确认**是本模块注入导致的回归**，不是 QQ 自身行为。
+      - **已定位的硬事实**（临时日志 `backDiag`）：返回时只出现一条 `backDiag: doOnKeyDown passthrough native=true result=true finishing=false`，`AppActivity.onBackPressed` 一次都没走到；随后 `dumpsys activity activities` 里 **QQ 任务/Activity 全没了**（`SplashActivity` 被真正 finish，不是退后台）。
+      - **已排除的假设**：① owner 拆分（生命周期类留 decor、返回/导航事件类只挂我们 ComposeView）——仍回桌面；② 切原生时把 ComposeView 从 decor `removeView` 彻底摘掉——仍回桌面；③ 只挂 decor 的 lifecycle owner 会导致宿主首帧崩（`ViewTreeLifecycleOwner not found from DecorView`，QQ 自己的 `o0.onAttachedToWindow` 要用），所以 decor 上那三个 owner 不能摘。
+      - 当前状态：`UiHost.kt` 已回退到实验前版本（`git checkout HEAD --`），只保留 `HostOwners.platformBackInvoked` 里「native 模式不 moveTaskToBack」的守卫与 `QqUiHook` 的 `backDiag` 诊断日志（都是临时/待清理）。
+      - 下一步方向：hook `SplashActivity.doOnBackPressed` / `MainFragment` 的返回处理打点，确认为什么 QQ 认为它在根页面；或查我们注册的 `OnBackInvokedCallback` 注销后是否把 QQ 自己的回调弄丢了（Android 13+ 的 `OnBackInvokedDispatcher` 是 LIFO 栈）。
+
 # TODO
+- [x] 「腾讯QQ频道」「我的关联QQ账号」恢复图标（2026-12-06 01:22）
+  - `ChatAvatar` 新增 `avatarIcon`（`"guild"`→`Icons.Filled.Forum`、`"associated"`→`Icons.Filled.Link`），`ChatItem.avatarIcon` + `mapRecentContact` 赋值 + 两套列表行透传。
+  - 真机 Material / Miuix 两套均显示图标，FATAL 0。
+
+- [x] 频道显示真实频道名 + 「频道」「我的关联QQ账号」点击进宿主原页面（2026-12-06 00:42）
+  - 频道名：`guild.util.bf.f()` → `IGPSService.getGuildInfo(String)` → `IGProGuildInfo.getGuildName()`（内核没有频道资料），失败回退 `getGuildService().getGuildInfoFromCache`。
+  - 点击：`ChatPager.onOpenChat` 分流，`tim_16_*` → `gotoConversationGuild(Context, JumpGuildParam(guildId, ""))`；`tim_131_9992` → `AssociatedAccountActivity`。
+  - 踩坑：`gotoGuild(Context, BaseGuildShareParam)` 不可用（`BaseGuildShareParam` 无无参构造）。
+  - 真机：频道页 / 关联账号页均正常打开，FATAL 0。
+
+- [x] 聊天信息页名字过长自动滚动（2026-12-06 00:26）
+  - `ChatInfoMaterial.kt` / `ChatInfoMiuix.kt` 的名字 `Text`：`overflow=Clip` + `softWrap=false` + `Modifier.basicMarquee()`（溢出才滚）。
+  - 真机：长名群（1136847965）聊天信息页连拍 3 帧，Material 与 Miuix 名字都在左右移动。
+
 - [x] 发布 0.2.1（2026-12-06 00:18）
   - `versionCode 6` / `versionName 0.2.1`；APK 4,315,181 B，sha256 `c5d28e8e1d28da7ea3203aa97e464f5ee8d59a138973d753a186c351e90df671`。
   - 提交 `3ce5247` + tag `6-0.2.1`；两仓库 release 均已上传 `ModernQQ-v0.2.1.apk`（下载复算一致）。
