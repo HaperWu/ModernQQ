@@ -1,0 +1,66 @@
+# 关键决策记录
+
+## 决策 1：在仓库根做干净 fork，上游 `Material3TIM/` 只读保留
+- 背景：需求是「参考 Material3Tim 做 QQ 版」，上游是 TIM（`com.tencent.tim`）的完整实现，231 个源文件 / 77,846 行 Kotlin，`TimBridge.kt` 就有 22,601 行。
+- 选择：`rsync -a --exclude build --exclude .gradle --exclude .git --exclude local.properties Material3TIM/ ./` 把工程提升到仓库根，改名后形成独立仓库；`Material3TIM/` 原样保留在 `.gitignore` 里当只读参考。
+- 原因：改名的改动面极大（`material3tim` 1,618 处、`M3Tim` 38、`TimBridge` 120、`Tim*Source` 14 个类），如果就地改上游参考，以后既无法 diff 也无法回退，还会污染上游分析基线。
+- 影响文件：仓库根全部（`tools/rename_to_modernqq.py` 是这次改名脚本，留档备查）
+
+## 决策 2：Xposed 依赖必须包含 `implementation("io.github.libxposed:service:102.0.0")`
+- 背景：模块装到设备、`modules_config.db` 三张表都写对了、`lspctl status` 也认作 installed+enabled，但 QQ 进程里**一行日志都没有**，`onModuleLoaded` 从不回调。
+- 选择：
+  ```kotlin
+  compileOnly("io.github.libxposed:api:102.0.0")
+  compileOnly("io.github.libxposed:annotation:1.0.0")
+  implementation("io.github.libxposed:service:102.0.0")   // 带出 XposedProvider
+  ```
+- 原因：LSPosed 2.x 用清单里的 `<provider android:name="io.github.libxposed.service.XposedProvider" authorities="<applicationId>.XposedService">` 识别「新 API 模块」。该 provider 由 `service` artifact 的 AAR 清单合并进来。上游 Material3TIM 只 `compileOnly(api)`，所以直接照抄必挂（而且框架是**静默丢弃**，没有任何报错，极难排查）。对照模块 HMA（`com.tsng.hidemyapplist`）和用户的 `qqmoremd` 都有这个 provider。
+- 验证：`aapt2 dump xmltree --file AndroidManifest.xml app/build/outputs/apk/release/app-release.apk | grep XposedProvider` → `exported=true`、`authorities="io.github.haperwu.modernqq.XposedService"`
+- 影响文件：`app/build.gradle.kts:112-116`
+
+## 决策 3：头像先走 `getWrapperSession().getAvatarService()`，再补 URL CDN 兜底
+- 背景：两个独立故障叠加。①`IKernelService.getAvatarService()` 在 QQ 上返回混淆接口 `com.tencent.qqnt.kernel.api.h`（只有 `getAvatarPath` / `getGroupAvatarPath` 两个方法），实现类 `com.tencent.qqnt.kernel.api.impl.c` **没有** `getService()`，所以上游 `avatarService.getService()` 永远抛异常 → `nativeAvatarService = null` → 连下载都触发不了。②即使拿到原生服务，QQ 的 `getAvatarPath*` **只返回已落盘缓存**、从不下载；而 QQ 原生界面被我们接管后不再渲染头像，缓存必然为空。
+- 选择：
+  1. `QqCompat.nativeAvatarService(kernelService, classLoader)`（`QqCompat.kt:479`）三档回退：`kernel.getWrapperSession()` → `session.getAvatarService()` → 旧 `getService()` → 按返回类型在 kernel 上泛扫 getter。
+  2. `QqBridge.avatarCdnPath()`（`QqBridge.kt:2307`）作为最后一档：用 `q1.qlogo.cn`（单聊，按 uin）/ `p.qlogo.cn`（群）直接拉图，落到 `cacheDir/modernqq_avatar/<md5(url)>.png`，完成后触发 `scheduleLiveChatsRefresh()`，本次调用返回 null（先显示字母占位）。
+- 原因：内核通道依赖 QQ 内部状态（服务初始化时序、产品权限、混淆名），版本间差异大且失败时**静默返回空串**；CDN 地址是 QQ 自己的公开头像服务，匿名可取，与版本无关。两条腿都留着，内核命中就用内核（省流量、支持头像更换后的本地缓存），不命中就 CDN 兜底。
+- 验证：`grep -a "avatarCdn: ok" logcat` 见 `u:1060 / u:2747277822 / u:1770946116 / u:2445076301 / u:2909288299 / g:961114239` 六条成功后，`loadRecentChats: avatars=5, c2cAvatars=4/5, groupAvatars=1/1`
+- 影响文件：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqCompat.kt:479`、`QqBridge.kt:2307-2365`（CDN 段）、`QqBridge.kt:2370/2562/2577/2602/2610`（各条取头像链路）、`QqBridge.kt:11384`（`ensureGroupAvatar` 的 `forceDownloadGroupAvatar` 改用 `nativeAvatarService`）
+
+## 决策 4：`QqCompat` 分层回退，不再按混淆名猜方法
+- 背景：`getRecentContactService()` 返回的 wrapper 上，上游按 `name=="a" && parameterCount==0 && 返回 List` 取最近会话。QQ 9.3.75 上这个方法确实存在（`a()Ljava/util/List;`），但方法体读的是 `RecentContactService.o`（int → `RecentContactListChangedInfo` 的 map）再取 `getChangedList()` —— **返回的是「变化列表」，冷启动为 null**。按名字猜在 QQ 上必然踩空。
+- 选择：`QqCompat.recentContacts()` 三级：
+  - **L1 公共内核接口**：`IKernelRecentContactService.getRecentContactListSync()` → `getRecentContactListSyncLimit(200)` → `getRecentContactInfos(cb)`（Proxy + `CountDownLatch`，600ms 预算，`onResult(int, String, ArrayList)` code==0 取第 3 参）
+  - **L2 wrapper 泛扫**：返回可赋给 `List`、参数数 0..2 且只含 int/long/boolean/String 的方法，用 `0 / 0L / "" / false` 实参试调，取首个非空
+  - **L3** 返回 null 并节流打日志（调用方 120ms 轮询，必须节流）
+- 原因：内核公共接口名在 NT 架构下多年未变，是唯一稳定契约；混淆名单字母名每次发版都可能变。分层保证「接口优先、泛扫兜底、失败不崩」。
+- 验证：QQ 9.2.55 上 L1 的同步两个方法返回 `errCode=1 "msg service is nullptr"`，自动落到 `getRecentContactInfos(callback)` 并拿到 6 条会话，`recentContacts hit channel=L1:...getRecentContactInfos(...) count=6`
+- 影响文件：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqCompat.kt:105`（`recentContacts`）、`QqBridge.kt:3332`（`loadRecentChats`）、`QqBridge.kt:2214`（`ensureServices` 尾部 `maybeLogCapabilities`）
+
+## 决策 5：所有宿主路径 / FileProvider 常量收口到 `HostPaths`
+- 背景：上游把 TIM 的路径写死在桥接里（`com.tencent.tim` 7 处、头像目录、fileprovider authorities、短视频目录）。QQ 的目录结构和 authorities 不同（`com.tencent.mobileqq.fileprovider` / `com.tencent.mobileqq.external.fileprovider`），散落修改极易漏。
+- 选择：新建 `xposed/HostPaths.kt`（56 行，`internal object`）作为唯一出口：`PACKAGE`、`FILE_PROVIDER`、`FILE_PROVIDER_EXTERNAL`、`FILE_PROVIDER_AUTHORITIES`、`externalDataDir()`、`headCacheDirs()`、`shortVideoDirs()`、`HOST_PREFS`。
+- 原因：换 QQ 版本或发现新目录时只改一个文件；`grep -rn "com\.tencent\.tim" xposed/` 现在只剩 `HostPaths.kt:9` 的一句注释，可以当作「无 TIM 残留」的自动化检查点。
+- 影响文件：`xposed/HostPaths.kt`、`QqBridge.kt:418-466`（`findHostShortVideoFile`）、`QqBridge.kt:2450-2470`（`legacyHashHeadPath`）、`QqBridge.kt:5253-5315`（`openLocalFile`）、`ModuleResources.kt:171`
+
+## 决策 6：装机只做「安装 + 注册 + 重启」，功能验收交给用户
+- 背景：设备 root（KernelSU）+ LSPosed 2.2.2，但**没有 LSPosed 管理器 APK**，只能直接改 `/data/adb/lspd/config/modules_config.db`。同时 QQ 的界面行为（滚动、输入法、弹层）用脚本点按验证意义不大，还会引入假阳性。
+- 选择：
+  - 装机脚本 `tools/install_and_enable.sh` 六步完成安装/注册/重启，幂等
+  - 快速迭代时手动改 `modules.apk_path`（重装后路径必变）后 `am force-stop com.tencent.mobileqq`
+  - **不模拟点击/输入**，功能由用户点、用 `logcat`（TAG `ModernQQ`）+ `uiautomator dump` + `screencap` 取证
+- 原因：db 直接改是唯一可行通路（无管理器 APK）；脚本点按与真实手指输入在 IME/滚动上行为不同，验证价值低且可能误判。
+- 影响文件：`tools/install_and_enable.sh`、`tools/lspd_enable.py`
+
+## 决策 7：release 用项目自有签名，缺省回退 debug 签名
+- 背景：上游 release 走 debug 兜底（`CN=Android Debug`），分发出去既不可信、换机器也无法覆盖升级。
+- 选择：`/home/haper/.keys/modernqq-release.jks`（RSA 4096 / 10000 天 / alias `modernqq` / DN `CN=HaperWu, OU=ModernQQ, O=ModernQQ, L=Beijing, ST=Beijing, C=CN`），口令放 `~/.gradle/gradle.properties` 的 `MQ_KEYSTORE` / `MQ_KEYSTORE_PASS` / `MQ_KEY_ALIAS` / `MQ_KEY_PASS`；`hasProperty("MQ_KEYSTORE")` 为假时回退 `signingConfigs.debug`，保证新克隆也能构建。
+- 原因：keystore 与口令不进仓库（`.gitignore` 排除 `*.jks`），CI/新机器不配置也能出包；正式发版时必须用真证书。
+- 代价：换签名后设备必须 `adb uninstall` 再装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）；**keystore 与口令一旦丢失，所有人都得卸载重装**。
+- 影响文件：`app/build.gradle.kts:20-33`、`app/build.gradle.kts:47-52`、`~/.gradle/gradle.properties`
+
+## 决策 8：release tag 采用 `<versionCode>-<versionName>` 格式
+- 背景：Xposed-Modules-Repo 对 release tag 有硬性规范（例 `427-1.0.0`），否则模块页不识别版本。
+- 选择：`2-0.1.1`。先建的 `v0.1.0` tag 用 `PATCH /releases/<id>` 改名，再用 `DELETE /git/refs/tags/v0.1.0` 删旧 ref（`git push :refs/tags/...` 在本机到 github 的网络下会超时，别用）。
+- 原因：一个仓库（`HaperWu/ModernQQ`）同时服务「源码读者」和「Xposed 生态」，tag 格式必须迁就后者；版本发布只保留当前版本（0.1.0 的 release 已删，避免有人下到有头像 bug 的包）。
+- 影响文件：两个仓库的 Release；`app/build.gradle.kts:84-85`

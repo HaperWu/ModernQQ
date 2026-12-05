@@ -1,0 +1,75 @@
+# TODO
+
+## 正在进行
+
+- [x] **头像目视验收** ✅ 2026-12-05 14:15 完成
+  - 日志证据：`loadRecentChats: 7 conversations, avatars=6, c2cAvatars=5/6, groupAvatars=1/1`、`loadContacts: 3 friends, avatars=3`
+  - 结果：消息列表 6/7 有头像、联系人 3/3、我的 1/1、群头像 1/1，全部正常
+  - 剩余占位（经用户确认均为对方本身无头像，不是缺陷）：「QQ用户(0)」= 我的关联QQ账号；群成员 `,,`（QQ 3753519061）、`Clark`（文字头像）
+  - 截图存档：`docs/screenshots/2026-12-05-{msglist,contacts,profile,groupmembers}-ok.png`（该目录被 `.gitignore` 排除）
+- [x] **表情面板默认页验收** ✅ 2026-12-05 14:15 完成
+  - 默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染（`sysFace: loadSystemFaces count=166 withImage=155`）
+  - 插入输入框、删除、切换「表情包」tab 均正常
+  - 截图：`docs/screenshots/2026-12-05-emoji-default.png`
+
+## 待办（按优先级）
+
+1. ~~**补最后 1 个单聊头像**~~ ✅ 无需修（2026-12-05 14:15 结案）
+   - 原判断 `c2cAvatars=4/5` 是会话数统计口径差异；实机日志已变 `avatars=6, c2cAvatars=5/6`（7 条会话，含 1 个群）
+   - 唯一占位「QQ用户(0)」经用户确认为本机确实没有该会话头像（我的关联QQ账号），不是桥接问题
+   - 结论：头像链路 `chatAvatarPath():2577` / `uinForUid():2514` 无需改动
+
+2. ~~**`module.prop` 版本号对齐**~~ ✅ 已完成
+   - `app/src/main/resources/META-INF/xposed/module.prop` 已改为 `version=0.1.1` / `versionCode=2`，与 `app/build.gradle.kts:84-85` 一致
+
+3. **Xposed 仓库 Description（只能用户在网页填）**
+   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/settings
+   - 填 `ModernQQ`；不填不会出现在 modules.lsposed.org 与 LSPosed 管理器列表
+   - 填完最多 3 个工作日收录；超时在 https://github.com/Xposed-Modules-Repo/submission/issues/2983 追问
+
+4. **群管理能力补齐**
+   - 卡点：`com.tencent.qqnt.troop.h` 是接口，唯一方法 `b(III)V` 与期望的回调形状不符
+   - 目标能力：踢人 / 设管理员 / 禁言 / 退群 / 解散 / 改群名 / 改群昵称 / 群简介 / 发公告
+   - 入手点：`QqBridge` 群管理段 + `QqCompat.findClassOrNull()` 换探测目标
+
+5. **去掉剩余混淆名依赖**
+   - `QqBridge.kt:2948`（`name=="m" && parameterCount==2`）
+   - `QqBridge.kt:3494`（`name=="o" && parameterCount==5`）
+   - 做法：参照 `QqCompat.recentContacts()` 改成「接口 + 签名特征 + 分层回退」
+
+6. **二级页接真实数据**（当前示例数据）
+   - 我的收藏 / 我的文件 / 钱包 / 服务 / 标签 / 公众号
+   - **表情包**：`emoji: stickerPacks count=0 raw=0 withCover=0 first=[]`、`emoji: favorites loaded count=0 withPath=0 raw=0`
+     - 已用原生 QQ 同机对照（2026-12-05 14:13）：原生表情面板的「最近使用 / 超级表情」有内容，但表情包 tab 封面格同样为空、收藏页同样无内容
+     - 结论：**本机未安装表情包、未收藏表情**，桥接 `loadStickerPacks():1480`（`IEmoticonManagerService.syncGetTabEmoticonPackages(0)`）返回 0 与宿主一致
+     - 下一步：若要验证桥接真能拉到表情包，需先在宿主里装一个表情包再复测；不需要装的话此项可关
+
+7. **通知栏消息接入**（`IKernelMsgListener` 的推送侧已有，缺通知展示与点击跳转）
+
+8. **README 补截图**
+   - `docs/screenshots/` 被 `.gitignore` 排除（防真实聊天数据）
+   - 若要用示例数据截图，需新建独立目录（如 `docs/screenshots-demo/`）并放开忽略规则
+
+## 已知问题
+
+| 问题 | 影响 | 状态 |
+|---|---|---|
+| ~~1 个单聊会话无头像~~ | 无 | 已结案：对方本身无头像（2026-12-05） |
+| ~~`module.prop` 版本滞后~~ | LSPosed 显示旧版本 | 已修（0.1.1/2） |
+| 群管理部分降级 | 部分管理动作不可用 | 已知限制 |
+| `QqBridge.kt:2948/3494` 按混淆名找方法 | 换 QQ 版本会断 | 待改（TODO 5） |
+| `9.2.55` 上 `getRecentContactListSync*` 返回 `errCode=1 "msg service is nullptr"` | 无（已走回调通道） | 已绕过 |
+| 设备 `adb logcat -d -s <TAG>:*` 不可靠 | 排查不便 | 用 `grep -a` |
+| `am start` 可能被 OPPO AppQuickStart 预热绕过注入 | 注入失败 | 让用户从桌面点开 |
+| 换签名后不能覆盖安装 | 装机失败 | 先 `adb uninstall` |
+| 设备 QQ 是 **9.2.55 (12840)**，README 基线写的是 9.3.75 | 文档与实机不一致 | 待确认是否统一 |
+
+## 暂不做
+
+- **协议层改造**（不走 SSO / OIDB 自己造包，只调用 QQ 已有能力）
+- **已读回执**
+- **自动化点按/输入测试**（项目约定：功能由用户点，logcat + 截图取证）
+- **宽屏 `Sidebar Style`**、**Miuix 固定头页面玻璃顶栏穿内容**（上游遗留）
+- **真实 MarketFace 贴纸发送的剩余边缘场景**、**APNG / 魔法表情发送**
+- **TIM 原生输入法状态下的宿主兼容问题**（QQ 侧未复现，先不动）
+- 每日小修不 bump 版本号（只有用户明确要求发版时才升 `versionName` / `versionCode`）
