@@ -6,7 +6,12 @@
   - 内容：联系人详情「语音通话 / 视频通话」直接拉起 QQ 原生通话 + 桥接 `launched` 判定修复
   - 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` BUILD SUCCESSFUL in 1m 23s，产物 4,310,161 B
   - 签名：`CN=HaperWu, OU=ModernQQ`，SHA-256 `6eb546da…f6c7c3`（正式签名）
-  - sha256：`3360bb3aea0d619573194e2847d4b315601580e3f7ae09f7cb9b37a655b6de9a`
+  - sha256：`3360bb3aea0d619573194e2847d4b315601580e3f7ae09f7cb9b37a655b6de9a`；下载回本地复算一致 ✅
+  - 提交：`466ed5e`「0.1.3：联系人详情通话接 QQ 原生 AV 界面 + 桥接成功判定修复」，已 push `origin/main`
+  - 发布：tag `4-0.1.3`，两仓库均有 `ModernQQ-v0.1.3.apk`（4,310,161 B）
+    - https://github.com/HaperWu/ModernQQ/releases/tag/4-0.1.3
+    - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/4-0.1.3
+  - 装机冒烟：`adb install -r` Success + LSPosed db 路径已更新；`dumpsys package` 显示 `versionName=0.1.3`；点「语音通话」→ `com.tencent.av.ui.AVActivity`，日志 `raw=false launched=true`；挂断正常回 ModernQQ，FATAL 计数 0
 
 - [x] **联系人详情「语音通话 / 视频通话」接 QQ 原生通话** ✅ 2026-12-05 16:22 装机真机复验通过
   - 起因：用户「联系人详情『打电话』直接调用QQ原生电话即可」——原来两个按钮都只弹「敬请期待」Toast
