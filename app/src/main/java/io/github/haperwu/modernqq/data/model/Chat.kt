@@ -52,6 +52,8 @@ data class ChatItem(
     val draft: String? = null,
     /** 真实头像本地路径（QQ 进程里由 Kernel 提供，独立 App 为 null → 用首字渐变） */
     val avatarPath: String? = null,
+    /** 伪会话（QQ频道 / 关联QQ账号）没有头像文件，用内置图标顶替首字（"guild" / "associated"）。 */
+    val avatarIcon: String? = null,
     /** 摘要前的提醒标签（@我 / 有新文件 / 群公告等，仅未读时由数据层给出） */
     val previewTag: ChatPreviewTag? = null,
     /**

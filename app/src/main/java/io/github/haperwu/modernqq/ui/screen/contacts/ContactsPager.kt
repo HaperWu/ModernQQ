@@ -17,6 +17,7 @@ import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.component.SearchStatus
 import io.github.haperwu.modernqq.ui.navigation3.Navigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 
 /**
  * 联系人页入口：按 [LocalUiMode] 分发到 Material / Miuix 两套列表形式。
@@ -46,6 +47,12 @@ fun ContactsPager(
         }
     }
 
+    // 右上角「找人 / 找群」：优先拉宿主原生加好友页，拉不起来就用我们自己的加好友页兜底。
+    val onAddContact: () -> Unit = {
+        val launched = AppDataSources.hostPageSource?.openNativeAddContact() == true
+        if (!launched) navigator.push(Route.AddFriend)
+    }
+
     var materialSearchText by remember { mutableStateOf("") }
     var miuixSearchStatus by remember { mutableStateOf(SearchStatus(label = "")) }
 
@@ -71,6 +78,7 @@ fun ContactsPager(
                 materialSearchText = status.searchText
             },
             bottomInnerPadding = bottomInnerPadding,
+            onAddContact = onAddContact,
         )
 
         UiMode.Material -> ContactsPagerMaterial(
@@ -78,6 +86,7 @@ fun ContactsPager(
             searchText = materialSearchText,
             onSearchTextChange = { materialSearchText = it },
             bottomInnerPadding = bottomInnerPadding,
+            onAddContact = onAddContact,
         )
     }
 }

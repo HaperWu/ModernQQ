@@ -166,6 +166,15 @@ internal class HostOwners(private val activity: Activity) :
     /** 系统手势完成：让 Compose 返回处理器真正 pop；没人处理则自己退到后台。 */
     fun platformBackInvoked() {
         if (!initialized || destroyed) return
+        // 切到 QQ 原生界面后，返回键必须交回宿主自己处理（聊天页/二级页要它自己 pop）；
+        // 否则我们会走下面的兜底 moveTaskToBack，表现为「原生聊天里返回 → 直接回桌面」。
+        if (UiHost.isNativeUiMode()) {
+            // 原生界面下返回键完全交给 QQ：我们的预测性返回回调此时已被注销
+            // （UiHost.switchToNativeUi 里 unregister），走到这里说明是兜底路径，
+            // 直接把当前 Activity 挪到后台是我们 Compose UI 的语义，原生界面不能这么做。
+            platformBackInProgress = false
+            return
+        }
         if (!platformBackInProgress) {
             // 按键（三键导航 / 实体返回键）也会走 OnBackInvoked，但没有 started/progressed 阶段。
             platformBackInProgress = false

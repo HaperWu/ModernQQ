@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -727,9 +728,17 @@ private fun ChatInfoHeaderMiuix(
                     color = colorScheme.onSurface,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.then(
-                        if (onNameClick != null) Modifier.clickable(onClick = onNameClick) else Modifier,
-                    ),
+                    // 名字太长时自动来回滚动（basicMarquee 只在内容溢出时才动）。
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier
+                        .basicMarquee()
+                        .then(
+                            if (onNameClick != null) {
+                                Modifier.clickable(onClick = onNameClick)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(

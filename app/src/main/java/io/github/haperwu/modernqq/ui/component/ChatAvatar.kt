@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,6 +46,8 @@ fun ChatAvatar(
     isOnline: Boolean = false,
     isGroup: Boolean = false,
     avatarPath: String? = null,
+    /** 没有真实头像时用内置图标代替首字渐变（"guild" = QQ频道，"associated" = 关联QQ账号）。 */
+    avatarIcon: String? = null,
 ) {
     // 按显示尺寸解码：列表 40~48dp 只需 ~144px，避免小头像全按 256px 解码占内存/带宽。
     val avatarMaxDimension = (size.value * 3).toInt().coerceIn(96, 256)
@@ -91,13 +95,27 @@ fun ChatAvatar(
                     .background(Brush.linearGradient(listOf(gradient.start, gradient.end))),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = initial,
-                    color = gradient.content,
-                    fontSize = initialFontSize,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
+                val icon = when (avatarIcon) {
+                    "guild" -> Icons.Filled.Forum
+                    "associated" -> Icons.Filled.Link
+                    else -> null
+                }
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = name,
+                        tint = gradient.content,
+                        modifier = Modifier.fillMaxSize(0.5f),
+                    )
+                } else {
+                    Text(
+                        text = initial,
+                        color = gradient.content,
+                        fontSize = initialFontSize,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
