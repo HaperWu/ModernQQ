@@ -1,7 +1,12 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +35,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonRemove
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
@@ -48,7 +52,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatInfoData
 import io.github.haperwu.modernqq.data.model.ChatMember
+import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.repository.LiveChats
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
@@ -539,6 +546,7 @@ internal fun ChatInfoMaterial(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatInfoHeaderMaterial(
     data: ChatInfoData,
@@ -547,6 +555,52 @@ private fun ChatInfoHeaderMaterial(
     onAvatarClick: (() -> Unit)? = null,
 ) {
     val chat = data.chat
+    // 单聊（他人）点头像 → 大图预览、长按 → 选一张本机图片当作他的头像；
+    // 群聊若有管理权限，onAvatarClick 是「更换群头像」。
+    var showAvatarPreview by remember { mutableStateOf(false) }
+    val headerContext = LocalContext.current
+    // 长按改的是「对方」的头像，不能复用预览「长按可下载」那两句文案。
+    val avatarSavedText = stringResource(R.string.chat_contact_avatar_saved)
+    val avatarFailedText = stringResource(R.string.chat_contact_avatar_failed)
+    val contactAvatars by ContactAvatar.flow.collectAsState()
+    LaunchedEffect(Unit) { ContactAvatar.ensureLoaded(headerContext) }
+    val effectiveAvatarPath = contactAvatars[chat.id] ?: chat.avatarPath
+    val contactAvatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            val saved = ContactAvatar.save(headerContext, chat.id, uri)
+            Toast.makeText(
+                headerContext,
+                if (saved != null) avatarSavedText else avatarFailedText,
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+    val avatarClick: (() -> Unit)? = onAvatarClick ?: if (!chat.isGroup) {
+        { showAvatarPreview = true }
+    } else {
+        null
+    }
+    val avatarLongClick: (() -> Unit)? = if (chat.isGroup) {
+        null
+    } else {
+        {
+            contactAvatarPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        }
+    }
+    if (showAvatarPreview) {
+        ChatInfoAvatarPreview(
+            name = chat.name,
+            seed = chat.avatarSeed,
+            avatarPath = effectiveAvatarPath,
+            isGroup = chat.isGroup,
+            isOnline = chat.isOnline,
+            onDismiss = { showAvatarPreview = false },
+        )
+    }
     TonalCard(containerColor = MaterialTheme.colorScheme.surfaceBright) {
         Row(
             modifier = Modifier
@@ -557,8 +611,8 @@ private fun ChatInfoHeaderMaterial(
             if (chat.dataLineKind != 0) {
                 DataLineAvatar(
                     kind = chat.dataLineKind,
-                    modifier = if (onAvatarClick != null) {
-                        Modifier.clip(CircleShape).clickable(onClick = onAvatarClick)
+                    modifier = if (avatarClick != null) {
+                        Modifier.clip(CircleShape).clickable(onClick = avatarClick)
                     } else {
                         Modifier
                     },
@@ -568,15 +622,22 @@ private fun ChatInfoHeaderMaterial(
                 ChatAvatar(
                     name = chat.name,
                     seed = chat.avatarSeed,
-                    modifier = if (onAvatarClick != null) {
-                        Modifier.clip(CircleShape).clickable(onClick = onAvatarClick)
-                    } else {
-                        Modifier
-                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .then(
+                            when {
+                                avatarClick != null && avatarLongClick != null -> Modifier.combinedClickable(
+                                    onClick = avatarClick,
+                                    onLongClick = avatarLongClick,
+                                )
+                                avatarClick != null -> Modifier.clickable(onClick = avatarClick)
+                                else -> Modifier
+                            },
+                        ),
                     size = 64.dp,
                     isOnline = chat.isOnline,
                     isGroup = chat.isGroup,
-                    avatarPath = chat.avatarPath,
+                    avatarPath = effectiveAvatarPath,
                 )
             }
             Spacer(Modifier.width(16.dp))

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.SearchStatus
 import io.github.haperwu.modernqq.ui.component.miuix.SearchBarFake
 import io.github.haperwu.modernqq.ui.component.miuix.SearchBox
@@ -350,7 +351,8 @@ private fun ContactRowContentMiuix(contact: ContactItem, modifier: Modifier = Mo
                 name = contact.name,
                 seed = contact.avatarSeed,
                 isOnline = contact.isOnline,
-                avatarPath = contact.avatarPath,
+                // 本机改过的对方头像优先（contact.id 是 tim_friend_xxx，按 uid 兜底也能命中）。
+                avatarPath = rememberContactAvatarPath(contact.id, contact.avatarPath),
                 modifier = Modifier.padding(end = 10.dp),
             )
             Column(modifier = Modifier.weight(1f)) {

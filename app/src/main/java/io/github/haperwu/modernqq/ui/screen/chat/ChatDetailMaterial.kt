@@ -117,6 +117,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
@@ -128,7 +130,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -165,6 +166,7 @@ import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
+import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.model.ChatPart
@@ -854,6 +856,11 @@ private fun ChatTopBarTitleMaterial(chat: ChatItem, modifier: Modifier = Modifie
  */
 @Composable
 private fun ChatTopBarTitleOverlayMaterial(chat: ChatItem, showAvatar: Boolean) {
+    // 聊天信息页长按对方头像改的本机头像，这里也要跟着变。
+    val barContext = LocalContext.current
+    val contactAvatars by ContactAvatar.flow.collectAsState()
+    LaunchedEffect(Unit) { ContactAvatar.ensureLoaded(barContext) }
+    val barAvatarPath = contactAvatars[chat.id] ?: chat.avatarPath
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(
         modifier = Modifier
@@ -878,7 +885,7 @@ private fun ChatTopBarTitleOverlayMaterial(chat: ChatItem, showAvatar: Boolean) 
                         size = 40.dp,
                         isOnline = chat.isOnline,
                         isGroup = chat.isGroup,
-                        avatarPath = chat.avatarPath,
+                        avatarPath = barAvatarPath,
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -1296,14 +1303,49 @@ private fun TextBubbleMaterial(
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
         ) {
+            val navigator = LocalNavigator.current
+            val mentionScope = rememberCoroutineScope()
+            val mentionFailed = stringResource(R.string.chat_mention_open_failed)
+            var numberAction by remember { mutableStateOf<Pair<String, LinkSpanKind>?>(null) }
             Text(
                 text = linkifyContent(
                     message.content,
                     if (message.isMe) content else MaterialTheme.colorScheme.primary,
+                    // 自己的气泡是 primary 底，@ 用 inversePrimary 才看得清。
+                    mentionColor = if (message.isMe) {
+                        MaterialTheme.colorScheme.inversePrimary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    mentionDisplays = message.atList.map { it.display },
+                    // 疑似 QQ 号 / 电话号码同样着色，点击弹「复制 / 呼叫 / 加通讯录 / 找人」。
+                    numberColor = if (message.isMe) {
+                        MaterialTheme.colorScheme.inversePrimary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    onNumber = { value, kind -> numberAction = value to kind },
+                    onMention = { name ->
+                        openMentionProfile(
+                            context = context,
+                            navigator = navigator,
+                            scope = mentionScope,
+                            chatId = message.chatId,
+                            name = name,
+                            failedMessage = mentionFailed,
+                            uid = message.atList
+                                .firstOrNull { it.display.removePrefix("@").trim() == name }
+                                ?.uid
+                                .orEmpty(),
+                        )
+                    },
                 ),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             )
+            numberAction?.let { (value, kind) ->
+                NumberActionSheet(number = value, kind = kind) { numberAction = null }
+            }
         }
     }
 }

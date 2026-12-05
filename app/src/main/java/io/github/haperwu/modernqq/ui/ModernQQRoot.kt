@@ -261,8 +261,8 @@ fun ModernQQRoot(
                         entry<Route.ChatSearch>(swipeDismiss = swipeDismiss) { key ->
                             ChatSearchScreen(key.chatId)
                         }
-                        entry<Route.GlobalSearch>(swipeDismiss = swipeDismiss) {
-                            GlobalSearchScreen()
+                        entry<Route.GlobalSearch>(swipeDismiss = swipeDismiss) { key ->
+                            GlobalSearchScreen(initialKeyword = key.keyword)
                         }
                         entry<Route.AddFriend>(swipeDismiss = swipeDismiss) { AddFriendScreen() }
                         entry<Route.ScanQr>(swipeDismiss = swipeDismiss) {

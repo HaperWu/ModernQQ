@@ -87,6 +87,7 @@ import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.data.model.GlobalSearchMessage
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.DataLineAvatar
 import io.github.haperwu.modernqq.ui.screen.search.GlobalSearchResultsMaterial
 import io.github.haperwu.modernqq.ui.screen.search.GlobalSearchUiState
@@ -519,7 +520,8 @@ internal fun ChatListRowMaterial(
                         seed = chat.avatarSeed,
                         isOnline = chat.isOnline,
                         isGroup = chat.isGroup,
-                        avatarPath = chat.avatarPath,
+                        // 本机改过的对方头像优先（与聊天信息页/聊天页顶栏共用同一张）。
+                        avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
                     )
                 }
             },

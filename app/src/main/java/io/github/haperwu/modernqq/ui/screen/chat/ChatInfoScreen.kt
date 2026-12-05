@@ -1,10 +1,19 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
 import android.content.Context
+import android.content.ContentValues
 import android.widget.Toast
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +35,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -38,6 +51,8 @@ import io.github.haperwu.modernqq.data.repository.ChatRepository
 import io.github.haperwu.modernqq.data.repository.MessageRepository
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.data.source.DataUpdate
+import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import java.io.File
 import io.github.haperwu.modernqq.data.source.LiveEvents
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
@@ -367,4 +382,124 @@ internal fun CoroutineScope.updateChatSetting(
             Toast.makeText(context, failedMessage, Toast.LENGTH_SHORT).show()
         }
     }
+}
+
+/**
+ * 头像大图预览（两套 UI 共用）：点聊天信息页顶部的头像弹出，黑色遮罩 + 240.dp 圆头像，点任意处关闭。
+ * 单聊（他人）用它；群聊若当前用户有管理权限，仍走原来的「更换群头像」。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ChatInfoAvatarPreview(
+    name: String,
+    seed: Int,
+    avatarPath: String?,
+    isGroup: Boolean,
+    isOnline: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val savedText = stringResource(R.string.chat_avatar_saved)
+    val failedText = stringResource(R.string.chat_avatar_save_failed)
+    val hintText = stringResource(R.string.chat_avatar_long_press_hint)
+    val scope = rememberCoroutineScope()
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.92f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier.combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                    onLongClick = {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                saveAvatarToGallery(context, avatarPath)
+                            }
+                            Toast.makeText(
+                                context,
+                                if (ok) savedText else failedText,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                ),
+            ) {
+                ChatAvatar(
+                    name = name,
+                    seed = seed,
+                    size = 240.dp,
+                    isOnline = isOnline,
+                    isGroup = isGroup,
+                    avatarPath = avatarPath,
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = hintText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.7f),
+            )
+        }
+    }
+}
+
+/**
+ * 把头像图片落到系统相册（Pictures/ModernQQ）。API 29+ 走 MediaStore，低版本直接写公共 Pictures 目录。
+ * 拿不到本地文件（头像还没下载、或只是占位渐变）时返回 false。
+ */
+private fun saveAvatarToGallery(context: Context, avatarPath: String?): Boolean {
+    val file = avatarPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile } ?: return false
+    // QQ 的头像缓存文件名常是 `xxx.0` 这类，扩展名不可直接信；只认常见图片后缀。
+    val ext = file.extension.lowercase().takeIf { it in setOf("png", "jpg", "jpeg", "webp", "gif") } ?: "jpg"
+    val fileName = "modernqq_avatar_${System.currentTimeMillis()}.$ext"
+    val mime = when (ext) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        else -> "image/jpeg"
+    }
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ModernQQ")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return false
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                ?: return false
+            resolver.update(
+                uri,
+                ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                null,
+                null,
+            )
+            true
+        } else {
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "ModernQQ",
+            )
+            if (!dir.isDirectory && !dir.mkdirs()) return false
+            file.copyTo(File(dir, fileName), overwrite = true)
+            true
+        }
+    }.getOrDefault(false)
 }

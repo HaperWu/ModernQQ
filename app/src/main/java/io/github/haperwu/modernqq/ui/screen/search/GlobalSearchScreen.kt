@@ -61,10 +61,10 @@ private const val GlobalSearchMessageLimit = 50
  * 数据来自 [AppDataSources.searchSource]（宿主里非空；独立 App 为 null → 显示仅宿主可用）。
  */
 @Composable
-fun GlobalSearchScreen() {
+fun GlobalSearchScreen(initialKeyword: String = "") {
     val navigator = LocalNavigator.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var keyword by rememberSaveable { mutableStateOf("") }
+    var keyword by rememberSaveable { mutableStateOf(initialKeyword) }
     var retryTick by remember { mutableIntStateOf(0) }
     var state by remember { mutableStateOf<GlobalSearchUiState>(GlobalSearchUiState.Idle) }
 

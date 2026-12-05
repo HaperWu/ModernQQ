@@ -29,10 +29,10 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data class ChatSearch(val chatId: String) : Route
 
-    /** 全局搜索页（消息 / 联系人 / 群聊）。 */
+    /** 全局搜索页（消息 / 联系人 / 群聊）；[keyword] 用于从数字菜单「找人/群」带词进入。 */
     @Parcelize
     @Serializable
-    data object GlobalSearch : Route
+    data class GlobalSearch(val keyword: String = "") : Route
 
     @Parcelize
     @Serializable

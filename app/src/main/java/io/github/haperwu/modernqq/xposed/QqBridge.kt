@@ -10,6 +10,7 @@ import io.github.haperwu.modernqq.data.model.AddFriendSearchResult
 import io.github.haperwu.modernqq.data.model.AddFriendSettingInfo
 import io.github.haperwu.modernqq.data.model.AddFriendUser
 import io.github.haperwu.modernqq.data.model.ChatInfoData
+import io.github.haperwu.modernqq.data.model.ChatAt
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMember
 import io.github.haperwu.modernqq.data.model.ChatMessage
@@ -3542,6 +3543,9 @@ internal object QqBridge {
     /** QQ AppConstants.TROOP_ASSISTANT_UIN（群助手伪联系人的 QQ 号）。 */
     private val troopAssistantUin = 9994L
 
+    /** 「我的关联QQ账号」伪会话：peerUin=0、peerUid=9992、chatType=131。 */
+    private val associatedAccountUid = 9992L
+
     /** 群助手强制免打扰日志只打一次（避免会话列表每次刷新刷屏）。 */
     private val assistantMutedLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -4057,6 +4061,23 @@ internal object QqBridge {
 
     private fun dataLineTitle(kind: Int): String = DataLine.title(kind)
 
+    /**
+     * QQ 频道会话（`RecentContactInfo.chatType = 16`，peerUin=0、peerUid=频道号）的名字。
+     * 内核缓存里有 `GProGuild`，取 `guildName`；取不到返回 null，调用方回退成「频道」。
+     */
+    private fun guildNameOf(peerUid: String): String? {
+        val guildId = peerUid.toLongOrNull() ?: return null
+        if (guildId <= 0L) return null
+        val service = kernelService?.let { invokeGetter(it, "getGuildService") } ?: return null
+        return runCatching {
+            val guild = service.javaClass.methods
+                .firstOrNull { it.name == "getGuildInfoFromCache" && it.parameterCount == 1 }
+                ?.invoke(service, guildId)
+            val name = guild?.let { invokeGetter(it, "getGuildName") } as? String
+            name?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
     private fun loadDataLineChatInfo(chat: ChatItem): ChatInfoData = ChatInfoData(
         chat = chat,
         members = emptyList(),
@@ -4093,8 +4114,15 @@ internal object QqBridge {
         val sendMemberName = invokeGetter(info, "getSendMemberName") as? String
         val sendNickName = invokeGetter(info, "getSendNickName") as? String
 
+        // QQ 频道（guild）：chatType=16，peerUin 恒为 0、peerUid 是频道号，名字要单独取。
+        val isGuild = chatType == 16
+        // 「我的关联QQ账号」伪会话：宿主这几个版本不给 peerName，只能按 uid 认。
+        val isAssociatedAccount = chatType == 131 &&
+            (peerUid == associatedAccountUid.toString() || peerUin == associatedAccountUid)
         val title = when {
             isTroopAssistant -> "群助手"
+            isAssociatedAccount -> "我的关联QQ账号"
+            isGuild -> guildNameOf(peerUid) ?: "频道"
             dataLineKind != 0 -> dataLineTitle(dataLineKind)
             isGroup -> peerName?.takeIf { it.isNotBlank() }
                 ?: memberName?.takeIf { it.isNotBlank() }
@@ -4102,7 +4130,7 @@ internal object QqBridge {
             else -> remark?.takeIf { it.isNotBlank() }
                 ?: peerName?.takeIf { it.isNotBlank() }
                 ?: memberName?.takeIf { it.isNotBlank() }
-                ?: "QQ用户($peerUin)"
+                ?: if (peerUin > 0L) "QQ用户($peerUin)" else "会话"
         }
 
         val abstract = invokeGetter(info, "getAbstractContent") as? List<*>
@@ -7965,6 +7993,7 @@ internal object QqBridge {
             atMe = atMe,
             type = described.type,
             content = described.content,
+            atList = described.atList,
             timeLabel = timeLabel,
             isRead = true,
             voiceSeconds = described.voiceSeconds,
@@ -8076,6 +8105,8 @@ internal object QqBridge {
         val superEmojiImagePath: String? = null,
         val superEmojiWidth: Int = 0,
         val superEmojiHeight: Int = 0,
+        /** 本条消息里的 @ 片段（TextElement 的 atType/atNtUid）。 */
+        val atList: List<ChatAt> = emptyList(),
     )
 
     // ---------------------------------------------------------------------
@@ -9665,6 +9696,28 @@ internal object QqBridge {
      * - parts >= 2：primary ElementInfo（type：纯图片时 IMAGE 否则 TEXT；content=文本+「[图片]」/「[表情]」
      *   摘要；image 字段取第一个 IMAGE）+ 完整 parts。
      */
+    /**
+     * 收集一条消息里所有 TextElement 的 @ 信息（atType>0 且能取到昵称）。
+     * QQ 的 @ 文本形如「@昵称 」，这里保留 `@昵称` 并去掉尾部空格；uid 用于点击直接跳资料页。
+     */
+    private fun collectAtList(elements: List<*>): List<ChatAt> {
+        val out = ArrayList<ChatAt>()
+        for (element in elements) {
+            if (element == null) continue
+            val type = (invokeGetter(element, "getElementType") as? Number)?.toInt() ?: 0
+            if (type != ELEMENT_TYPE_TEXT) continue
+            val textElement = invokeGetter(element, "getTextElement") ?: continue
+            val atType = (invokeGetter(textElement, "getAtType") as? Number)?.toInt() ?: 0
+            if (atType <= 0) continue
+            val content = (invokeGetter(textElement, "getContent") as? String).orEmpty()
+            val display = content.trim().trimEnd()
+            if (display.isEmpty()) continue
+            val uid = (invokeGetter(textElement, "getAtNtUid") as? String).orEmpty()
+            out.add(ChatAt(display = display, uid = uid, type = atType))
+        }
+        return out
+    }
+
     private fun describeElementsWithParts(
         elements: List<*>,
         msgId: Long,
@@ -9781,7 +9834,11 @@ internal object QqBridge {
             val part = parts[0]
             if (part.isSystemFace) return describeElements(elements, msgId) to emptyList()
             return when (part.kind) {
-                ChatPartKind.TEXT -> ElementInfo(ChatMessageType.TEXT, part.text)
+                ChatPartKind.TEXT -> ElementInfo(
+                    ChatMessageType.TEXT,
+                    part.text,
+                    atList = collectAtList(elements),
+                )
                 ChatPartKind.IMAGE -> ElementInfo(
                     type = ChatMessageType.IMAGE,
                     content = if (part.emojiImage) "[表情]" else "[图片]",
@@ -9900,7 +9957,11 @@ internal object QqBridge {
                                 else -> break
                             }
                         }
-                        return ElementInfo(ChatMessageType.TEXT, merged.toString())
+                        return ElementInfo(
+                            ChatMessageType.TEXT,
+                            merged.toString(),
+                            atList = collectAtList(elements),
+                        )
                     }
                 }
                 ELEMENT_TYPE_PIC -> {
@@ -16110,6 +16171,51 @@ internal object QqBridge {
      * 因此头像只做本机生效（[io.github.haperwu.modernqq.data.repository.SelfAvatar]），
      * 这里保留入口，等找到真正的 `setHeader` 实现再接。
      */
+    /**
+     * 打开宿主原生的「创建群聊」页。
+     *
+     * 直接调内核 `createGroupV2` 走不通：即使按 QQ 的 `TroopCreateInfo` 形态下发，服务端仍返回
+     * `code=2 抱歉，服务器忙`（见 `createGroup` 的日志），原因是建群还要服务端下发的
+     * `createFlag`/`appId` 等配置（原生页面 `refreshCreateInfo` 才会取到）。所以这里直接复用
+     * `QRoute.api(ITroopCreatePage).launchCreatePage(Activity)` 把 QQ 自己的建群页拉起来。
+     */
+    fun openNativeCreateGroup(): Boolean {
+        if (!isHost) return false
+        ensureCallActivityTracker()
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val pageClass = Class.forName(
+                "com.tencent.mobileqq.troop.troopcreate.api.ITroopCreatePage", false, cl,
+            )
+            val api = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+                .getMethod("api", Class::class.java)
+                .invoke(null, pageClass)
+                ?: run {
+                    Log.w(TAG, "openNativeCreateGroup: api null")
+                    return false
+                }
+            val method = pageClass.methods.firstOrNull {
+                it.name == "launchCreatePage" && it.parameterCount == 1
+            } ?: run {
+                Log.w(TAG, "openNativeCreateGroup: launchCreatePage(Activity) not found")
+                return false
+            }
+            val activity = lastResumedActivity.get()
+            if (activity != null) {
+                method.invoke(api, activity)
+                Log.i(TAG, "openNativeCreateGroup: launched via=${activity.javaClass.simpleName}")
+                true
+            } else {
+                // 没有 Activity 时只能拉起 Activity 版本的启动（Context 需要是 Activity）。
+                Log.w(TAG, "openNativeCreateGroup: no resumed activity")
+                false
+            }
+        }.getOrElse { t ->
+            Log.w(TAG, "openNativeCreateGroup: failed ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
     fun setSelfAvatar(path: String): Boolean {
         Log.i(TAG, "setAvatar: host upload unavailable, skip path=$path")
         return false
@@ -18699,21 +18805,29 @@ internal object QqBridge {
             val info = infoClass.getConstructor().newInstance()
             runCatching { infoClass.getField("troopType").setInt(info, 1) }
             runCatching { infoClass.getField("classify").setInt(info, CREATE_GROUP_CLASSIFY) }
-            runCatching { infoClass.getField("name").set(info, groupName) }
+            // QQ 建群页下发的是 groupOption=2，0 会被内核直接拒（实测 code=1006）。
+            runCatching { infoClass.getField("groupOption").setInt(info, 2) }
+            // 群名留空让服务端默认生成（自定义名可能触发服务端校验）。
             runCatching { infoClass.getField("isJumpAio").setBoolean(info, true) }
             // troopSize 是「群成员总数（含自己）」：QQ 建群页 refreshCreateInfo 会按已选人数设置，
             // 默认 reset() 给的是 1；如果按 1 发给服务端，邀请成员会被服务端忽略（只剩群主）。
             runCatching { infoClass.getField("troopSize").setInt(info, uids.size + 1) }
-            val memberList = ArrayList<Any>(uids.size)
-            uids.forEach { memberUid ->
+            val memberList = ArrayList<Any>(0)
+            // QQ 原生建群页的 inviteMembers 是「完整成员表（含自己）」，且 troopSize 固定 1。
+            val selfUid = (appRuntime?.let { invokeGetter(it, "getCurrentUid") } as? String).orEmpty()
+            val allUids = (uids + selfUid).filter { it.isNotBlank() }.distinct()
+            val memberList2 = ArrayList<Any>(allUids.size)
+            allUids.forEach { memberUid ->
                 val member = memberClass.getConstructor().newInstance()
-                memberClass.getField("b").set(member, memberUid) // b = uid（bean.a 只读这个）
+                memberClass.getField("b").set(member, memberUid)
                 runCatching {
                     val uin = uinForUid(memberUid)
                     if (uin > 0L) memberClass.getField("a").set(member, uin.toString())
                 }
-                memberList.add(member)
+                memberList2.add(member)
             }
+            infoClass.getField("inviteMembers").set(info, memberList2)
+            runCatching { infoClass.getField("troopSize").setInt(info, 1) }
             // 直接替换可变的 inviteMembers 列表（TroopCreateInfo 的字段是 public List）。
             infoClass.getField("inviteMembers").set(info, memberList)
 
@@ -18735,11 +18849,13 @@ internal object QqBridge {
             var groupCode = 0L
             var groupCodeRaw = ""
             val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, m, a ->
-                if (m.name == "a") {
-                    success = a?.getOrNull(0) as? Boolean ?: false
-                    code = (a?.getOrNull(1) as? Number)?.toInt() ?: -1
+                // 回调接口 com.tencent.qqnt.troop.b 只有一个方法：
+                // onResult(int code, String groupCode, String groupName, boolean success)
+                if (m.name == "onResult") {
+                    code = (a?.getOrNull(0) as? Number)?.toInt() ?: -1
+                    groupCodeRaw = a?.getOrNull(1) as? String ?: ""
                     message = a?.getOrNull(2) as? String ?: ""
-                    groupCodeRaw = a?.getOrNull(3) as? String ?: ""
+                    success = a?.getOrNull(3) as? Boolean ?: false
                     groupCode = groupCodeRaw.toLongOrNull() ?: 0L
                     Log.i(
                         TAG,
@@ -18834,14 +18950,8 @@ internal object QqBridge {
                 val select = reqClass.getField("selectGroupCodeInfo").get(req)
                 select?.javaClass?.getField("ownerUid")?.set(select, ownerUid)
             }
-            val inviteMembers = ArrayList<Any>(uids.size)
-            uids.forEach { memberUid ->
-                val member = inviteClass.getConstructor().newInstance()
-                inviteClass.getField("uid").set(member, memberUid)
-                inviteClass.getField("nick").set(member, "")
-                inviteClass.getField("groupCode").setLong(member, 0L)
-                inviteMembers.add(member)
-            }
+            // 内核建群时带成员会直接回 1006，这里固定空列表，建好后由 inviteMembersToNewGroup 拉人。
+            val inviteMembers = ArrayList<Any>(0)
             val method = reflectMethod(service, "createGroupV2", 3) ?: run {
                 Log.w(
                     TAG,
@@ -18881,6 +18991,14 @@ internal object QqBridge {
      * 用选中联系人创建群聊。
      * 首选 QQ 原链路（com.tencent.qqnt.bean.a + QRoute ITroopOperationRepoApi.createGroupV2，见
      * [createGroupByBean]）；失败再退回直接调 IKernelGroupService.createGroupV2（手工 CreateGroupReq）。
+     *
+     * 现状（QQ 9.2.55 真机）：**两条路都建不出群**——按 QQ 原生建群页的参数原样（classify=10010、
+     * groupOption=2、inviteMembers 含自己、troopSize=1、群名留空）下发后，服务端仍回
+     * `code=2 抱歉，服务器忙`；而 QQ 原生建群页同样的请求是 `errCode=0`。差别疑似在原生页面会先
+     * 走 `ITroopCreateInfoService.refreshCreateInfo` 拉服务端建群配置。
+     * 所以 UI 侧「加号 → 创建群聊」已改成直接拉起宿主原生建群页
+     * （[openNativeCreateGroup]，QRoute `ITroopCreatePage.launchCreatePage`），本函数只留给
+     * 独立 App 形态兜底。
      * 成功返回 chatId tim_2_<群号>，失败返回 null。
      */
     /**
@@ -18958,9 +19076,13 @@ internal object QqBridge {
             return null
         }
         if (!ensureServices()) return null
-        val uids = members.mapNotNull { contactItemUid(it) }.distinct()
+        // 自己不能作为被邀请成员：内核会整单拒（实测 code=1006，100ms 内返回）。
+        val selfUid = (appRuntime?.let { invokeGetter(it, "getCurrentUid") } as? String).orEmpty()
+        val uids = members.mapNotNull { contactItemUid(it) }
+            .distinct()
+            .filter { it.isNotBlank() && it != selfUid }
         if (uids.isEmpty()) {
-            Log.w(TAG, "groupCreate: no uid parsed from members=${members.size}")
+            Log.w(TAG, "groupCreate: no invitable uid members=${members.size} self=$selfUid")
             return null
         }
         // 群名只用于本地会话展示（QQ 该链路群名由内核默认生成，bean.b() 不填 stringGroupName）。
@@ -22653,6 +22775,8 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeEditProfile(): Boolean = QqBridge.openNativeEditProfile()
 
     override fun openNativeWallet(): Boolean = QqBridge.openNativeWallet()
+
+    override fun openNativeCreateGroup(): Boolean = QqBridge.openNativeCreateGroup()
 }
 
 internal class QqMyFilesSource : MyFilesSource {

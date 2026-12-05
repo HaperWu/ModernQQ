@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.DataLineAvatar
 import io.github.haperwu.modernqq.ui.component.ScrollToTopOnChange
 import io.github.haperwu.modernqq.ui.component.SearchStatus
@@ -285,7 +286,7 @@ fun ChatPagerMiuix(
                                             Modifier.pointerInput(Unit) {
                                                 // 点顶部胶囊搜索框：进入全局搜索页（消息/联系人/群聊）。
                                                 detectTapGestures {
-                                                    navigator.push(Route.GlobalSearch)
+                                                    navigator.push(Route.GlobalSearch())
                                                 }
                                             }
                                         } else {
@@ -589,7 +590,8 @@ private fun ChatRowContentMiuix(
                     seed = chat.avatarSeed,
                     isOnline = chat.isOnline,
                     isGroup = chat.isGroup,
-                    avatarPath = chat.avatarPath,
+                    // 本机改过的对方头像优先（与聊天信息页/聊天页顶栏共用同一张）。
+                    avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
                     modifier = Modifier.padding(end = 10.dp),
                 )
             }
