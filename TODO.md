@@ -8,9 +8,24 @@
   - 剩余占位（经用户确认均为对方本身无头像，不是缺陷）：「QQ用户(0)」= 我的关联QQ账号；群成员 `,,`（QQ 3753519061）、`Clark`（文字头像）
   - 截图存档：`docs/screenshots/2026-12-05-{msglist,contacts,profile,groupmembers}-ok.png`（该目录被 `.gitignore` 排除）
 - [x] **表情面板默认页验收** ✅ 2026-12-05 14:15 完成
-  - 默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染（`sysFace: loadSystemFaces count=16... withImage=155`）
+  - 默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染（`sysFace: loadSystemFaces count=166 withImage=155`）
   - 插入输入框、删除、切换「表情包」tab 均正常
   - 截图：`docs/screenshots/2026-12-05-emoji-default.png`
+- [x] **聊天详情顶栏去掉「语音通话」按钮** ✅ 2026-12-05 14:55 装机真机复验通过
+  - 改动：`ChatDetailMaterial.kt` / `ChatDetailMiuix.kt` 顶栏 `actions` 只留「更多」，顺带删掉不再使用的 `comingSoon` lambda（纯删除 25 行，0 行新增）
+  - 编译：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL in 4s；`./gradlew :app:assembleRelease` BUILD SUCCESSFUL in 1m 1s（4,306,393 B）
+  - 装机：`adb install -r` Success（14:53:14），LSPosed db 里 APK 路径已更新为新 `/data/app/~~E1HmF7.../base.apk`，`enabled=1`、scope `com.tencent.mobileqq`
+  - 真机结果：单聊（Haper）顶栏只剩「⋮」，语音通话图标消失 ✅；点「⋮」正常进聊天信息页（置顶/免打扰/查找记录/清空/投诉/删除好友 全在）✅；群聊（PenOSCrack 交流群）顶栏仍是「⋮」不变 ✅；logcat 无 FATAL，`loadRecentChats: 7 conversations, avatars=6` 正常
+  - 截图：`docs/screenshots/2026-12-05-chat-topbar-nocall.png`（顶栏区域裁图）
+- [x] **聊天页顶栏「头像 + 名字」整组居中 + 超长名省略号** ✅ 2026-12-05 15:25 装机真机复验通过
+  - 起因：用户「聊天顶栏 名字头像未居中」→ 追加「标题名称可以被截断」
+  - 问题实测：改前 Miuix 单聊标题块 `[459,180][621,251]` 中心 540（标题自身居中），但头像块 `[303,150][435,282]` 挂在标题左边缘 → 整组中心 **462**，偏左 78px
+  - `ChatDetailMiuix.kt`：`ChatTopBarTitleWithAvatarMiuix` 的 `MultiContentMeasurePolicy` 改为整组居中（`groupWidth = avatarSizePx + gapPx + title.width`，`groupLeft = ((maxWidth - groupWidth) / 2).coerceAtLeast(0)`）
+  - `ChatDetailMaterial.kt`：原本左对齐且长名截断，改为 `TopAppBar(title = {})` + 自绘 overlay `ChatTopBarTitleOverlayMaterial`（`fillMaxWidth` + `contentAlignment = Center` + `padding(horizontal = 48.dp)`），标题用 `Modifier.weight(1f, fill = false)` 使超长走 `TextOverflow.Ellipsis`
+  - 试错记录（勿重犯）：`CenterAlignedTopAppBar` 长名整组中心 570（右偏 30px，因 title 在扣除返回键后的剩余区居中）；title 内放 `fillMaxWidth` 的 Box 仍偏 60px
+  - 编译：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL in 3–4s；`./gradlew :app:assembleRelease` BUILD SUCCESSFUL in 1m 2s
+  - 真机结果：Miuix 单聊整组 `[381,150][699,251]` 中心 **540** ✅；Miuix 群聊中心 540 ✅；Material 群聊整组 `[174,156][906,258]` 中心 **540** ✅；`wm size 480x2376` 压窄验证长名变「PenOSCrack…」不压按钮，验后 `wm size reset`；logcat 无 FATAL
+  - 截图：`docs/screenshots/2026-12-05-chat-topbar-centered.png`
 - [x] **GitHub 发布 v0.1.1（含替换错误资产）** ✅ 2026-12-05 14:37 完成
   - 提交 `0e2a8c7` 补齐交接文档 + `module.prop` 对齐 `0.1.1`/`2`，已 push 到 `origin/main`
   - tag `2-0.1.1` 从 `928735b` 移到 `0e2a8c7`（`PATCH /git/refs/tags/2-0.1.1`，`git push` 到 github 会超时，别用）

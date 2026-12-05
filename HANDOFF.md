@@ -1,7 +1,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-05 14:37（Asia/Shanghai）
+2026-12-05 15:26（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -25,6 +25,18 @@ APK 双形态：装进 QQ 进程 = **LSPosed 模块**（数据来自 QQ 内核 /
   - 表情面板：默认落在「表情」页，「最近使用」8 个 + 「超级表情」32 个全部渲染；`sysFace: loadSystemFaces count=166 withImage=155`；插入输入框 → 删除均正常。
 - 未做：QQ 通知栏消息接入、部分二级页仍是示例数据（我的收藏 / 我的文件 / 钱包 / 服务 / 表情包）、群管理部分能力降级。
 - **新发现（表情包 tab 空列表）**：`emoji: stickerPacks count=0 raw=0 withCover=0 first=[]`，`emoji: favorites loaded count=0 withPath=0 raw=0`。原生 QQ 同机对照：原生表情面板「最近使用 / 超级表情」有内容，但原生表情包 tab 的封面格也是空的（只有 1 个绿色仙人掌图标 + 空灰格），底部「收藏」页同样无内容 → **本机未安装任何表情包/未收藏表情**，桥接返回 0 与宿主一致，不是桥接缺陷。
+- **2026-12-05 14:52 小修：聊天详情顶栏去掉「语音通话」按钮**（用户要求）。单聊页顶栏原来右侧是「语音通话 + 更多」两个图标，现在只剩「更多」。改动仅删代码，无新增：
+  - `ui/screen/chat/ChatDetailMaterial.kt`：删 `actions` 里 `if (!chat.isGroup) { IconButton(comingSoon, Icons.Filled.Call) }` 整块；删随之无用的 `val comingSoon = remember(context) {...}`（原 :472-476）。
+  - `ui/screen/chat/ChatDetailMiuix.kt`：同上，删 `HyperTopBarIconButton(onClick = comingSoon, icon = MiuixIcons.Phone)` 整块；删无用 `comingSoon`（原 :502-506）。
+  - 保留：`R.string.contact_audio_call`（联系人详情页 `ContactDetailMaterial.kt:631` / `ContactDetailMiuix.kt:572` 仍在用）、消息气泡内的通话记录图标（`Icons.Filled.Call`/`Videocam`）、群聊顶栏（原本就没有该按钮）。
+  - 验证：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL in 4s（仅 2 条既有 `BasicTextField` 弃用 warning）；`./gradlew :app:assembleRelease` BUILD SUCCESSFUL in 1m 1s，产物 4,306,393 B（14:50）。
+  - **真机复验通过（14:55）**：`adb install -r` Success；LSPosed db 中 APK 路径已更新为新 `/data/app/~~E1HmF7.../base.apk`（`enabled=1`、scope `com.tencent.mobileqq`），模块正常注入。单聊（Haper）顶栏只剩「⋮」，「⋮」点击仍正常进聊天信息页；群聊（PenOSCrack 交流群）顶栏不变；logcat 无 FATAL。截图 `docs/screenshots/2026-12-05-chat-topbar-nocall.png`。
+- **2026-12-05 15:26 小修：聊天页顶栏「头像 + 名字」整组居中 + 超长名省略号**（用户要求「聊天顶栏 名字头像未居中」→ 追加「标题名称可以被截断」）。
+  - 问题实测：改前 Miuix 单聊，标题文字块 `[459,180][621,251]` 中心 540（标题本身居中），但头像块 `[303,150][435,282]` 挂在标题左边缘 → **整组中心 462，偏左 78px**。根因是 `ChatTopBarTitleWithAvatarMiuix` 只居中标题、头像挂在标题左侧。
+  - `ui/screen/chat/ChatDetailMiuix.kt`（`ChatTopBarTitleWithAvatarMiuix`，约 :2782）：`MultiContentMeasurePolicy` 的 place 逻辑由「标题居中 + 头像挂左侧」改为整组居中——`groupWidth = avatarSizePx + gapPx + title.width`、`groupLeft = ((constraints.maxWidth - groupWidth) / 2).coerceAtLeast(0)`，头像 `placeRelative(groupLeft, …)`，标题 `placeRelative(groupLeft + avatarSizePx + gapPx, …)`；标题测量已带 `Constraints(maxWidth = constraints.maxWidth - avatarSizePx*2 - gapPx*2)`，超长自动走 `TextOverflow.Ellipsis`（`maxLines = 1` 原本就有）。
+  - `ui/screen/chat/ChatDetailMaterial.kt`：Material 顶栏原本**左对齐**且长名被截成「PenOSCrack 交…」，同步改。**踩了两个坑**：① 换 `CenterAlignedTopAppBar` 后长群名整组中心 570（右偏 30px），因为它把 title 放在扣除返回键宽度后的剩余区域居中；② 在 title 里放 `Modifier.fillMaxWidth()` 的 Box 仍偏 60px。**最终方案**：照抄 Miuix 策略——`TopAppBar(title = {})` 标题槽留空，外套 `Box`，再叠一层自绘 overlay `ChatTopBarTitleOverlayMaterial(chat, showAvatar)`：`fillMaxWidth().padding(top = statusBarTop).height(64.dp).padding(horizontal = 48.dp)` + `contentAlignment = Alignment.Center`，内部 `Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center)` 放 40.dp 头像 + `Spacer(8.dp)` + `ChatTopBarTitleMaterial(chat, modifier = Modifier.weight(1f, fill = false))`。`weight(fill = false)` 让短名按内容收缩、长名吃满剩余宽度被 `TextOverflow.Ellipsis` 截断。`ChatTopBarTitleMaterial` 新增 `modifier: Modifier = Modifier` 形参。需补 `import androidx.compose.foundation.layout.statusBars`（原文件没导，编译报 `Unresolved reference 'statusBars'`）。
+  - 验证：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL in 3–4s；`./gradlew :app:assembleRelease` BUILD SUCCESSFUL in 1m 2s。
+  - **真机复验通过（15:15–15:25）**：Miuix 单聊头像 `[381,150][513,282]` + 名字 `[537,180][699,251]` → 整组 381..699 中心 **540** ✅；Miuix 群聊整组中心同样 540 ✅。Material 群聊整组 `[174,156][906,258]` 中心 **540** ✅。截断验证：`wm size 480x2376` 压窄后长群名自动变「PenOSCrack…」不压按钮，验证完 `wm size reset` 恢复 1080x2376。logcat 无 FATAL。截图 `docs/screenshots/2026-12-05-chat-topbar-centered.png`。
 
 ## 技术栈
 

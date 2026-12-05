@@ -499,11 +499,6 @@ internal fun ChatDetailMiuix(
     // 底部由平移跟随键盘；低端机键盘动画不再触发 LazyColumn 每帧重排。
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val comingSoon = remember(context) {
-        {
-            Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
-        }
-    }
     // 引用跳转：目标已在列表里时滚动过去（msgId 或 seq 任一匹配）。
     LaunchedEffect(jumpTarget, groupedMessages) {
         val target = jumpTarget ?: return@LaunchedEffect
@@ -664,13 +659,6 @@ internal fun ChatDetailMiuix(
                             )
                         },
                         actions = {
-                            if (!chat.isGroup) {
-                                HyperTopBarIconButton(
-                                    onClick = comingSoon,
-                                    contentDescription = stringResource(R.string.contact_audio_call),
-                                    icon = MiuixIcons.Phone,
-                                )
-                            }
                             HyperTopBarIconButton(
                                 onClick = onOpenInfo,
                                 contentDescription = stringResource(R.string.chat_more_actions),
@@ -2852,13 +2840,14 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
                     .measure(Constraints(maxWidth = maxTitleWidth))
                 val heightPx = constraints.maxHeight
                 return layout(constraints.maxWidth, heightPx) {
-                    // 标题中心 = 顶栏中心；头像右边缘 = 标题左边缘 - 8dp。
-                    val textLeft = (constraints.maxWidth / 2 - title.width / 2)
-                        .coerceAtLeast(avatarSizePx + gapPx)
-                    title.placeRelative(textLeft, (heightPx - title.height) / 2)
-                    avatar.placeRelative(
-                        (textLeft - gapPx - avatarSizePx).coerceAtLeast(0),
-                        (heightPx - avatarSizePx) / 2,
+                    // 「头像 + 标题」整组居中：整组中心 = 顶栏中心。
+                    // 早先只把标题居中、头像挂在其左侧，导致整组视觉重心偏左（约半个头像宽）。
+                    val groupWidth = avatarSizePx + gapPx + title.width
+                    val groupLeft = ((constraints.maxWidth - groupWidth) / 2).coerceAtLeast(0)
+                    avatar.placeRelative(groupLeft, (heightPx - avatarSizePx) / 2)
+                    title.placeRelative(
+                        groupLeft + avatarSizePx + gapPx,
+                        (heightPx - title.height) / 2,
                     )
                 }
             }
