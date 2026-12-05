@@ -74,6 +74,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -114,6 +115,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -469,11 +471,6 @@ internal fun ChatDetailMaterial(
     // 底部由平移跟随键盘；低端机键盘动画不再触发 LazyColumn 每帧重排。
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val comingSoon = remember(context) {
-        {
-            Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
-        }
-    }
     // 引用跳转：目标已在列表里时滚动过去（msgId 或 seq 任一匹配）。
     LaunchedEffect(jumpTarget, groupedMessages) {
         val target = jumpTarget ?: return@LaunchedEffect
@@ -622,52 +619,32 @@ internal fun ChatDetailMaterial(
                     colors = expressiveTopAppBarColors(),
                 )
             } else {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (showTopBarAvatar) {
-                            if (chat.dataLineKind != 0) {
-                                DataLineAvatar(kind = chat.dataLineKind, size = 40.dp)
-                            } else {
-                                ChatAvatar(
-                                    name = chat.name,
-                                    seed = chat.avatarSeed,
-                                    size = 40.dp,
-                                    isOnline = chat.isOnline,
-                                    isGroup = chat.isGroup,
-                                    avatarPath = chat.avatarPath,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        ChatTopBarTitleMaterial(chat)
-                    }
-                },
-                navigationIcon = {
-                    TopBarBackButton(
-                        onClick = onBack,
-                        contentDescription = stringResource(R.string.chat_detail_back),
-                    )
-                },
-                actions = {
-                    if (!chat.isGroup) {
-                        IconButton(onClick = comingSoon) {
+            // 居中顶栏：与 Miuix 的 ChatTopBarTitleWithAvatarMiuix 同策略——
+            // 顶栏标题槽留空，自己铺一层「全宽 + 水平居中」的 overlay 画「头像 + 标题」。
+            // 不能直接用 CenterAlignedTopAppBar：它把 title 放在扣除返回键后的剩余区域里居中，
+            // 实测整组会右偏 30px（群名「PenOSCrack 交流群」中心 570 ≠ 540）。
+            Box {
+                TopAppBar(
+                    title = {},
+                    navigationIcon = {
+                        TopBarBackButton(
+                            onClick = onBack,
+                            contentDescription = stringResource(R.string.chat_detail_back),
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = onOpenInfo) {
                             Icon(
-                                imageVector = Icons.Filled.Call,
-                                contentDescription = stringResource(R.string.contact_audio_call),
+                                imageVector = Icons.Filled.MoreHoriz,
+                                contentDescription = stringResource(R.string.chat_more_actions),
                             )
                         }
-                    }
-                    IconButton(onClick = onOpenInfo) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreHoriz,
-                            contentDescription = stringResource(R.string.chat_more_actions),
-                        )
-                    }
-                },
-                colors = expressiveTopAppBarColors(),
-                windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-            )
+                    },
+                    colors = expressiveTopAppBarColors(),
+                    windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                )
+                ChatTopBarTitleOverlayMaterial(chat = chat, showAvatar = showTopBarAvatar)
+            }
             }
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -848,9 +825,9 @@ internal fun ChatDetailMaterial(
 }
 
 @Composable
-private fun ChatTopBarTitleMaterial(chat: ChatItem) {
+private fun ChatTopBarTitleMaterial(chat: ChatItem, modifier: Modifier = Modifier) {
     val subtitle = chatSubtitle(chat)
-    Column {
+    Column(modifier = modifier) {
         Text(
             text = chat.name,
             style = MaterialTheme.typography.titleLarge,
@@ -864,6 +841,53 @@ private fun ChatTopBarTitleMaterial(chat: ChatItem) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 聊天页顶栏「头像 + 标题」居中 overlay（Material 版，与 Miuix 的 ChatTopBarTitleWithAvatarMiuix 同策略）：
+ * 铺满顶栏宽度，用 Box 的 contentAlignment=Center 把整组水平居中。
+ * 放在 TopAppBar 之后叠放，不参与 TopAppBar 的 title 槽测量，因此不受返回键/更多键宽度影响。
+ * 水平留白按两侧按钮宽度（各 48dp）预留，避免长标题压到按钮上。
+ */
+@Composable
+private fun ChatTopBarTitleOverlayMaterial(chat: ChatItem, showAvatar: Boolean) {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = statusBarTop)
+            .height(64.dp)
+            .padding(horizontal = 48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            if (showAvatar) {
+                if (chat.dataLineKind != 0) {
+                    DataLineAvatar(kind = chat.dataLineKind, size = 40.dp)
+                } else {
+                    ChatAvatar(
+                        name = chat.name,
+                        seed = chat.avatarSeed,
+                        size = 40.dp,
+                        isOnline = chat.isOnline,
+                        isGroup = chat.isGroup,
+                        avatarPath = chat.avatarPath,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            // 标题最多占「剩余宽度」，超长走 TextOverflow.Ellipsis（ChatTopBarTitleMaterial 内已设 maxLines=1）。
+            // weight(fill = false) 让短名按内容宽度收缩，长名才吃满剩余空间被截断。
+            ChatTopBarTitleMaterial(
+                chat = chat,
+                modifier = Modifier.weight(1f, fill = false),
             )
         }
     }
