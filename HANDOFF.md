@@ -1,7 +1,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-05 15:26（Asia/Shanghai）
+2026-12-05 15:32（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -14,7 +14,7 @@ APK 双形态：装进 QQ 进程 = **LSPosed 模块**（数据来自 QQ 内核 /
 - 发布仓库：https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq
 
 ## 当前阶段
-**0.1.1 已发版（`versionCode 2`），真机可跑通主链路**，正在收尾细节适配。
+**0.1.2 已发版（`versionCode 3`），真机可跑通主链路**，正在收尾细节适配。
 
 - 已完成：骨架改名、宿主层 QQ 适配、数据桥（最近会话 / 消息 / 联系人 / 自己资料）、头像（含 CDN 兜底）、两套 UI 编译通过、签名、GitHub + Xposed 模块仓库发布。
 - **真机验收已完成（2026-12-05 14:00–14:15，设备 `3B157N001GB00000`，宿主 QQ 9.2.55 (12840)，模块 0.1.1 (2)）**：
@@ -153,7 +153,7 @@ ModernQQ/                                  # 仓库根 = Gradle 根工程
 | 两套 UI（M3E + Miuix）同步 | `ui/screen/**/xxxMaterial.kt` + `xxxMiuix.kt` | ✅ 编译通过 |
 | 独立 App 形态（示例数据） | `MainActivity.kt` + `data/repository/*` | ✅ 可装可跑，`sampleProfile.name = "Haper"` |
 | 签名 release | `app/build.gradle.kts` `signingConfigs.release` + `~/.gradle/gradle.properties` | ✅ 证书已上机 |
-| 发版（GitHub + Xposed 仓库） | 见「安装/运行/测试/构建命令」 | ✅ `2-0.1.1` |
+| 发版（GitHub + Xposed 仓库） | 见「安装/运行/测试/构建命令」 | ✅ `3-0.1.2` |
 | 关于页（仅 GitHub 外链） | `AboutMaterial.kt` / `AboutMiuix.kt` | ✅ Telegram 已移除 |
 | 我的页（无「支持开发」） | `ProfileMaterial.kt` / `ProfileMiuix.kt` | ✅ |
 
@@ -166,7 +166,7 @@ ModernQQ/                                  # 仓库根 = Gradle 根工程
 5. **二级页仍示例数据**：我的收藏 / 我的文件 / 钱包 / 服务 / 标签 / 公众号 / 表情包。
 6. **通知栏消息**未接（已读回执不做）。
 7. **Xposed 模块仓库 Description 仍为空** —— 不填就不会出现在 modules.lsposed.org 与 LSPosed 管理器列表（由用户在浏览器手动填 `ModernQQ`）。
-8. `module.prop` 的 `version=0.1.0` / `versionCode=1` 滞后于 `build.gradle.kts` 的 `0.1.1` / `2`。
+8. ~~`module.prop` 版本滞后~~ —— 已在 0.1.2 修正为 `version=0.1.2` / `versionCode=3`，与 `build.gradle.kts` 一致。
 
 ## 核心数据结构、接口、API、数据库表
 
@@ -364,12 +364,13 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 | 提交 | 内容 |
 |---|---|
+| `a9c7138` | 0.1.2：聊天顶栏去「语音通话」按钮；顶栏「头像+名字」整组居中（Miuix / Material 双 UI）；超长名省略号；版本 0.1.1/2 → 0.1.2/3 |
+| `934862d` | docs：记录 0.1.1 发布资产替换 |
 | `0e2a8c7` | 0.1.1：补齐交接文档（HANDOFF/TODO/DECISIONS/AGENTS-detail）；`module.prop` 版本号 0.1.0/1 → 0.1.1/2；重打 release 并替换两个仓库的 `ModernQQ-v0.1.1.apk` |
 | `a17f162` | 0.1.1：头像补 CDN 兜底（`avatarCdnPath`）+ 群头像 `forceDownloadGroupAvatar` 改用 `nativeAvatarService` |
 | `928735b` | 0.1.1：`QqCompat.nativeAvatarService()` 走 `wrapperSession` 修头像链路；表情面板默认「表情」；版本 0.1.0→0.1.1 |
 | `1e342fe` | 0.1.0 首个公开提交（253 文件 / 82,703 行），含改名、宿主层、数据桥、品牌资源 |
 | `0097a5b` |  GitHub 侧 GPL-3.0 LICENSE 初始提交 |
 
-发布：`2-0.1.1`（两仓库均有 `ModernQQ-v0.1.1.apk`，4,308,493 B，sha256 `d6d9da64…229c82`，APK 内 `module.prop` 已为 `0.1.1`/`2`）。
-
-**注意：设备上当前安装的仍是旧包**（sha256 `24061eab…52235`，APK 内 `module.prop` 还是 `0.1.0`/`1`），需要用新 APK 覆盖安装一次，LSPosed 管理器里才会显示 0.1.1。
+发布：`3-0.1.2`（两仓库均有 `ModernQQ-v0.1.2.apk`，4,308,693 B，sha256 `cdd598b0eca5baca6b0579d33f6228d58be3ce6e25de3d4389180490ecc7cdcd`，APK 内 `module.prop` 为 `0.1.2`/`3`，签名 `CN=HaperWu, OU=ModernQQ`）。tag 指向提交 `a9c7138`。
+历史发布：`2-0.1.1`（4,308,493 B，sha256 `d6d9da64…229c82`）。

@@ -1,6 +1,17 @@
 # TODO
 
 ## 正在进行
+- [x] **发布 v0.1.2** ✅ 2026-12-05 15:32 完成
+  - 版本：`versionCode 3` / `versionName 0.1.2`（`app/build.gradle.kts:84-85`）+ `module.prop` `version=0.1.2`/`versionCode=3`（此前滞后于 build.gradle）
+  - 构建：`./gradlew :app:assembleRelease --console=plain --rerun-tasks` BUILD SUCCESSFUL in 1m 27s，产物 4,308,693 B
+  - 签名：`CN=HaperWu, OU=ModernQQ, O=ModernQQ, L=Beijing, ST=Beijing, C=CN`，SHA-256 `6eb546da…f6c7c3`（正式签名，非 debug）
+  - sha256：`cdd598b0eca5baca6b0579d33f6228d58be3ce6e25de3d4389180490ecc7cdcd`；下载回本地复算一致 ✅
+  - 提交：`a9c7138`「0.1.2：聊天顶栏去语音通话按钮 + 头像名字整组居中 + 超长名省略号」，已 push `origin/main`
+  - 发布：tag `3-0.1.2` 指向 `a9c7138`，两仓库均有资产 `ModernQQ-v0.1.2.apk`（4,308,693 B）
+    - https://github.com/HaperWu/ModernQQ/releases/tag/3-0.1.2
+    - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/3-0.1.2
+  - 坑：`gh release create --target <sha>` 会报 `HTTP 422 Release.target_commitish is invalid`，去掉 `--target` 即可（默认取当前分支 HEAD）
+  - 坑：`gh release create <tag> <apk>` 会把资产名取成文件名 `app-release.apk`，须先 `cp` 成 `ModernQQ-v0.1.2.apk` 再上传
 
 - [x] **头像目视验收** ✅ 2026-12-05 14:15 完成
   - 日志证据：`loadRecentChats: 7 conversations, avatars=6, c2cAvatars=5/6, groupAvatars=1/1`、`loadContacts: 3 friends, avatars=3`
