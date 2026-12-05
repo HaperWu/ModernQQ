@@ -453,6 +453,79 @@ internal object QqCompat {
         Log.w(TAG, "$P recentContacts miss: $reason")
     }
 
+
+    // ------------------------------------------------------------------
+    // 头像服务
+    // ------------------------------------------------------------------
+
+    /** QQ 内核里名字没变的头像原生接口（`getAvatarPath` / `forceDownloadAvatar` 等都在这里）。 */
+    private const val IFACE_NATIVE_AVATAR =
+        "com.tencent.qqnt.kernel.nativeinterface.IKernelAvatarService"
+
+    /**
+     * 拿 QQ 的 [IFACE_NATIVE_AVATAR] 实例。
+     *
+     * 为什么不是 `kernel.getAvatarService().getService()`：QQ 9.2/9.3 上 `getAvatarService()`
+     * 返回的是混淆接口 `com.tencent.qqnt.kernel.api.h`（只有 getAvatarPath/getGroupAvatarPath 两个方法），
+     * 实现类 `api.impl.c` **没有** `getService()`，所以旧写法永远拿不到原生接口——
+     * 结果是「查得到路径但从不触发下载」，没缓存过的会话头像就一直是空的。
+     *
+     * 真正的入口是 `IKernelService.getWrapperSession()` → `IQQNTWrapperSession.getAvatarService()`。
+     * 三档回退，失败返回 null：
+     * 1. wrapper session 的 getAvatarService()；
+     * 2. 旧的 `avatarService.getService()`（保留给结构没变的版本）；
+     * 3. 在 kernel 上按返回类型扫一遍。
+     */
+    fun nativeAvatarService(kernelService: Any?, classLoader: ClassLoader? = null): Any? {
+        if (kernelService == null) return null
+        cachedNativeAvatar?.let { return it }
+
+        // 1) kernel.getWrapperSession().getAvatarService()
+        runCatching {
+            val session = kernelService.javaClass.getMethod("getWrapperSession").invoke(kernelService)
+            val service = session?.javaClass
+                ?.getMethod("getAvatarService")
+                ?.invoke(session)
+            if (service != null) {
+                logNote("avatar:via-session", "$P avatar service via wrapperSession")
+                cachedNativeAvatar = service
+                return service
+            }
+        }.onFailure { logNote("avatar:session-fail", "$P avatar session path failed: ${it.javaClass.simpleName}") }
+
+        // 2) 旧路径：kernel.getAvatarService().getService()
+        runCatching {
+            val wrapper = kernelService.javaClass.getMethod("getAvatarService").invoke(kernelService)
+            val service = wrapper?.javaClass?.getMethod("getService")?.invoke(wrapper)
+            if (service != null) {
+                logNote("avatar:via-getService", "$P avatar service via getService()")
+                cachedNativeAvatar = service
+                return service
+            }
+        }.onFailure { logNote("avatar:getService-fail", "$P avatar getService path failed: ${it.javaClass.simpleName}") }
+
+        // 3) 按返回类型在 kernel 上泛扫（兜住 getter 改名）
+        runCatching {
+            val iface = findClassOrNull(IFACE_NATIVE_AVATAR, classLoader) ?: return null
+            kernelService.javaClass.methods.firstOrNull { m ->
+                m.parameterCount == 0 && iface.isAssignableFrom(m.returnType)
+            }?.let { m ->
+                val service = m.invoke(kernelService)
+                if (service != null) {
+                    logNote("avatar:via-scan", "$P avatar service via ${m.name}()")
+                    cachedNativeAvatar = service
+                    return service
+                }
+            }
+        }.onFailure { logNote("avatar:scan-fail", "$P avatar scan failed: ${it.javaClass.simpleName}") }
+
+        logNote("avatar:none", "$P avatar native service not found")
+        return null
+    }
+
+    @Volatile
+    private var cachedNativeAvatar: Any? = null
+
     /** 同一 key 只打一次（通道探测失败的原始异常/错误码）。 */
     private fun logNote(key: String, message: String) {
         if (!loggedNotes.add(key)) return

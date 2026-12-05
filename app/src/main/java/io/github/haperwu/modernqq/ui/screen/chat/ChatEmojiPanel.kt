@@ -340,7 +340,7 @@ internal fun ChatEmojiPanelMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Stickers) }
+    var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Emoji) }
     var query by rememberSaveable { mutableStateOf("") }
     // 面板打开即触发一次刷新（收藏/表情包）；切换底部 tab 也会再触发（bridge 内部 30s 节流）。
     val emojiData = rememberEmojiPanelData()
@@ -1118,7 +1118,7 @@ internal fun ChatEmojiPanelMiuix(
     onSendSuperEmoji: (SuperEmojiItem) -> Unit = {},
     onSendSystemFace: (SystemFaceItem) -> Unit = {},
 ) {
-    var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Stickers) }
+    var tab by rememberSaveable { mutableStateOf(ChatEmojiPanelTab.Emoji) }
     val tabs = ChatEmojiPanelTab.entries.map { stringResource(it.labelRes) }
     val emojiData = rememberEmojiPanelData()
     LaunchedEffect(Unit) { emojiData.refresh() }
