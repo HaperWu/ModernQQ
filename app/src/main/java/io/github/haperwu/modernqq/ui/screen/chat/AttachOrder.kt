@@ -12,6 +12,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalContext
 
 /**
@@ -79,32 +84,83 @@ internal fun Modifier.attachReorder(
     cellHeightPx: Float,
     onDraggingChange: (Boolean) -> Unit,
     onMove: (Int, Int) -> Unit,
+    onDragDelta: (Offset) -> Unit = {},
 ): Modifier {
     val currentIndex by rememberUpdatedState(index)
     val draggingChange by rememberUpdatedState(onDraggingChange)
     val move by rememberUpdatedState(onMove)
+    val dragDelta by rememberUpdatedState(onDragDelta)
     return this.pointerInput(columns, total) {
         var accum = Offset.Zero
         detectDragGesturesAfterLongPress(
             onDragStart = {
                 accum = Offset.Zero
                 draggingChange(true)
+                dragDelta(Offset.Zero)
             },
-            onDragEnd = { draggingChange(false) },
-            onDragCancel = { draggingChange(false) },
+            onDragEnd = {
+                draggingChange(false)
+                dragDelta(Offset.Zero)
+            },
+            onDragCancel = {
+                draggingChange(false)
+                dragDelta(Offset.Zero)
+            },
             onDrag = { change, dragAmount ->
                 change.consume()
                 accum += dragAmount
+                dragDelta(accum)
                 val colStep = (accum.x / cellWidthPx.coerceAtLeast(1f)).roundToInt()
                 val rowStep = (accum.y / cellHeightPx.coerceAtLeast(1f)).roundToInt()
                 val target = (currentIndex + rowStep * columns + colStep)
                     .coerceIn(0, (total - 1).coerceAtLeast(0))
-                android.util.Log.i("ModernQQ", "attachDrag idx=$currentIndex target=$target accum=$accum col=$colStep row=$rowStep cw=$cellWidthPx ch=$cellHeightPx")
                 if (target != currentIndex) {
                     move(currentIndex, target)
                     accum = Offset.Zero
+                    dragDelta(Offset.Zero)
                 }
             },
+        )
+    }
+}
+
+/**
+ * 排序变化时的位移动画：每项记住自己上一次的槽位，顺序一变就按「旧槽位 − 新槽位」
+ * 的像素差把内容先摆到旧位置，再动画回到 0，看起来就是整块滑动换位。
+ *
+ * [index] 必须是这一项在当前顺序表里的下标（配合 `key(action)` 使用，状态才能跟着项走）。
+ */
+@Composable
+internal fun Modifier.attachPlacement(
+    index: Int,
+    columns: Int,
+    cellWidthPx: Float,
+    cellHeightPx: Float,
+): Modifier {
+    var previousIndex by remember { mutableStateOf(index) }
+    val shift = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    androidx.compose.runtime.LaunchedEffect(index) {
+        val old = previousIndex
+        if (old != index && cellWidthPx > 0f && cellHeightPx > 0f && columns > 0) {
+            val dx = ((old % columns) - (index % columns)) * cellWidthPx
+            val dy = ((old / columns) - (index / columns)) * cellHeightPx
+            if (dx != 0f || dy != 0f) {
+                shift.snapTo(Offset(dx, dy))
+                shift.animateTo(
+                    targetValue = Offset.Zero,
+                    animationSpec = spring(
+                        stiffness = Spring.StiffnessMediumLow,
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                    ),
+                )
+            }
+        }
+        previousIndex = index
+    }
+    return this.offset {
+        androidx.compose.ui.unit.IntOffset(
+            shift.value.x.roundToInt(),
+            shift.value.y.roundToInt(),
         )
     }
 }

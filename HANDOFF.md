@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 16:05（Asia/Shanghai）
+2026-12-06 16:12（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,17 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 16:12 加号面板拖动排序：跟手指 + 换位动画
+
+- `AttachOrder.kt` 两处增强：
+  - `attachReorder(..., onDragDelta: (Offset) -> Unit = {})`：每次 `onDrag` 先把累计位移回吐给面板（`dragDelta(accum)`），跨格触发 `move()` 后把 `accum` 清零并回吐 `Offset.Zero`；`onDragStart/End/Cancel` 也回吐 `Offset.Zero`。
+  - 新增 `@Composable Modifier.attachPlacement(index, columns, cellWidthPx, cellHeightPx)`：记住每项**上一次**的下标，顺序变化时按 `dx = ((old % columns) - (index % columns)) * cellWidthPx`、`dy = ((old / columns) - (index / columns)) * cellHeightPx` 先 `snapTo` 到旧槽位，再用 `spring(StiffnessMediumLow, DampingRatioNoBouncy)` 动画回 `Offset.Zero`，通过 `offset { IntOffset(...) }` 输出 —— 视觉上就是整块滑动换位。
+  - `attachReorder` 里的 `attachDrag` 调试日志已删。
+- `ChatAttachPanel.kt`：新增 `var dragOffset by remember { mutableStateOf(Offset.Zero) }`，拖动项 modifier 链补 `.zIndex(2f)` + `.offset { IntOffset(dragOffset) }` + `.graphicsLayer { scale 1.06f }` + `.alpha(0.95f)`，非拖动项维持原样；两处网格（Material 4 列、Miuix 2 列）的 item 都加了 `.attachPlacement(index, columns, cellWidthPx, cellHeightPx)`。
+- 缺少的 import：`androidx.compose.ui.draw.alpha`、`androidx.compose.ui.graphics.graphicsLayer`、`androidx.compose.ui.zIndex`（`ChatAttachPanel.kt`），`androidx.compose.animation.core.{Animatable,Spring,VectorConverter,spring}` + `androidx.compose.foundation.layout.offset`（`AttachOrder.kt`）。
+- 真机：Material 面板长按 → 图标放大 1.06 + 跟手位移，松手后按 spring 滑到新槽位，顺序落盘；`assembleRelease` 约 1m；FATAL 0。
+- 已知限制：Miuix 面板外层是玻璃弹层，**横向拖动会被弹层自身的滑动关闭手势抢走**（截图里整块面板跟着右移），纵向拖动正常；后续要么在 Miuix 里禁用该方向 dismiss，要么改成只在纵向判定。
 
 ### 16:05 「红包」：打开宿主原生发红包页
 
