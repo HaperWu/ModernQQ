@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 11:22（Asia/Shanghai）
+2026-12-06 11:26（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,14 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 11:26 发布 0.4.0（versionCode 8）
+
+- 版本：`app/build.gradle.kts` `versionCode = 8` / `versionName = "0.4.0"`；`META-INF/xposed/module.prop` 同步 `0.4.0` / `8`（APK 内已核对）。
+- 产物：4,336,561 B，sha256 `41be666885505b478051ba3aefa00ea7163100bf44d22515af4769b30ea1ffef`；提交 `1cfb9ef`，tag `8-0.4.0`。
+- 发布：`HaperWu/ModernQQ` 与 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 均上传 `ModernQQ-v0.4.0.apk`（notes 见 tag 页面）。
+- 装机复验：`adb install -r` + LSPosed 路径更新 + 冷启动，桌面图标为 0.4.0，`FATAL EXCEPTION` 计数 0。
+- 发版坑复习：`git push origin main --tags` 若 tag 已存在会整条报错，但 main 可能已经推上去了；先 `git ls-remote --tags origin | grep <tag>` 确认再决定是否重推。
 
 ### 11:22 「标签」改成 QQ 原生「分组」；弹层在 Miuix 下走玻璃对话框
 

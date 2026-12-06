@@ -13,6 +13,8 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 发布 0.4.0（2026-12-06 11:26）：versionCode 8，APK sha256 `41be6668…1ffef`，tag `8-0.4.0`，两仓库 release 已上传
+
 - [x] 标签改成 QQ 原生分组（2026-12-06 11:22）：数据走 `BuddyService.getBuddyListFromCache` 的 `BuddyListCategory`，分组页只读，Miuix 下弹层改 `GlassDialog`
 
 - [x] 服务页点任意服务都弹 Toast（2026-12-06 11:02）：`ServicesMaterial/Miuix` 的 `showComingSoon` 包装先弹 toast 再打开，已删除；兜底文案改 `services_open_failed`
