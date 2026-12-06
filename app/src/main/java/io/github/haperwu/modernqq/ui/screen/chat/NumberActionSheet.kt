@@ -28,6 +28,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.haperwu.modernqq.R
+import io.github.haperwu.modernqq.data.source.AppDataSources
+import io.github.haperwu.modernqq.ui.LocalUiMode
+import io.github.haperwu.modernqq.ui.UiMode
+import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
 
@@ -49,6 +57,40 @@ internal fun NumberActionSheet(
     val copiedHint = stringResource(R.string.chat_number_copied)
     val failedHint = stringResource(R.string.chat_number_action_failed)
     val addContactFailed = stringResource(R.string.chat_number_add_contact_failed)
+
+    if (LocalUiMode.current == UiMode.Miuix) {
+        // Miuix 风格：HyperOS 玻璃对话框 + 竖排操作按钮（与分组弹层同一套写法）。
+        GlassDialog(
+            show = true,
+            onDismissRequest = onDismiss,
+            backdrop = LocalPageBackdrop.current,
+            title = number,
+        ) {
+            NumberActionButtonMiuix(stringResource(R.string.chat_number_copy)) {
+                copyNumber(context, number)
+                Toast.makeText(context, copiedHint, Toast.LENGTH_SHORT).show()
+                onDismiss()
+            }
+            NumberActionButtonMiuix(stringResource(R.string.chat_number_call)) {
+                onDismiss()
+                if (!dialNumber(context, number, isPhone)) {
+                    Toast.makeText(context, failedHint, Toast.LENGTH_SHORT).show()
+                }
+            }
+            NumberActionButtonMiuix(stringResource(R.string.chat_number_add_contact)) {
+                onDismiss()
+                if (!addToContacts(context, number, isPhone)) {
+                    Toast.makeText(context, addContactFailed, Toast.LENGTH_SHORT).show()
+                }
+            }
+            NumberActionButtonMiuix(stringResource(R.string.chat_number_find)) {
+                onDismiss()
+                val opened = AppDataSources.hostPageSource?.openNativeAddContact(number) == true
+                if (!opened) navigator.push(Route.GlobalSearch(number))
+            }
+        }
+        return
+    }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
@@ -94,7 +136,8 @@ internal fun NumberActionSheet(
                 }
                 NumberActionRow(stringResource(R.string.chat_number_find)) {
                     onDismiss()
-                    navigator.push(Route.GlobalSearch(number))
+                    val opened = AppDataSources.hostPageSource?.openNativeAddContact(number) == true
+                    if (!opened) navigator.push(Route.GlobalSearch(number))
                 }
             }
         }
@@ -136,4 +179,11 @@ private fun addToContacts(context: Context, number: String, isPhone: Boolean): B
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     return runCatching { context.startActivity(intent) }.isSuccess
+}
+
+@Composable
+private fun NumberActionButtonMiuix(text: String, onClick: () -> Unit) {
+    GlassDialogButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        MiuixText(text = text, style = MiuixTheme.textStyles.button)
+    }
 }

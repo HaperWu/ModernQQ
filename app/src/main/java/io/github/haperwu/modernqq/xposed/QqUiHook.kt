@@ -62,6 +62,7 @@ internal object QqUiHook {
 
     fun install(module: ModernQQModule, classLoader: ClassLoader) {
         hookActivityResume(module)
+        hookSearchPrefill(module)
         hookWindowFocus(module)
         hookLifecycle(module, "onPause") { activity -> UiHost.onActivityPause(activity) }
         hookLifecycle(module, "onStop") { activity -> UiHost.onActivityStop(activity) }
@@ -165,6 +166,27 @@ internal object QqUiHook {
             if (activity?.javaClass?.name == MAIN_ACTIVITY) {
                 runCatching {
                     io.github.haperwu.modernqq.data.source.NavigationRequests.requestFromIntent(intent)
+                }
+            }
+            result
+        }
+    }
+
+    /** 原生搜索页：onResume 之后把待填关键词写进搜索框（打开「找人/找群」时预填号码）。 */
+    private fun hookSearchPrefill(module: ModernQQModule) {
+        val method = runCatching { Activity::class.java.getDeclaredMethod("onResume") }.getOrNull() ?: return
+        module.hook(method).intercept { chain ->
+            val result = chain.proceed()
+            val activity = chain.thisObject as? Activity
+            if (activity != null &&
+                activity.javaClass.name == "com.tencent.mobileqq.search.activity.UniteSearchActivity"
+            ) {
+                // 搜索页可能还会重建一次内容，连填几次直到稳定。
+                listOf(300L, 900L, 1600L).forEachIndexed { index, delay ->
+                    mainHandler.postDelayed({
+                        runCatching { QqBridge.applyPendingSearchKeyword(activity) }
+                        if (index == 2) QqBridge.clearPendingSearchKeyword()
+                    }, delay)
                 }
             }
             result
