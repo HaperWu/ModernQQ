@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 12:47（Asia/Shanghai）
+2026-12-06 12:52（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,14 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 12:52 发版 v0.5.0（versionCode 9）
+
+- `app/build.gradle.kts` → `versionCode = 9` / `versionName = "0.5.0"`；`META-INF/xposed/module.prop` → `version=0.5.0` / `versionCode=9`（APK 内已核对）。
+- 产物 4,351,165 B，sha256 `4baa43f25074a721c01e1e800951da49899274fbb3456e768028032b176e472b`。
+- 装机复验：`versionName=0.5.0`，冷启动 FATAL 0。
+- 本版内容：分组页点击展开 + 成员真实头像 + 进资料页；用户资料页备注合并成一个可点框、分组行可点选分组（写入见 12:47 的说明）；
+  号码/QQ 号面板在 Miuix 下走玻璃对话框；「找人/群」跳原生搜索页并预填号码；服务页点格子不再先弹 Toast；频道/关联账号显示真实头像；「我的频道」列表页。
 
 ### 12:47 用户资料页：备注合成一框可直接改；「分组」行可点选分组（写回宿主仍不生效）
 
