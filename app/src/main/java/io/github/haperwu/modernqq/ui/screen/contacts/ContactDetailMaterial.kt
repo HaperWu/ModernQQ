@@ -372,7 +372,7 @@ internal fun ContactDetailMaterial(
     }
     ContactGroupPicker(
         show = showGroupPicker,
-        groups = groups,
+        groups = groups.filterNot { it.id == "9999" },
         currentName = detail.tags.firstOrNull().orEmpty(),
         onDismiss = onDismissGroupPicker,
         onPick = onPickGroup,

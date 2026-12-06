@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 12:52（Asia/Shanghai）
+2026-12-06 13:16（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,23 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 13:16 分组写入验证完成：真实分组可用，虚拟「特别关心」写不进
+
+用临时分组做了完整验证（建组 → 搬人 → 核对 → 删组），结论已修正：
+
+- 建组：`BuddyService.addCategoryV2(String name, byte[], IModifyCategoryCallback)` 可用，回调 `onResult(0, "success", byte[], name, newId)`。
+- 搬人：**必须用内核真实 `categoryId`** —— `BuddyService.setBuddyCategory(uid, categoryId, IOperateCallback)`。
+  之前失败是因为传了 `9999`（虚拟「特别关心」），内核回 `code=0 success` 但不搬人；
+  改成「按分组名在 `buddyCategories` 里查 `getCategoryId()`」后：
+  - HaHa → `M3测试分组`(id=1)：`我的好友 3 人 → 2 人`、`M3测试分组 1 人`；
+  - HaHa → 我的好友(id=0)：`我的好友` 回到 3 人，`M3测试分组` 归 0。
+  分组页、资料页「分组」行、原生 QQ 联系人页三处一致。
+- 删组：`BuddyService.delCategory(int id, IOperateCallback)` 可用（回调同样是 `IOperateCallback`，不是 `IModifyCategoryCallback`）。
+  本机建出的 3 个临时 `M3测试分组` 已全部删除，好友也移回「我的好友」，账号状态恢复原样。
+- 旧版 `FriendListHandler` 通道在 NT 版彻底不可用：`getFriendGroupList(true|true,true)` 都返回 `null`，`moveFriendToGroup` 无从调用 —— 该分支保留仅作兜底，实际永远落到内核路径。
+- 因此 UI 侧做了两处收口：`groups.filterNot { it.id == "9999" }`（选择器不提供「特别关心」，避免选了没反应）；`loadFriendGroups()` 每次强制重读内核分组缓存，新建分组立刻可见。
+- 构建：`:app:assembleRelease` 1m 10s，FATAL 0。
 
 ### 12:52 发版 v0.5.0（versionCode 9）
 
