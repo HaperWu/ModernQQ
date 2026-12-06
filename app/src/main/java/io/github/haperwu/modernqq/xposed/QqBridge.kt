@@ -4974,6 +4974,152 @@ internal object QqBridge {
         }
     }
 
+    /** 「发送位置」：拉起 QQ 原生地图选点页（`QQMapActivity`），选完由 onActivityResult 回传。 */
+    fun openNativeLocationPicker(chatId: String): Boolean {
+        if (!isHost) return false
+        val activity = lastResumedActivity.get() ?: return false
+        val peerUin = chatPeerUins[chatId] ?: 0L
+        return runCatching {
+            val cl = hostClassLoader() ?: return false
+            val intentClass = Class.forName("android.content.Intent", false, cl)
+            val intent = intentClass.getConstructor().newInstance()
+            intentClass.getMethod("setClassName", String::class.java, String::class.java)
+                .invoke(intent, activity.packageName, "com.tencent.mobileqq.activity.QQMapActivity")
+            if (peerUin > 0L) {
+                intentClass.getMethod("putExtra", String::class.java, Long::class.javaPrimitiveType)
+                    .invoke(intent, "friend_uin", peerUin)
+            }
+            intentClass.getMethod("putExtra", String::class.java, String::class.java)
+                .invoke(intent, "peer_uid", chatId)
+            // 记录本次是哪个会话要发位置，结果回来时按这个 chatId 发。
+            pendingLocationChatId = chatId
+            android.app.Activity::class.java
+                .getMethod("startActivityForResult", intentClass, Int::class.javaPrimitiveType)
+                .invoke(activity, intent, REQ_LOCATION_PICKER)
+            Log.i(TAG, "openNativeLocationPicker: chat=$chatId peerUin=$peerUin via=${activity.javaClass.simpleName}")
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeLocationPicker failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    /** 地图选点页返回：把 lat/lng/address 组装成 ShareLocationElement 发出去。 */
+    fun handleLocationPickerResult(requestCode: Int, resultCode: Int, data: Any?) {
+        if (requestCode != REQ_LOCATION_PICKER) return
+        val chatId = pendingLocationChatId
+        pendingLocationChatId = null
+        if (data == null) {
+            Log.w(TAG, "handleLocationPickerResult: data=null resultCode=$resultCode")
+            return
+        }
+        runCatching {
+            val bundle = android.content.Intent::class.java.getMethod("getExtras").invoke(data)
+                as? android.os.Bundle
+            val keys = bundle?.keySet()?.joinToString(",").orEmpty()
+            Log.i(TAG, "handleLocationPickerResult: resultCode=$resultCode keys=$keys")
+            bundle?.keySet()?.forEach { k ->
+                Log.i(TAG, "handleLocationPickerResult: $k=${bundle.get(k)}")
+            }
+            if (chatId == null) return
+            // QQ 的 extras 里有经纬度和地址，具体键名以日志为准（首次实现按常见键取）。
+            val lat = bundle?.get("latitude")?.toString()?.toDoubleOrNull()
+                ?: bundle?.get("lat")?.toString()?.toDoubleOrNull()
+            val lng = bundle?.get("longitude")?.toString()?.toDoubleOrNull()
+                ?: bundle?.get("lng")?.toString()?.toDoubleOrNull()
+            // QQMapActivity 回传的键：summary=地点名、description=详细地址、title=「位置分享」。
+            val address = bundle?.get("description")?.toString()
+                ?: bundle?.get("address")?.toString().orEmpty()
+            val name = bundle?.get("summary")?.toString()
+                ?: bundle?.get("name")?.toString().orEmpty()
+            if (lat != null && lng != null) {
+                sendLocationMessage(chatId, lat, lng, address, name)
+            }
+        }.onFailure {
+            Log.w(TAG, "handleLocationPickerResult failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
+    /** 发送位置消息（ShareLocationElement，elementType=28）。阻塞，需在 IO 线程调用。 */
+    fun sendLocationMessage(chatId: String, lat: Double, lng: Double, address: String, name: String): Boolean {
+        if (!isHost) return false
+        val cl = hostClassLoader() ?: return false
+        val place = name.takeIf { it.isNotBlank() && !it.equals("Unknown Address", true) }
+        val text = place ?: address.ifBlank { "$lat,$lng" }
+        return try {
+            val ext = org.json.JSONObject().apply {
+                put("lat", lat)
+                put("lng", lng)
+                put("latitude", lat)
+                put("longitude", lng)
+                put("address", address)
+                put("name", name)
+                put("poi", name)
+                put("zoom", 15)
+            }.toString()
+            val sleClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.ShareLocationElement", false, cl,
+            )
+            // 构造参数顺序：第一个是气泡上显示的文本，第二个是 ext（坐标/地址 JSON）。
+            val sle = sleClass.getConstructor(String::class.java, String::class.java)
+                .newInstance(text, ext)
+            val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_SHARE_LOCATION)
+            msgElementClass.getMethod("setShareLocationElement", sleClass).invoke(element, sle)
+            sendElements(chatId, arrayListOf(element))
+        } catch (t: Throwable) {
+            Log.e(TAG, "sendLocationMessage failed: ${t.javaClass.simpleName} ${t.message}", t)
+            false
+        }
+    }
+
+    private var pendingLocationChatId: String? = null
+    private const val REQ_LOCATION_PICKER = 0x5A21
+
+    /** 临时探针：打印 MsgElement / Location 上与位置相关的成员。 */
+    fun probeLocationElement() {
+        if (!isHost) return
+        val cl = hostClassLoader() ?: return
+        runCatching {
+            val msgEl = Class.forName("com.tencent.qqnt.kernel.nativeinterface.MsgElement", false, cl)
+            msgEl.methods.filter { it.name.contains("ocation", true) || it.name.contains("lbs", true) }
+                .forEach { Log.i(TAG, "probeLocEl msgElement: ${it.name}(${it.parameterTypes.joinToString(",") { p -> p.simpleName }})") }
+            val sle = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.ShareLocationElement", false, cl,
+            )
+            Log.i(TAG, "probeLocEl SLE ctors=" + sle.constructors.joinToString(";") { c ->
+                c.parameterTypes.joinToString(",") { it.simpleName }
+            })
+            sle.methods.filterNot { it.name == "wait" || it.name.startsWith("equals") }
+                .forEach { Log.i(TAG, "probeLocEl SLE: ${it.name}(${it.parameterTypes.joinToString(",") { p -> p.simpleName }})") }
+            val loc = Class.forName("com.tencent.qqnt.kernel.nativeinterface.Location", false, cl)
+            Log.i(TAG, "probeLocEl Location ctors=" + loc.constructors.joinToString(";") { c -> c.parameterTypes.joinToString(",") { it.simpleName } })
+            loc.methods.forEach { Log.i(TAG, "probeLocEl Location: ${it.name}(${it.parameterTypes.joinToString(",") { p -> p.simpleName }})") }
+        }.onFailure { Log.w(TAG, "probeLocEl failed: ${it.javaClass.simpleName} ${it.message}") }
+    }
+
+    /** 临时探针：打印位置共享相关 QRoute 接口的方法签名。 */
+    fun probeLocationShareApis(): Boolean {
+        if (!isHost) return false
+        val names = listOf(
+            "com.tencent.qqnt.aio.adapter.api.IAIOLocationShareApi",
+            "com.tencent.mobileqq.location.api.ILocationShareService",
+        )
+        names.forEach { name ->
+            val pair = qrouteApiClass(name)
+            if (pair == null) {
+                Log.w(TAG, "probeLocation: $name -> no api")
+                return@forEach
+            }
+            val (api, iface) = pair
+            val methods = iface.methods.joinToString(";") { m ->
+                m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")"
+            }
+            Log.i(TAG, "probeLocation: $name impl=${api.javaClass.name}")
+            // 单行过长会被 logcat 截断，分批打印
+            methods.chunked(900).forEach { Log.i(TAG, "probeLocation methods: $it") }
+        }
+        return true
+    }
+
     /** 转发消息到若干会话（内核 forwardMsg）。阻塞，需在 IO 线程调用。 */
     fun forwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean {
         if (!isHost || msgIds.isEmpty() || dstChatIds.isEmpty()) return false
@@ -10490,7 +10636,21 @@ internal object QqBridge {
                     val loc = invokeGetter(element, "getShareLocationElement")
                     val text = (loc?.let { invokeGetter(it, "getText") } as? String)
                         ?.takeIf { it.isNotBlank() }
-                    return ElementInfo(ChatMessageType.ARK, text ?: "位置共享")
+                    // ext 是坐标/地址 JSON：能解析出地点名和详细地址时拼成「地点 · 地址」两行更好读。
+                    val ext = (loc?.let { invokeGetter(it, "getExt") } as? String).orEmpty()
+                    val extName = if (ext.isBlank()) "" else runCatching {
+                        org.json.JSONObject(ext).optString("name")
+                    }.getOrDefault("")
+                    val extAddr = if (ext.isBlank()) "" else runCatching {
+                        org.json.JSONObject(ext).optString("address")
+                    }.getOrDefault("")
+                    val pretty = listOf(extName, extAddr)
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.equals("Unknown Address", true) }
+                        .distinct()
+                        .joinToString("\n")
+                    val shown = pretty.ifBlank { text ?: "位置共享" }
+                    return ElementInfo(ChatMessageType.ARK, "📍 " + shown)
                 }
 
                 ELEMENT_TYPE_TOFU_RECORD -> {
