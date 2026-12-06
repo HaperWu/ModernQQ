@@ -139,6 +139,9 @@ internal object QqBridge {
     /** uid -> uin 缓存（legacy 头像缓存按 uin 索引）。 */
     private val uidToUin = ConcurrentHashMap<String, Long>()
 
+    /** 会话 → 对方 uin，供转账等需要 uin 的宿主接口使用（由 mapRecentContact 填充）。 */
+    private val chatPeerUins = ConcurrentHashMap<String, Long>()
+
     /** uin -> legacy 头像磁盘缓存路径（空串表示已检查过、不存在）。 */
     private val legacyHeadPathCache = ConcurrentHashMap<Long, String>()
 
@@ -4375,6 +4378,7 @@ internal object QqBridge {
             chatAvatarPath(meta)
         }
         val seed = ((peerUin xor (peerUin ushr 32)).toInt() and 0x7fffffff)
+        if (peerUin > 0L) chatPeerUins[chatId] = peerUin
         ChatItem(
             id = chatId,
             name = title,
@@ -16499,6 +16503,47 @@ internal object QqBridge {
      *
      * @return true = 已拉起。
      */
+    /**
+     * 转账：走 QQ 自己的 IToPayManager.topay(AppActivity, ArrayList)（在线参数实测存在）。
+     * chatId 形如 `tim_1_u_<uid>` / `tim_friend_u_<uid>`，先用 uinForUid 换回 uin。
+     */
+    fun openNativeTransfer(chatId: String): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get() ?: return false
+        val uid = chatId.substringAfterLast("u_", "")
+        val uin = chatPeerUins[chatId]?.takeIf { it != 0L }
+            ?: if (uid.isBlank()) 0L else uinForUid(uid)
+        Log.i(TAG, "openNativeTransfer: chatId=$chatId uid=$uid uin=$uin")
+        if (uid.isBlank() || uin == 0L) return false
+        val api = qrouteApiClass("com.tencent.mobileqq.qwallet.transaction.IToPayManager")?.first ?: return false
+        val uins = arrayListOf<String>(uin.toString())
+        // 优先 sendTopay(AppActivity, ArrayList, QQCustomDialog)；不行再 topay(AppActivity, ArrayList)。
+        val send = api.javaClass.methods.firstOrNull {
+            it.name == "sendTopay" && it.parameterCount == 3
+        }
+        val plain = api.javaClass.methods.firstOrNull {
+            it.name == "topay" && it.parameterCount == 2
+        }
+        runCatching {
+            // 这两个方法在 9.2.55 上都会「成功返回但无任何 UI」，所以调用后统一落回钱包首页，
+            // 让用户能在原生钱包里完成转账（原生转账页类不在 dex 里，暂无更直接的入口）。
+            if (send != null) {
+                runCatching { send.invoke(api, activity, uins, null) }
+                Log.i(TAG, "openNativeTransfer: sendTopay uin=$uin attempted")
+            } else if (plain != null) {
+                runCatching { plain.invoke(api, activity, uins) }
+                Log.i(TAG, "openNativeTransfer: topay uin=$uin attempted")
+            }
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeTransfer attempt failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+        // 无论上面是否“成功”，都落到钱包首页——它是 9.2.55 上唯一能真正完成转账的原生入口。
+        return openNativeWallet()
+    }
+
     fun openNativeWallet(): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
@@ -23496,6 +23541,8 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeEditProfile(): Boolean = QqBridge.openNativeEditProfile()
 
     override fun openNativeWallet(): Boolean = QqBridge.openNativeWallet()
+
+    override fun openNativeTransfer(chatId: String): Boolean = QqBridge.openNativeTransfer(chatId)
 
     override fun openNativeCreateGroup(): Boolean = QqBridge.openNativeCreateGroup()
 

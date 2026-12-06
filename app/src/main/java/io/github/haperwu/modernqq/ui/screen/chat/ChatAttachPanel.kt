@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.ContactPage
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Paid
 import androidx.compose.material.icons.automirrored.rounded.ScreenShare
@@ -89,7 +90,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.withFrameNanos
 
 /**
- * 附件面板的 12 个快捷动作（4 列 × 3 行，按「媒体 / 文件工具 / 会话工具」分组）。
+ * 附件面板的 10 个快捷动作（4 列，按「媒体 / 文件工具 / 会话工具」分组）。
  */
 internal enum class ChatAttachAction(val labelRes: Int) {
     Photo(R.string.attach_panel_gallery),
@@ -97,13 +98,11 @@ internal enum class ChatAttachAction(val labelRes: Int) {
     VoiceCall(R.string.attach_panel_voice_call),
     VideoCall(R.string.attach_panel_video_call),
     Files(R.string.attach_panel_files),
-    Favorites(R.string.attach_panel_favorites),
     ScreenShare(R.string.attach_panel_screen_share),
     RedPacket(R.string.attach_panel_red_packet),
     Contact(R.string.attach_panel_contacts),
     Location(R.string.attach_panel_pin),
-    ReceiveMoney(R.string.attach_panel_receive_money),
-    TencentDocs(R.string.attach_panel_tencent_docs),
+    Transfer(R.string.attach_panel_transfer),
 }
 
 /** 两种 UI 风格共用的图标：统一 Material Rounded 图标族，避免混用导致字形风格不一致。 */
@@ -113,37 +112,33 @@ private fun ChatAttachAction.icon(): ImageVector = when (this) {
     ChatAttachAction.VoiceCall -> Icons.Rounded.Call
     ChatAttachAction.VideoCall -> Icons.Rounded.Videocam
     ChatAttachAction.Files -> Icons.Rounded.Folder
-    ChatAttachAction.Favorites -> Icons.Rounded.Star
     ChatAttachAction.ScreenShare -> Icons.AutoMirrored.Rounded.ScreenShare
     ChatAttachAction.RedPacket -> Icons.Rounded.Redeem
     ChatAttachAction.Contact -> Icons.Rounded.ContactPage
     ChatAttachAction.Location -> Icons.Rounded.Place
-    ChatAttachAction.ReceiveMoney -> Icons.Rounded.Paid
-    ChatAttachAction.TencentDocs -> Icons.AutoMirrored.Rounded.Article
+    ChatAttachAction.Transfer -> Icons.Rounded.Payments
 }
 
-/** 4 列 × 3 行，按语义分组的行顺序。 */
+/** 4 列，按语义分组的行顺序（已移除「收藏」与「腾讯文档」两个未实现项）。 */
 private val ChatAttachRows: List<List<ChatAttachAction>> = listOf(
-    // QQ 第一排：照片 / 拍照 / 语音通话 / 视频通话
+    // 第一排：照片 / 拍照 / 语音通话 / 视频通话
     listOf(
         ChatAttachAction.Photo,
         ChatAttachAction.Camera,
         ChatAttachAction.VoiceCall,
         ChatAttachAction.VideoCall,
     ),
-    // QQ 第二排：文件 / 收藏 / 分享屏幕 / 红包
+    // 第二排：文件 / 分享屏幕 / 红包 / 转账
     listOf(
         ChatAttachAction.Files,
-        ChatAttachAction.Favorites,
         ChatAttachAction.ScreenShare,
         ChatAttachAction.RedPacket,
+        ChatAttachAction.Transfer,
     ),
-    // QQ 第二页：名片 / 位置 / 收钱 / 腾讯文档
+    // 第三排：位置 / 名片
     listOf(
-        ChatAttachAction.Contact,
         ChatAttachAction.Location,
-        ChatAttachAction.ReceiveMoney,
-        ChatAttachAction.TencentDocs,
+        ChatAttachAction.Contact,
     ),
 )
 
@@ -323,13 +318,11 @@ private fun ChatAttachAction.miuixAccent(): androidx.compose.ui.graphics.Color =
     ChatAttachAction.VoiceCall -> androidx.compose.ui.graphics.Color(0xFF34C759)
     ChatAttachAction.VideoCall -> androidx.compose.ui.graphics.Color(0xFF00B8D4)
     ChatAttachAction.Files -> androidx.compose.ui.graphics.Color(0xFFFF9F1C)
-    ChatAttachAction.Favorites -> androidx.compose.ui.graphics.Color(0xFFFFB300)
     ChatAttachAction.ScreenShare -> androidx.compose.ui.graphics.Color(0xFF7C4DFF)
     ChatAttachAction.RedPacket -> androidx.compose.ui.graphics.Color(0xFFFF5A5F)
     ChatAttachAction.Contact -> androidx.compose.ui.graphics.Color(0xFF3D9BFF)
     ChatAttachAction.Location -> androidx.compose.ui.graphics.Color(0xFFFF3B30)
-    ChatAttachAction.ReceiveMoney -> androidx.compose.ui.graphics.Color(0xFFFF9500)
-    ChatAttachAction.TencentDocs -> androidx.compose.ui.graphics.Color(0xFF00C853)
+    ChatAttachAction.Transfer -> androidx.compose.ui.graphics.Color(0xFF00A870)
 }
 
 /**

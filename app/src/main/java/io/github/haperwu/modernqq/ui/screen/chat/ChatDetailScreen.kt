@@ -1057,6 +1057,16 @@ private fun ChatDetailContent(
             ChatAttachAction.Files -> filePickerLauncher.launch(arrayOf("*/*"))
             ChatAttachAction.VoiceCall -> startTimCall(true)
             ChatAttachAction.VideoCall -> startTimCall(false)
+            ChatAttachAction.Transfer -> {
+                val ok = AppDataSources.hostPageSource?.openNativeTransfer(chat.id) == true
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.feature_coming_soon),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
             else -> android.widget.Toast.makeText(
                 context,
                 context.getString(R.string.feature_coming_soon),

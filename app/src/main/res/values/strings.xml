@@ -382,13 +382,11 @@
     <string name="attach_panel_record_video">录像</string>
     <string name="attach_panel_files">文件</string>
     <string name="attach_panel_contacts">名片</string>
-    <string name="attach_panel_favorites">收藏</string>
     <string name="attach_panel_voice_call">语音通话</string>
     <string name="attach_panel_video_call">视频通话</string>
     <string name="attach_panel_screen_share">分享屏幕</string>
     <string name="attach_panel_red_packet">红包</string>
-    <string name="attach_panel_receive_money">收钱</string>
-    <string name="attach_panel_tencent_docs">腾讯文档</string>
+    <string name="attach_panel_transfer">转账</string>
     <string name="attach_panel_pin">位置</string>
     <string name="attach_panel_title">更多功能</string>
     <string name="attach_page_basic">常用</string>
