@@ -1082,6 +1082,18 @@ private fun ChatDetailContent(
                     ).show()
                 }
             }
+            ChatAttachAction.ScreenShare -> scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    io.github.haperwu.modernqq.xposed.QqBridge.startScreenShare(chat.id)
+                }
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.chat_call_failed),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
             ChatAttachAction.Contact -> openContactCardPicker()
             ChatAttachAction.Location -> scope.launch {
                 val ok = withContext(Dispatchers.IO) {

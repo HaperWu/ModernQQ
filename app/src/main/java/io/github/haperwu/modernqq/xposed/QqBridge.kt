@@ -4974,6 +4974,93 @@ internal object QqBridge {
         }
     }
 
+    /** 已发起视频通话、等接通后自动开启屏幕共享的对方 uin。 */
+    @Volatile
+    private var pendingScreenShareUin: Long? = null
+
+    /**
+     * 「分享屏幕」：QQ 的屏幕共享只存在于通话中（`com.tencent.av.screenshare.ScreenShareCtrl`），
+     * 所以这里先拉视频通话，等 AVActivity 起来后对它触发 ScreenShareCtrl.n(uin, AVActivity)。
+     */
+    fun startScreenShare(chatId: String): Boolean {
+        if (!isHost) return false
+        ensureCallActivityTracker()
+        val uin = chatPeerUins[chatId] ?: 0L
+        // 已经在通话里：直接对当前 AVActivity 开共享，不重新拨号。
+        val current = lastResumedActivity.get()
+        if (current != null && current.javaClass.name == "com.tencent.av.ui.AVActivity") {
+            return shareOnAvActivity(current, uin)
+        }
+        pendingScreenShareUin = uin
+        val started = startCallInternal(chatId, video = true)
+        if (!started && !callUiLaunched()) {
+            pendingScreenShareUin = null
+            Log.w(TAG, "startScreenShare: video call not started chat=$chatId")
+            return false
+        }
+        Log.i(TAG, "startScreenShare: video call started, 等接通后自动共享 uin=$uin")
+        // 通话界面先出 AVLoadingDialogActivity，真正的 AVActivity 晚一点才 resume；
+        // 这里只短暂等一下（对端秒接的情况），否则交给 onActivityResumed 里的 pending 逻辑。
+        val immediate = awaitAvActivity(2500L)
+        if (immediate != null) {
+            pendingScreenShareUin = null
+            return shareOnAvActivity(immediate, uin)
+        }
+        return started
+    }
+
+    /** 对指定 AVActivity 触发 ScreenShareCtrl.n(uin, activity)；失败只记日志。 */
+    private fun shareOnAvActivity(activity: android.app.Activity, uin: Long): Boolean {
+        return runCatching {
+            val cl = hostClassLoader() ?: return false
+            val ctrlClass = Class.forName("com.tencent.av.screenshare.ScreenShareCtrl", false, cl)
+            val ctrl = ctrlClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+            val m = ctrlClass.methods.firstOrNull {
+                it.name == "n" &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Long::class.javaPrimitiveType
+            } ?: run {
+                Log.w(TAG, "shareOnAvActivity: ScreenShareCtrl.n(long, AVActivity) not found")
+                return false
+            }
+            m.invoke(ctrl, uin, activity)
+            Log.i(TAG, "shareOnAvActivity: ScreenShareCtrl.n uin=$uin av=${activity.javaClass.simpleName}")
+            true
+        }.onFailure {
+            Log.w(TAG, "shareOnAvActivity failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    /** 临时探针：打印屏幕共享相关类/QRoute 接口的方法签名。 */
+    fun probeScreenShare() {
+        if (!isHost) return
+        val cl = hostClassLoader() ?: return
+        listOf(
+            "com.tencent.av.screenshare.ScreenShareCtrl",
+            "com.tencent.av.screenshare.ScreenShareManager",
+        ).forEach { name ->
+            runCatching {
+                val c = Class.forName(name, false, cl)
+                Log.i(TAG, "probeSS $name methods=" + c.methods.take(40)
+                    .joinToString(";") { m -> m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")" })
+            }.onFailure { Log.w(TAG, "probeSS $name missing: ${it.javaClass.simpleName}") }
+        }
+        listOf(
+            "com.tencent.mobileqq.activity.api.IScreenShareApi",
+            "com.tencent.qqnt.aio.adapter.api.IAIOScreenShareApi",
+            "com.tencent.mobileqq.av.api.IAVScreenShareApi",
+        ).forEach { name ->
+            val pair = qrouteApiClass(name)
+            if (pair == null) {
+                Log.w(TAG, "probeSS $name -> no api")
+            } else {
+                val (api, iface) = pair
+                Log.i(TAG, "probeSS $name impl=${api.javaClass.name} methods=" + iface.methods
+                    .joinToString(";") { m -> m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")" })
+            }
+        }
+    }
+
     /** 「发送位置」：拉起 QQ 原生地图选点页（`QQMapActivity`），选完由 onActivityResult 回传。 */
     fun openNativeLocationPicker(chatId: String): Boolean {
         if (!isHost) return false
@@ -16652,6 +16739,15 @@ internal object QqBridge {
                     override fun onActivityResumed(activity: Activity) {
                         lastResumedActivityName.set(activity.javaClass.name)
                         lastResumedActivity.set(activity)
+                        val pendingUin = pendingScreenShareUin
+                        if (pendingUin != null &&
+                            activity.javaClass.name == "com.tencent.av.ui.AVActivity"
+                        ) {
+                            pendingScreenShareUin = null
+                            Thread {
+                                runCatching { shareOnAvActivity(activity, pendingUin) }
+                            }.start()
+                        }
                     }
 
                     override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) = Unit
@@ -17273,6 +17369,19 @@ internal object QqBridge {
                 }.onFailure { Log.w(TAG, "avatarDiag: $cn ${it.javaClass.simpleName}") }
             }
         }.onFailure { Log.w(TAG, "avatarDiag: fail ${it.javaClass.simpleName} ${it.message}") }
+    }
+
+    /** 等到真正的前台 `com.tencent.av.ui.AVActivity`（不是 AVLoadingDialogActivity）。 */
+    private fun awaitAvActivity(timeoutMs: Long): Activity? {
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMs
+        while (android.os.SystemClock.uptimeMillis() < deadline) {
+            val activity = lastResumedActivity.get()
+            if (activity != null && activity.javaClass.name == "com.tencent.av.ui.AVActivity") {
+                return activity
+            }
+            runCatching { Thread.sleep(120L) }
+        }
+        return null
     }
 
     private fun callUiLaunched(): Boolean =
