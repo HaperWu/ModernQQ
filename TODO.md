@@ -13,6 +13,8 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 号码/QQ 号操作面板：Miuix 下改玻璃对话框；「找人/群」跳原生搜索页并预填（2026-12-06 12:22）
+
 - [x] 分组页点击展开、点成员进资料页、成员显示真实头像（2026-12-06 11:40）
 
 - [x] 发布 0.4.0（2026-12-06 11:26）：versionCode 8，APK sha256 `41be6668…1ffef`，tag `8-0.4.0`，两仓库 release 已上传

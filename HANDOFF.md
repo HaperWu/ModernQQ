@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 11:40（Asia/Shanghai）
+2026-12-06 12:22（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,28 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 12:22 号码/QQ 号操作面板在 Miuix 下走玻璃对话框；「找人/群」跳原生搜索并预填
+
+- 需求：`User said (m07878): "QQ号或电话号码标蓝弹出的ui不像miuix"`、`User said (m07878): "找人/群应跳转到原生找人/找群页并预填"`。
+- `ui/screen/chat/NumberActionSheet.kt`：按 `LocalUiMode` 分支——
+  - Material 保持原来的自绘 `Dialog`（未改动）；
+  - Miuix 改用 `GlassDialog(show = true, backdrop = LocalPageBackdrop.current, title = number)` + 四个 `GlassDialogButton`，
+    与分组弹层、`ScaleDialog` 同一套 HyperOS 玻璃写法。
+- 「找人/群」不再 push 我们自己的 `Route.GlobalSearch`，改调 `hostPageSource.openNativeAddContact(number)`：
+  - `AppDataSources.HostPageSource.openNativeAddContact(keyword: String = "")`（签名加 keyword）；
+  - `QqBridge.openNativeAddContact(keyword)`：有关键词时先走 `openNativeSearchWithKeyword()` 起
+    `com.tencent.mobileqq.search.activity.UniteSearchActivity`（反射静态 Intent 构造器，拿不到就 `keyword`/`key_word`/`extra_key_word` 等 extras 兜底），
+    并把关键词暂存到 `pendingSearchKeyword`；失败才回落原来的 `AddContactsActivity`；
+  - 预填实现：`QqUiHook.hookSearchPrefill()` 在 `UniteSearchActivity.onResume` 后 300/900/1600ms 三次调用
+    `QqBridge.applyPendingSearchKeyword(activity)` → 遍历 decorView 里所有可见 `EditText`（QQ 是 `QuickPinyinEditText`）`setText` + 选中末尾 +
+    派发一次 `KEYCODE_ENTER` 触发搜索；3 次后 `clearPendingSearchKeyword()`。
+- 实测（真机 1080×2376，QQ 9.2.55）：点号码 → Miuix 玻璃对话框（标题号码 + 复制/呼叫/添加到手机通讯录/找人/群）；
+  点「找人/群」→ `openNativeSearch: keyword=18888888888 via=extras` → 搜索页搜索框已填「18888888888」且结果列表已加载（用户/群聊分段）。
+- 无效尝试（记录免得再试）：`AddContactsActivity` 试过 `key_word` / `extra_key_word` / `extra_search_keyword` / `search_keyword` / `keyword` /
+  `extra_keyword` / `search_key` / `search_word` / `extra_word` 九个 extras 全部不预填；`UniteSearchActivity` 的静态方法里没有「返回 Intent」或「收 Intent」的构造器
+  （`searchDiag` 打印为 0），只能起 Activity 后由我们填输入框。
+- 构建：`:app:assembleRelease` 1m 9s，FATAL 0。
 
 ### 11:40 分组页改成「点击展开 + 点成员进资料页」
 

@@ -388,7 +388,7 @@ interface HostPageSource {
     fun openNativeAssociatedAccounts(): Boolean = false
 
     /** 打开宿主原生「找人 / 找群」页（`contact.addcontact.AddContactsActivity`）。 */
-    fun openNativeAddContact(): Boolean = false
+    fun openNativeAddContact(keyword: String = ""): Boolean = false
 
     /** QQ 原生「分组」（内核 `BuddyListCategory`，含成员昵称）；宿主不可用时返回 null。 */
     fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? = null

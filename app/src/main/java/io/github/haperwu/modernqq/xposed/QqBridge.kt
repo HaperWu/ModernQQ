@@ -16557,11 +16557,175 @@ internal object QqBridge {
      * 优先用当前活动的 Activity 起，失败退回 application context + NEW_TASK。
      * @return true = 已拉起
      */
-    fun openNativeAddContact(): Boolean {
+    @Volatile
+    private var addContactKeysDumped = false
+
+
+    /**
+     * 用 QQ 原生搜索页打开关键词（找人/找群）。
+     *
+     * 优先反射 `UniteSearchActivity` 上的静态构造方法（返回 Intent 或第一个参数是 Intent），
+     * 把首个 String 参数填成关键词；拿不到就退回「起 UniteSearchActivity + 常见 extras」。
+     * 全部失败返回 null，交给调用方走 AddContactsActivity。
+     */
+    private fun openNativeSearchWithKeyword(
+        context: android.content.Context,
+        activity: Activity?,
+        keyword: String,
+    ): Boolean? {
+        val cl = hostClassLoader() ?: return null
+        val searchClass = runCatching {
+            Class.forName("com.tencent.mobileqq.search.activity.UniteSearchActivity", false, cl)
+        }.getOrNull()
+
+        fun launch(intent: android.content.Intent, how: String): Boolean = runCatching {
+            if (activity != null) activity.startActivity(intent) else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeSearch: keyword=$keyword via=$how")
+            true
+        }.getOrDefault(false)
+
+        if (searchClass != null) {
+            // 静态方法：返回 Intent，或参数里带 Intent（void 的 helper）。
+            searchClass.methods
+                .filter { java.lang.reflect.Modifier.isStatic(it.modifiers) && !it.isSynthetic }
+                .distinctBy { it.name + it.parameterTypes.joinToString { p -> p.name } }
+                .forEach { m ->
+                    val params = m.parameterTypes
+                    val hasIntentParam = params.any { android.content.Intent::class.java.isAssignableFrom(it) }
+                    if (!hasIntentParam && !android.content.Intent::class.java.isAssignableFrom(m.returnType)) {
+                        return@forEach
+                    }
+                    var usedKeyword = false
+                    val args = arrayOfNulls<Any?>(params.size)
+                    params.forEachIndexed { i, p ->
+                        args[i] = when {
+                            android.content.Intent::class.java.isAssignableFrom(p) -> android.content.Intent()
+                            android.content.Context::class.java.isAssignableFrom(p) -> context
+                            p == String::class.java && !usedKeyword -> {
+                                usedKeyword = true
+                                keyword
+                            }
+                            p == String::class.java -> ""
+                            p == Int::class.javaPrimitiveType -> 0
+                            p == Boolean::class.javaPrimitiveType -> false
+                            p == Long::class.javaPrimitiveType -> 0L
+                            else -> null
+                        }
+                    }
+                    if (args.any { it == null }) return@forEach
+                    val result = runCatching { m.invoke(null, *args) }.getOrNull()
+                    val intent = when (result) {
+                        is android.content.Intent -> result
+                        null -> args.filterIsInstance<android.content.Intent>().firstOrNull()
+                        else -> null
+                    } ?: return@forEach
+                    intent.setClassName(context.packageName, searchClass.name)
+                    pendingSearchKeyword = keyword
+                    val ok = launch(intent, "reflect:${m.name}")
+                    if (ok) return true
+                }
+        }
+
+        // 兜底：直接起搜索页，并把常见 extras 都塞一遍。
+        pendingSearchKeyword = keyword
+        val fallback = android.content.Intent().apply {
+            setClassName(
+                context.packageName,
+                "com.tencent.mobileqq.search.activity.UniteSearchActivity",
+            )
+            listOf("keyword", "key_word", "extra_key_word", "search_keyword", "extra_keyword")
+                .forEach { putExtra(it, keyword) }
+        }
+        if (launch(fallback, "extras")) return true
+        return null
+    }
+
+    /** 待写入搜索框的关键词（打开原生搜索页后由 [QqUiHook] 在 onResume 里消费）。 */
+    @Volatile
+    private var pendingSearchKeyword: String? = null
+
+    /** 在原生搜索页 onResume 后把关键词填进搜索框；成功返回 true。 */
+    fun applyPendingSearchKeyword(activity: Activity): Boolean {
+        val keyword = pendingSearchKeyword ?: return false
+        val decor = activity.window?.decorView ?: return false
+        val edits = mutableListOf<android.widget.EditText>()
+        collectEditTexts(decor, edits)
+        if (edits.isEmpty()) return false
+        edits.forEach { edit -> runCatching { applyKeywordToEdit(edit, keyword) } }
+        return true
+    }
+
+    private fun applyKeywordToEdit(edit: android.widget.EditText, keyword: String) {
+        runCatching {
+            if (edit.text?.toString() == keyword) return
+            edit.requestFocus()
+            edit.setText(keyword)
+            edit.setSelection(edit.text?.length ?: 0)
+            // 有些自定义搜索框不认 setText，再用按键事件“敲”一遍数字，确保 QQ 的监听器被触发。
+            if (edit.text?.toString().orEmpty() != keyword) {
+                typeDigits(edit, keyword)
+            }
+            // 再按一次“搜索”键，触发 QQ 的搜索请求（只填文字不会自动搜）。
+            edit.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+            edit.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+            Log.i(TAG, "search prefill ok: $keyword into ${edit.javaClass.name} text=${edit.text}")
+        }.onFailure { e -> Log.w(TAG, "search prefill failed: ${e.message}") }
+    }
+
+    /** 逐字符派发 KeyEvent 来模拟输入（只处理数字与 + 号，够号码/QQ 号用）。 */
+    private fun typeDigits(edit: android.widget.EditText, text: String) {
+        text.forEach { ch ->
+            val code = when (ch) {
+                in '0'..'9' -> android.view.KeyEvent.KEYCODE_0 + (ch - '0')
+                '+' -> android.view.KeyEvent.KEYCODE_PLUS
+                else -> return@forEach
+            }
+            edit.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+            edit.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+        }
+    }
+
+    /** 预填重试结束（或放弃）时清掉关键词，避免下次打开搜索页又被填一次。 */
+    fun clearPendingSearchKeyword() {
+        pendingSearchKeyword = null
+    }
+
+    private fun collectEditTexts(root: android.view.View, out: MutableList<android.widget.EditText>) {
+        if (root is android.widget.EditText && root.visibility == android.view.View.VISIBLE && root.isShown) {
+            out.add(root)
+        }
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) collectEditTexts(root.getChildAt(i), out)
+        }
+    }
+
+    /** 递归找搜索框（QQ 搜索页里通常是普通 EditText 或带内部 EditText 的自定义 View）。 */
+    private fun findSearchEditText(root: android.view.View): android.widget.EditText? {
+        if (root is android.widget.EditText && root.visibility == android.view.View.VISIBLE) return root
+        if (root is android.view.ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findSearchEditText(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    @Volatile
+    private var searchApiDiagDone = false
+
+
+    fun openNativeAddContact(keyword: String = ""): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
         ensureCallActivityTracker()
         val activity = lastResumedActivity.get()
+        if (keyword.isNotBlank()) {
+            // 有号码/QQ 号时优先走「原生搜索页 + 预填」，这样一进去就能看到结果。
+            openNativeSearchWithKeyword(context, activity, keyword)?.let { return it }
+        }
         return runCatching {
             val intent = android.content.Intent().apply {
                 setClassName(
@@ -23207,7 +23371,7 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
 
     override fun openNativeAssociatedAccounts(): Boolean = QqBridge.openNativeAssociatedAccounts()
 
-    override fun openNativeAddContact(): Boolean = QqBridge.openNativeAddContact()
+    override fun openNativeAddContact(keyword: String): Boolean = QqBridge.openNativeAddContact(keyword)
 
     override fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? =
         QqBridge.loadFriendGroups()
