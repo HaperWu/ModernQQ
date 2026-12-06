@@ -15,7 +15,11 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.widget.Toast
+import io.github.haperwu.modernqq.R
+import io.github.haperwu.modernqq.data.model.ServiceEntry
 import io.github.haperwu.modernqq.data.model.ServiceGroup
+import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.data.repository.ContentRepository
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
@@ -28,10 +32,18 @@ import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 @Composable
 fun ServicesScreen() {
     val navigator = LocalNavigator.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val onBack: () -> Unit = { navigator.pop() }
+    // 点服务格子：先拉宿主原生页（QQ 内嵌浏览器 / 原生钱包），拉不起来才提示。
+    val onOpenService: (ServiceEntry) -> Unit = { entry ->
+        val launched = AppDataSources.hostPageSource?.openNativeService(entry.icon) == true
+        if (!launched) {
+            Toast.makeText(context, R.string.services_open_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
     when (LocalUiMode.current) {
-        UiMode.Material -> ServicesMaterial(onBack = onBack)
-        UiMode.Miuix -> ServicesMiuix(onBack = onBack)
+        UiMode.Material -> ServicesMaterial(onBack = onBack, onOpenService = onOpenService)
+        UiMode.Miuix -> ServicesMiuix(onBack = onBack, onOpenService = onOpenService)
     }
 }
 

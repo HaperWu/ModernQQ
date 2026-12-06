@@ -49,8 +49,10 @@
     <string name="contacts_empty">暂无联系人</string>
     <string name="contacts_new_friends">新的朋友</string>
     <string name="contacts_group_chats">群聊</string>
-    <string name="contacts_tags">标签</string>
+    <string name="contacts_tags">分组</string>
     <string name="contacts_official">公众号</string>
+    <string name="contacts_guild">频道</string>
+    <string name="contacts_guild_open_failed">未能打开频道页面</string>
 
     <!-- ========== 我的页 ========== -->
     <string name="profile">我的</string>
@@ -250,7 +252,7 @@
     <string name="contact_phone">手机号</string>
     <string name="contact_email">邮箱</string>
     <string name="contact_region">地区</string>
-    <string name="contact_tags">标签</string>
+    <string name="contact_tags">分组</string>
     <string name="contact_group">分组</string>
     <string name="contact_delete">删除好友</string>
     <string name="contact_more_info">更多资料</string>
@@ -309,6 +311,7 @@
     <string name="wallet_cards">卡券</string>
     <string name="wallet_security">安全保障</string>
     <string name="services_title">服务</string>
+    <string name="services_open_failed">无法打开该服务</string>
     <string name="services_search">搜索服务</string>
 
     <!-- ========== 新的朋友 / 群聊 / 标签 / 公众号 ========== -->
@@ -328,10 +331,24 @@
     <string name="group_chats_members">%d 人</string>
     <string name="group_chats_create">创建群聊</string>
     <string name="group_chats_empty">暂无群聊</string>
-    <string name="tags_title">标签</string>
+    <string name="guild_title">我的频道</string>
+    <string name="guild_members">%1$d 位成员</string>
+    <string name="guild_loading">正在读取频道…</string>
+    <string name="guild_empty">还没有加入任何频道</string>
+    <string name="guild_open_failed">打不开这个频道</string>
+    <string name="tags_title">分组</string>
     <string name="tags_summary">%d 人</string>
     <string name="tags_new">新建标签</string>
-    <string name="tags_empty">暂无标签</string>
+    <string name="tags_empty">暂无分组</string>
+    <string name="tags_rename">重命名标签</string>
+    <string name="tags_delete">删除标签</string>
+    <string name="tags_delete_confirm">确定删除标签「%1$s」？</string>
+    <string name="tags_name_hint">标签名称</string>
+    <string name="tags_save">保存</string>
+    <string name="tags_done">完成</string>
+    <string name="tags_members_title">「%1$s」的成员</string>
+    <string name="tags_member_count">%1$d 人</string>
+    <string name="tags_members_empty">该分组暂无好友</string>
     <string name="official_accounts_title">公众号</string>
     <string name="official_accounts_empty">暂无公众号</string>
     <string name="voice_duration">%d″</string>

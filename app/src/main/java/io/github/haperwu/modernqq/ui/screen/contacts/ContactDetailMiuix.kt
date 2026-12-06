@@ -268,15 +268,6 @@ internal fun ContactDetailMiuix(
                         isProfileLoadFailed = isProfileLoadFailed,
                     )
                 }
-                item(key = "tags") {
-                    ContactTagsCardMiuix(
-                        tags = detail.tags,
-                        isProfileLoading = isProfileLoading,
-                        isProfileLoadFailed = isProfileLoadFailed,
-                        infoValue = infoValue,
-                        onTagClick = showComingSoon,
-                    )
-                }
                 if (isFriend && !isSelfProfile && !isGroupMemberProfile &&
                     !isProfileLoading && !isProfileLoadFailed
                 ) {

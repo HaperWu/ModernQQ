@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.component.SearchStatus
+import androidx.compose.ui.platform.LocalContext
+import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.ui.navigation3.Navigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
 
@@ -29,6 +31,7 @@ fun ContactsPager(
     bottomInnerPadding: Dp,
     isCurrentPage: Boolean = true,
 ) {
+    val context = LocalContext.current
     val liveSource = AppDataSources.contactSource
     var allContacts by remember { mutableStateOf(if (liveSource != null) emptyList() else ChatRepository.sampleContacts) }
     var groups by remember {
@@ -51,6 +54,25 @@ fun ContactsPager(
     val onAddContact: () -> Unit = {
         val launched = AppDataSources.hostPageSource?.openNativeAddContact() == true
         if (!launched) navigator.push(Route.AddFriend)
+    }
+
+    // 「频道」= 查看我加入的频道：先拉宿主 GPS 的频道列表，进我们自己的列表页；
+    // 列表拿不到时退回切到原生频道 tab（老行为）。
+    val onOpenGuild: () -> Unit = {
+        val guilds = AppDataSources.hostPageSource?.loadJoinedGuilds()
+        if (!guilds.isNullOrEmpty()) {
+            navigator.push(Route.MyGuilds)
+        } else {
+            AppDataSources.nativeUiSource?.switchToNativeUi()
+            val launched = AppDataSources.hostPageSource?.openNativeGuildHome() == true
+            if (!launched) {
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.feature_coming_soon,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
     }
 
     var materialSearchText by remember { mutableStateOf("") }
@@ -79,6 +101,7 @@ fun ContactsPager(
             },
             bottomInnerPadding = bottomInnerPadding,
             onAddContact = onAddContact,
+            onOpenGuild = onOpenGuild,
         )
 
         UiMode.Material -> ContactsPagerMaterial(
@@ -87,6 +110,7 @@ fun ContactsPager(
             onSearchTextChange = { materialSearchText = it },
             bottomInnerPadding = bottomInnerPadding,
             onAddContact = onAddContact,
+            onOpenGuild = onOpenGuild,
         )
     }
 }

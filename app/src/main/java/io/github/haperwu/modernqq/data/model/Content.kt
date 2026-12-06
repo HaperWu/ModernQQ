@@ -102,6 +102,15 @@ data class FriendRequest(
 
 /** ===================== 联系人页子页面：群聊 / 标签 / 公众号 ===================== */
 
+/** 我加入的频道。 */
+@Immutable
+data class GuildItem(
+    val id: String,
+    val name: String,
+    val memberCount: Int = 0,
+    val avatarUrl: String? = null,
+)
+
 @Immutable
 data class TagGroup(
     val id: String,

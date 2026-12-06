@@ -2,7 +2,9 @@ package io.github.haperwu.modernqq.ui.screen.contacts
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,13 +68,12 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
  * 新建标签入口 + 标签 HyperOS4 分段卡片（名称、人数、FlowRow 换行成员 chip）。
  */
 @Composable
-fun TagsMiuix(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
-    }
-    val tags = ContentRepository.tags
+fun TagsMiuix(
+    tags: List<TagGroup>,
+    onBack: () -> Unit,
+    onTagClick: (TagGroup) -> Unit,
+    onTagLongClick: (TagGroup) -> Unit,
+) {
 
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
@@ -114,36 +115,7 @@ fun TagsMiuix(onBack: () -> Unit) {
                 contentPadding = innerPadding,
                 overscrollEffect = null,
             ) {
-                // HyperOS4 分组卡片：新建标签入口单独一张 squircle 卡片。
-                groupedCardItems(
-                    keyPrefix = "newTag",
-                    outerTopPadding = 12.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("new") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(onClick = showComingSoon)
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = stringResource(R.string.tags_new),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colorScheme.onSurface,
-                                )
-                            }
-                        },
-                    ),
-                )
+                // 分组由 QQ 维护，不提供「新建」入口。
                 if (tags.isEmpty()) {
                     item(key = "empty") {
                         Box(
@@ -166,7 +138,11 @@ fun TagsMiuix(onBack: () -> Unit) {
                         outerBottomPadding = 6.dp,
                         items = tags.map { tag ->
                             CardItem(tag.id) {
-                                TagSegmentMiuix(tag = tag, onClick = showComingSoon)
+                                TagSegmentMiuix(
+                                    tag = tag,
+                                    onClick = { onTagClick(tag) },
+                                    onLongClick = { onTagLongClick(tag) },
+                                )
                             }
                         },
                     )
@@ -202,11 +178,12 @@ private fun HyperBackIcon(onClick: () -> Unit) {
 private fun TagSegmentMiuix(
     tag: TagGroup,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

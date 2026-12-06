@@ -60,6 +60,8 @@ fun NewFriendsMaterial(
     loading: Boolean = false,
     loadFailed: Boolean = false,
     onRetry: () -> Unit = {},
+    onAddFriend: () -> Unit = {},
+    onClickRequest: (FriendRequest) -> Unit = {},
     onAccept: (FriendRequest) -> Unit = {},
     onReject: (FriendRequest) -> Unit = {},
 ) {
@@ -104,7 +106,7 @@ fun NewFriendsMaterial(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "add_friend") {
-                NewFriendsAddEntryMaterial(onClick = showComingSoon)
+                NewFriendsAddEntryMaterial(onClick = onAddFriend)
             }
             when {
                 loading && requests.isEmpty() -> item(key = "loading") {
@@ -160,6 +162,7 @@ fun NewFriendsMaterial(
                                             request = request,
                                             onAccept = { onAccept(request) },
                                             onReject = { onReject(request) },
+                                            onClick = { onClickRequest(request) },
                                         )
                                     }
                                 }
@@ -172,7 +175,10 @@ fun NewFriendsMaterial(
                             SegmentedColumn(title = stringResource(R.string.new_friends_outgoing)) {
                                 outgoingRequests.forEachIndexed { index, request ->
                                     item(key = "out_${index}_${request.id}") {
-                                        NewFriendOutgoingItemMaterial(request = request)
+                                        NewFriendOutgoingItemMaterial(
+                                            request = request,
+                                            onClick = { onClickRequest(request) },
+                                        )
                                     }
                                 }
                             }
@@ -222,8 +228,10 @@ private fun NewFriendIncomingItemMaterial(
     request: FriendRequest,
     onAccept: () -> Unit,
     onReject: () -> Unit,
+    onClick: () -> Unit,
 ) {
     SegmentedListItem(
+        onClick = onClick,
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -297,8 +305,12 @@ private fun NewFriendIncomingItemMaterial(
 
 /** 我发出的申请：无接受/拒绝按钮，只显示状态。 */
 @Composable
-private fun NewFriendOutgoingItemMaterial(request: FriendRequest) {
+private fun NewFriendOutgoingItemMaterial(
+    request: FriendRequest,
+    onClick: () -> Unit,
+) {
     SegmentedListItem(
+        onClick = onClick,
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

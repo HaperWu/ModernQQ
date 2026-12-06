@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 01:34（Asia/Shanghai）
+2026-12-06 11:22（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,195 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 11:22 「标签」改成 QQ 原生「分组」；弹层在 Miuix 下走玻璃对话框
+
+- 需求（`User said (m07473): "把标签改成qq的分组"`、`User said (m07620): "弹出菜单ui样式应为miuix"`）：
+  之前做的是**本地标签**（自建/改名/加人，存在 `modernqq_contact_tags`），用户要的是 QQ 自己的分组。
+- 数据源（真机探测确认）：`BuddyService.getBuddyListFromCache("", BuddyListReqType.KNOMAL)` 返回的就是分组，
+  元素 `com.tencent.qqnt.kernel.nativeinterface.BuddyListCategory`，可用 getter：
+  `getCategoryId():int`、`getCategroyName():String`（内核拼写就是 `Categroy`）、`getBuddyUids():ArrayList<String>`、
+  `getCategroyMbCount():int`、`getCategorySortId():int`、`getOnlineCount():int`。本机两组：`特别关心`(id=9999, 0 人)、`我的好友`(id=0, 3 人)。
+  `FriendsManager` / `IFriendDataService` 上 group/category 方法数为 0，旧 `EntityManager` 路也已不存在，只有这条能读。
+- 桥接：`QqBridge.refreshBuddyCategories(service)` 一次读入 → `buddyCategories` + `categoryNamesByUid`；
+  `loadContacts()` 里调用；`loadContactDetail()` 的 `tags = groupNamesForUid(uid)`；
+  新增 `loadFriendGroups(): List<TagGroup>?`（成员名 remark 优先、其次 nick）并挂到 `HostPageSource.loadFriendGroups()`。
+- UI：`TagsScreen` 重写为「分组」页（只读）——`Dispatchers.IO` 取 `hostPageSource.loadFriendGroups()`，宿主不可用回落示例数据；
+  点分组弹出成员列表；删掉新建/重命名/删除/成员勾选；`TagsMaterial/TagsMiuix` 去掉 `onNew` 与「新建标签」卡片；
+  `strings.xml` 把 `contacts_tags` / `contact_tags` / `tags_title` 全部改「分组」，`tags_empty`→「暂无分组」、`tags_members_empty`→「该分组暂无好友」；
+  删除 `ContactTagEditor.kt`、`ContactTags.kt`，两套详情页去掉 `tagNames`/`onEditTags` 与重复的「分组」chip 卡（资料行本来就显示分组）。
+- 弹层样式：分组详情在 Material 用 `AlertDialog`，Miuix 用 miuix-glass `GlassDialog`（`backdrop = LocalPageBackdrop.current`，
+  常驻组合 + `show` 控制显隐，按钮用 `GlassDialogButton`），与项目里 `ScaleDialog` 同一套写法。
+- 真机：分组页「特别关心 0 人 / 我的好友 3 人」+ 成员 chip；点开是 HyperOS 玻璃对话框（标题 + 「3 人」+ 成员名 + 完成）；
+  联系人页第 3 个快捷入口文字为「分组」；详情页只剩资料行「分组 我的好友」。FATAL 0，构建 56s。
+
+### 11:02 修复：服务页点任意服务都会弹 Toast
+
+- 根因：`ServicesMaterial.kt` / `ServicesMiuix.kt` 里各有一个包装函数
+  ```kotlin
+  val showComingSoon: (ServiceEntry) -> Unit = { entry ->
+      Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()   // 先弹「该功能将在后续版本实现」
+      onOpenService(entry)                                            // 再真正打开
+  }
+  ```
+  分组网格传的是 `onClick = showComingSoon`，所以页面上**所有格子**点下去都会先闪一个 toast，
+  即使原生页能正常打开（之前只看了 `topResumedActivity`，没注意 toast，漏掉了）。
+- 修法：删掉两个文件里的 `showComingSoon` 包装（连同 `context` / `comingSoon` 变量），分组网格直接 `onClick = onOpenService`。
+- 顺带把打开失败的兜底文案从 `feature_coming_soon`（「该功能将在后续版本实现」）换成新字符串
+  `services_open_failed`「无法打开该服务」，只在宿主真的拉不起来时才出现。
+- 真机：Material 点「腾讯文档」→ `openNativeService: icon=doc url=https://docs.qq.com/`，`topResumedActivity=…QQBrowserActivity`，无 toast；
+  Miuix 点「QQ 钱包」→ `openNativeWallet: launched via=SplashActivity`，`topResumedActivity=…QPublicFragmentActivity`，无 toast。FATAL 0。
+- 构建：`:app:assembleRelease` BUILD SUCCESSFUL in 1m 0s。
+
+### 10:57 用户资料页的「标签」改成可编辑（本地标签，与标签页互通）
+
+- 现象：`ContactDetailMaterial/Miuix` 里标签 chip 的 `onClick = showComingSoon`，且 `QqBridge` 构造 `ContactDetail` 时写死 `tags = emptyList()`，
+  所以资料页永远「未设置」且点不动。
+- 实现：
+  - 新增 `ui/screen/contacts/ContactTagEditor.kt` 的 `TagEditorDialog(contactKey, contactName, tags, onDismiss)`：
+    列出全部本地标签 + `Checkbox`，勾选即 `ContactTags.setMembers(...)`；底部「新建标签」→ 输入名 → `ContactTags.create()` 并自动把当前联系人加进去；「完成」关闭。
+  - `ContactDetailScreen` 里 `ContactTags.ensureLoaded(context)` + `collectAsState()`，按 `pageDetail.contact.id` 过滤出本联系人的标签名
+    （成员 key 与标签页一致，都是 `ContactItem.id`），传 `tagNames = myTagNames`、`onEditTags = { showTagEditor = true }` 给两套 UI。
+  - 两套 UI 新增参数 `tagNames: List<String> = emptyList()` / `onEditTags: () -> Unit = {}`；
+    Material 把标签卡 `TonalCard` 加 `clickable { onEditTags() }`，Miuix 的 `ContactTagsCardMiuix` 的 `Card` 同样加 `clickable`，这样**没有标签时也能点开编辑器**。
+- 真机验证：HaHa 资料页显示 `college` chip → 点开对话框取消勾选 → 卡片变「未设置」→ 标签页里 `college` 从 2 人变 1 人；
+  再从资料页「新建标签」输入 `classmate` → 保存 → 资料页出现 `classmate` chip，标签页显示 `classmate 1 人（HaHa）`。FATAL 0。
+- 构建：`:app:assembleRelease` BUILD SUCCESSFUL in 1m 0s。
+- 已知小瑕疵：编辑标签的对话框用的是 Material `AlertDialog`，Miuix 风格下外观偏 Material（功能一致）。
+
+### 10:48 「频道」换成宿主真实头像；「我的关联QQ账号」按已绑定子账号取头像
+
+- 频道头像链路（已生效）：`IGPSService.getGuildAvatarUrl(guildId, 100)` → `https://groupprohead.gtimg.cn/<guildId>/100?t=…`
+  → `QqBridge.guildAvatarFile(guildId, blocking)` 下载到 `cacheDir/m3tim_richmedia/guild_<guildId>.<ext>` 并记在 `guildAvatarPaths`。
+  - 消息列表行：`mapRecentContact` 里 `isGuild` 分支走 `blocking = false`（先返回 null，后台下载完成后 `refreshChatsSoon()` 回填）。
+  - 「我的频道」页：`loadJoinedGuilds()` 里 `blocking = true` 同步下载后填进 `GuildItem.avatarUrl`；
+    `MyGuildsScreen` 的 `LaunchedEffect` 用 `withContext(Dispatchers.IO)` 包住，避免主线程 IO。
+  - 真机：日志 `guild avatar cached: 580418224080898225 -> 10772B`；消息列表「腾讯QQ频道」与「我的频道」页都显示企鹅头像，FATAL 0。
+- 「我的关联QQ账号」：`QqBridge.associatedAccountAvatarPath()` 用 `ISubAccountApi.getAllSubAccountInfo()` 取第一个子账号的 uin
+  （反射试 `getSubUin` / `getUin` / `getSubuin`，再退回遍历字段里的 Number），命中就 `kernelAvatarPathByUin(uin)`。
+  - 本机实测 `getAllSubAccountInfo()` 返回 **0 条**（这个号没绑关联账号，QQ 自己那一行也是图标），所以列表仍显示链接图标；
+    绑了账号后会自动换成真实头像。
+- `avatarIcon` 兜底逻辑改为 `avatarPath != null -> null`，有真图就不再用内置图标。
+- 临时诊断 `diagnoseAvatarApis2()` / `diagnoseAvatarPayload()`（`avatarDiag` 日志）已删除。
+- 构建：`:app:assembleRelease` BUILD SUCCESSFUL in 1m 8s；`logcat | grep -c "FATAL EXCEPTION"` = 0。
+
+### 10:27 「新的朋友」补完：添加好友走宿主原生页 + 点申请看资料
+
+- 现状核查：列表本身早就接的是宿主真实数据（`QqBridge.loadFriendRequests()`：注册 BuddyListener →
+  `getBuddyReq` → 等 `onBuddyReqChange` → `cachedBuddyReqs`，再并入「过滤通知」`OidbSvc.0xd69`）。
+  本机实测日志 `normal=0 filtered=0 total=0 gotCallback=true reqCode=0 reqMsg=success listener=true ms=1211`
+  —— 回调成功、列表为空，说明这个号确实没有待处理申请，页面显示「暂无新的朋友」是正确结果。
+- 真正的缺口是两处交互：
+  1. 「添加好友」卡片原来是 `showComingSoon`（Toast「该功能将在后续版本实现」）→ 改成
+     `AppDataSources.hostPageSource?.openNativeAddContact()`，失败才 `navigator.push(Route.AddFriend)`。
+     两套 UI 各加 `onAddFriend: () -> Unit` 参数（`NewFriendsMaterial` / `NewFriendsMiuix`）。
+  2. 申请行原来点了没反应 → 加 `onClickRequest`：push `Route.ContactDetail(contactId = "", uid = request.uid, uin = request.uin)`。
+     Material 的 `NewFriendIncomingItemMaterial` / `NewFriendOutgoingItemMaterial` 加 `onClick` 并传给 `SegmentedListItem(onClick=…)`；
+     Miuix 的 `NewFriendIncomingRowMiuix` 加 `onClick` + `Modifier.clickable`。
+- 真机：新的朋友 → 点「添加好友」→ 原生找人/找群页
+  （`topResumedActivity=.activity.contact.addcontact.AddContactsActivity`，日志 `openNativeAddContact: launched via=SplashActivity`），返回后页面正常，FATAL 0。
+- 构建：`:app:assembleRelease` BUILD SUCCESSFUL in 58s。
+- 未验证：接受/拒绝（`approveFriendRequest` 走旧版 structmsg 通道）需要真实待处理申请才能跑，当前账号没有申请。
+
+### 10:22 联系人「频道」改成「我加入的频道」列表页
+
+- 需求纠正（`User said (m06932): "联系人的频道功能是查看我加入的频道"`）：原来点「频道」是切到 QQ 主框架的频道 tab（推荐流），不是自己加入的频道。
+- 数据源（反射探测得到，`guildListDiag`）：`com.tencent.mobileqq.guild.util.bf.f()` → `IGPSService`
+  （实现类 `com.tencent.mobileqq.qqguildsdk.api.impl.GPSServiceImpl`）有
+  `getGuildList(): List`、`getSortedGuildList()`、`getTopGuildList()`、`getGroupGuildList()`。
+  取 `getGuildList()`，元素是 `com.tencent.mobileqq.qqguildsdk.data.GProGuildInfo`：
+  `getGuildID(): String`、`getGuildName(): String`；成员数取 `getMemberNum()`，取不到再进
+  `getGuild` / `getInnerGuildInfo` 嵌套对象里取。
+- 坑：`getMemberMaxNum()` 是**人数上限**（5000000 / 150000），不是当前成员数，误用会显示「5000000 位成员」。
+- 代码：`QqBridge.loadJoinedGuilds()` 返回 `List<GuildItem>`（`data/model/Content.kt` 新增
+  `GuildItem(id, name, memberCount, avatarUrl)`）；`HostPageSource.loadJoinedGuilds()`；
+  新页面 `ui/screen/contacts/MyGuildsScreen.kt`（Material `ExpressiveScaffold` + `TonalCard`，
+  Miuix `HyperTopAppBar` + `groupedCardItems`），空态/加载态文案 `guild_*`；点击行 → `openNativeGuild(guild.id)`。
+- `ContactsPager.onOpenGuild` 改为：先 `loadJoinedGuilds()`，有数据 push `Route.MyGuilds`；
+  拿不到才回落「切原生 UI + `gotoGuildTab`」老行为。
+- 真机：联系人 → 频道 → 「我的频道」列出 **腾讯QQ频道 / 2354 位成员**（与原生页一致）；点进去是原生频道页
+  （`TopResumedActivity=.guild.base.QPublicFragmentActivityForMainWebActivity`），FATAL 0。
+- 构建：`:app:assembleRelease` BUILD SUCCESSFUL in 1m6s。
+
+### 10:05 标签功能做成可用的本地功能（新建 / 加成员 / 重命名 / 删除）
+
+- 先说调研结论：**QQ 9.2.55 原生联系人页没有「标签」**——原生分段只有
+  `分组 / 好友 / 群聊 / 频道 / 机器人 / 设备`。内核 `IBuddyService` 也只暴露
+  `addCategoryV2(String, byte[], IModifyCategoryCallback)`、`delCategory(int, IOperateCallback)`、
+  `setBuddyCategory(String, int, IOperateCallback)` 这些写接口，没有可读的标签列表；
+  `FriendsManager`（52 个方法）、`IFriendDataService`（3 个方法）里也没有 tag/category 读取口子。
+  所以标签做成本地功能，成员仍用宿主真实联系人。
+- 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/ContactTags.kt`：
+  prefs `modernqq_contact_tags`，一行一个标签 `id \t name \t id1,id2`（名字里可能有空格，所以用 tab 分隔）；
+  `flow: StateFlow<List<Tag>>` + `ensureLoaded/create/rename/delete/setMembers`。
+- `TagsScreen.kt` 变成状态宿主：`ContactTags.flow` → `TagGroup(id, name, memberNames)`（成员名从
+  `AppDataSources.contactSource?.loadContacts()` 里按 id 查，独立形态回落 `ChatRepository.contacts`）；
+  新建/重命名共用一个 `TagNameDialog`，删除走二次确认，点标签卡片弹 `TagMemberPickerDialog`（真实联系人多选）。
+- 两套 UI 加参数 `TagsMaterial(tags, onBack, onNew, onTagClick, onTagLongClick)` /
+  `TagsMiuix(同上)`；卡片从「点了弹即将实现」改成 `onClick = onTagClick`，
+  长按用 `combinedClickable`（Material）与 `combinedClickable`（Miuix `TagSegmentMiuix`）打开重命名/删除。
+- 字符串：`tags_rename / tags_delete / tags_delete_confirm / tags_name_hint / tags_save / tags_members_title / tags_members_empty`。
+- 真机：新建「college」→ 点卡片勾选 HaHa、Haper → 保存后卡片显示「2 人」+ 两个头像 chip；
+  长按弹「重命名标签 / 删除标签 / 保存」；force-stop + 重装后标签仍在（证明落盘），`FATAL EXCEPTION` 0。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 57s；`:app:assembleRelease` BUILD SUCCESSFUL in 1m19s。
+- 已清理调研期的临时诊断（`diagnoseTagApis` / `loadTags` 桩），不留在代码里。
+
+### 02:09 联系人页「公众号」快捷入口改成「频道」并接宿主原生
+
+- 快捷入口第 4 项由 `contacts_official`（公众号 → `Route.OfficialAccounts`）改为 `contacts_guild`（频道）。
+  `ContactsMaterial.kt` / `ContactsMiuix.kt` 的 `ContactQuickEntry*` 新增 `hostPage: Boolean`，
+  为 true 时点击不走 `navigator.push(route)`，而是调 `onOpenGuild()`；图标 Material 用 `Icons.Filled.Forum`、Miuix 沿用 `MiuixIcons.Promotions`。
+- 新增 `HostPageSource.openNativeGuildHome()` + `QqBridge.openNativeGuildHome()`：
+  实测 `IGuildMainFrameApi` 上可用的是 **`gotoGuildTab(Context, int tabIndex, Bundle)`**，直接切主框架到「频道」tab；
+  QQ 底部 tab 顺序是 `0 消息 / 1 频道 / 2 联系人 / 3 动态`。失败才退回已知频道 `580418224080898225` 的会话页。
+  （`newGuildMainFrame(FrameFragment)` 拿不到 `FrameFragment`；`getGuildMainFrameClass()` 返回的是
+  `GuildFragmentDelegateFrame`，不是 Activity，起不了 Intent —— 这两条都验证过走不通。）
+- 关键坑：频道主界面就是 QQ 主框架的 tab，**我们自己的 Compose 覆盖层不摘掉就看不到切换**。
+  所以 `ContactsPager.onOpenGuild` 里先 `AppDataSources.nativeUiSource?.switchToNativeUi()`（与「我的 → 进入原生 QQ 页面」同一条路径），
+  再调 `openNativeGuildHome()`。
+- 真机：Material 与 Miuix 两套联系人页都点「频道」→ 日志 `switched to native QQ ui on SplashActivity` +
+  `openNativeGuildHome: gotoGuildTab(1) -> ok`，界面停在原生「频道」tab（底栏频道高亮、推荐流正常），FATAL 0。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 8s；`:app:assembleRelease` BUILD SUCCESSFUL in 52s。
+- 备注：`Route.OfficialAccounts` 页面代码仍在，只是不再有入口。
+
+### 01:53 「原生界面里会话页按返回直接回桌面」——当前构建已复现不出来（回归关闭）
+
+- 复测方法（干净冷启动，每次都 `am force-stop` → `am start`）：
+  1. 我的 → 进入原生 QQ 页面（`switched to native QQ ui on SplashActivity`）；
+  2. 点会话进聊天（好友 HaHa / 群 PenOSCrack 交流群都试过）；
+  3. `input keyevent KEYCODE_BACK`。
+- 结果：连续 5 次（好友 ×3、群 ×1、冷启动 ×1）返回后 `topResumedActivity` 都是
+  `com.tencent.mobileqq/.activity.SplashActivity t238/239/240`，截图落在原生消息列表，**没有再退到 launcher**。
+  我们自己的 Compose 界面里「聊天页返回 → 列表」也依旧正常。
+- 期间试过的手段：加一个 `Activity.finish()` 诊断 hook 抓 `SplashActivity` 的 finish 调用栈 —— 返回时**根本没有触发 finish()**；
+  去掉该诊断 hook 重新打包复测，行为不变 → 结论是**当前代码路径本身就不会 finish 了**，
+  不是诊断 hook 掩盖了问题。
+- 与之前失败版本的差别：`UiHost.kt` 已回退到 `HEAD`（decor 上挂全套 owner、切原生只 `GONE`），
+  0.3.0 期间又改过 `ContactsPager` / `ServicesScreen` 等，均不涉及返回链路；
+  因此**无法归因到某一个具体改动**，只能说当前构建不复现。
+- 已清理：`QqUiHook.kt` 里 `backDiag: AppActivity.onBackPressed …`、`backDiag: doOnKeyDown passthrough …` 两条临时日志已删除；
+  保留 `HostOwners.platformBackInvoked()` 的 `if (UiHost.isNativeUiMode()) { platformBackInProgress = false; return }` 守卫
+  （原生界面里不再走我们「退到后台」的兜底）。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 8s；`:app:assembleRelease` BUILD SUCCESSFUL in 51s；
+  装机后 `logcat | grep -c "FATAL EXCEPTION"` = 0。
+- 若后续再复现，下一步直接 hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并对比 stock（LSPosed 里 `enabled=0`）。
+
+### 01:45 我的 → 服务：12 个格子全部接宿主原生页面
+
+- 之前「服务」页是 `ContentRepository.serviceGroups` 的示例数据，点格子只弹「该功能将在后续版本实现」。
+- 改法：
+  - `AppDataSources.HostPageSource` 新增 `openNativeService(icon: String): Boolean = false`。
+  - `QqBridge.openNativeService(icon)`：`wallet` 直接走已有的 `openNativeWallet()`（`QPublicFragmentActivity` + `QWalletHomeFragment`）；
+    其余走 QQ 自己的内嵌浏览器 `com.tencent.mobileqq.activity.QQBrowserActivity` + `putExtra("url", …)`，仍在 QQ 原生界面里、带 QQ 登录态。
+    URL 表：`vip`→vip.qq.com、`game`→game.qq.com、`mail`→mail.qq.com、`recharge`→chong.qq.com、`movie`→maoyan.com、
+    `travel`→touch.qunar.com、`bill`→pay.qq.com、`doc`→docs.qq.com、`meeting`→meeting.tencent.com、`cloud`→weiyun.com、`more`→kf.qq.com（腾讯客服）。
+  - `ServicesScreen.kt` 新增 `onOpenService`：`hostPageSource?.openNativeService(entry.icon)`，失败才 Toast；
+    `ServicesMaterial/Miuix` 的 `ServicesGroup*`/`ServiceCell*` 的 `onClick` 从 `() -> Unit` 改成 `(ServiceEntry) -> Unit`。
+- 真机逐条验过（`logcat | grep openNativeService`）：钱包→原生 QQ 钱包；会员中心→SVIP 页；游戏中心→腾讯游戏；QQ邮箱→收件箱；
+  充值中心→腾讯手机充值；电影演出→猫眼；出行服务→去哪儿；生活缴费→腾讯充值；腾讯文档→docs；腾讯会议；微云；更多服务→腾讯客服。
+- 踩坑：`life.qq.com` 已被腾讯回收（现在跳一个游戏官网）、`ti.qq.com` 是 nginx 默认页、`mqq.qq.com` 直接「无法打开网页」——都已换掉。
+- 构建：`:app:compileDebugKotlin` BUILD SUCCESSFUL in 9s；`:app:assembleRelease` BUILD SUCCESSFUL in 55s；装机后 Miuix / Material 两种风格点格子都能拉起原生页，FATAL 0。
+- 未发版：本轮改动尚未 commit / push（0.3.0 已发过，等下次一起）。
 
 ### 01:34 发布 0.3.0 + 联系人页右上角改走宿主原生「找人 / 找群」
 

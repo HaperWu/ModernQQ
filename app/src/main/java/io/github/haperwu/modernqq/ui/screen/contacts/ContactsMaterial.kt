@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,13 +62,16 @@ private data class ContactQuickEntry(
     val titleRes: Int,
     val icon: ImageVector,
     val route: Route,
+    /** true = 这一项没有自己的本地页面，点了直接进宿主原生页（频道）。 */
+    val hostPage: Boolean = false,
 )
 
 private val materialQuickEntries = listOf(
     ContactQuickEntry(R.string.contacts_new_friends, Icons.Filled.PersonAdd, Route.NewFriends),
     ContactQuickEntry(R.string.contacts_group_chats, Icons.Filled.Groups, Route.GroupChats),
     ContactQuickEntry(R.string.contacts_tags, Icons.AutoMirrored.Filled.Label, Route.Tags),
-    ContactQuickEntry(R.string.contacts_official, Icons.Filled.Campaign, Route.OfficialAccounts),
+    // 「频道」没有自己的页面，点了直接进宿主原生频道主界面（见 onOpenGuild）。
+    ContactQuickEntry(R.string.contacts_guild, Icons.Filled.Forum, Route.Main, hostPage = true),
 )
 
 /**
@@ -81,6 +85,7 @@ fun ContactsPagerMaterial(
     onSearchTextChange: (String) -> Unit,
     bottomInnerPadding: Dp,
     onAddContact: () -> Unit = {},
+    onOpenGuild: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val listState = rememberLazyListState()
@@ -168,7 +173,10 @@ fun ContactsPagerMaterial(
             ),
         ) {
             item(key = "quick_entries") {
-                ContactsQuickEntriesMaterial(onClick = { route -> navigator.push(route) })
+                ContactsQuickEntriesMaterial(
+                    onClick = { route -> navigator.push(route) },
+                    onOpenGuild = onOpenGuild,
+                )
             }
             groups.forEach { (letter, contacts) ->
                 item(key = "letter_$letter") {
@@ -188,7 +196,10 @@ fun ContactsPagerMaterial(
 }
 
 @Composable
-private fun ContactsQuickEntriesMaterial(onClick: (Route) -> Unit) {
+private fun ContactsQuickEntriesMaterial(
+    onClick: (Route) -> Unit,
+    onOpenGuild: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -198,7 +209,7 @@ private fun ContactsQuickEntriesMaterial(onClick: (Route) -> Unit) {
         materialQuickEntries.forEach { entry ->
             TonalCard(
                 modifier = Modifier.weight(1f),
-                onClick = { onClick(entry.route) },
+                onClick = { if (entry.hostPage) onOpenGuild() else onClick(entry.route) },
             ) {
                 Column(
                     modifier = Modifier
