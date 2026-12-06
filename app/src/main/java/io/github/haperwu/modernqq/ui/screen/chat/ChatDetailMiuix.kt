@@ -1822,10 +1822,13 @@ private fun CallBubbleMiuix(
     content: Color,
     position: ChatBubblePosition,
 ) {
+    // 通话记录气泡点一下回拨（QQ 原生行为）；独立形态（无 callSource）不响应。
+    val redial = LocalCallRedial.current
     Row(
         modifier = Modifier
             .clip(ChatMiuixBubbleShape)
             .background(container)
+            .then(if (redial != null) Modifier.clickable { redial.invoke(!message.callVideo) } else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
