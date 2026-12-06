@@ -378,6 +378,9 @@ interface HostPageSource {
     /** 宿主「QQ 钱包」页（`QPublicFragmentActivity` + `QWalletHomeFragment`）。@return true = 已拉起。 */
     fun openNativeWallet(): Boolean = false
 
+    /** 发起转账（拉起 QQ 原生转账页）；独立形态返回 false。 */
+    fun openNativeTransfer(chatId: String): Boolean = false
+
     /** 宿主原生「创建群聊」页（QRoute `ITroopCreatePage.launchCreatePage`）。@return true = 已拉起。 */
     fun openNativeCreateGroup(): Boolean = false
 

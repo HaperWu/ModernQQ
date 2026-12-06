@@ -1,3 +1,4 @@
+- [ ] 转账：面板入口已加，但 QQ 9.2.55 的 `IToPayManager.sendTopay/topay` 调用成功无 UI，当前落到原生钱包首页；若要直达聊天转账页需继续找参数或换接口（2026-12-06 14:05）
 - [x] **原生界面模式下按返回直接回桌面**（2026-12-06 01:53 复测通过，**当前构建不复现**）
       - 现象：进原生 QQ → 打开一个会话 → 按返回 → 整任务退到后台（看到桌面），而不是回到原生消息列表。
       - 已确认：原生聊天页不是独立 Activity（`dumpsys activity activities` 里 `SplashActivity tNNN sz=1`，只有这一个 Activity），是 `SplashActivity` 内的 Fragment 页面。

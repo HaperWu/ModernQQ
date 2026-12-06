@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 13:33（Asia/Shanghai）
+2026-12-06 14:05（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,18 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 14:05 附件面板：移除「收藏 / 腾讯文档 / 收钱」，新增「转账」
+
+- `ChatAttachPanel.kt` 现在 10 项、三排：`相册 / 拍照 / 语音通话 / 视频通话`、`文件 / 分享屏幕 / 红包 / 转账`、`位置 / 名片`。
+  删掉的三项原本都只落到 `Toast(feature_coming_soon)`，**没有功能回退**。
+- `strings.xml`：删 `attach_panel_favorites` / `attach_panel_tencent_docs`，`attach_panel_receive_money` 改名 `attach_panel_transfer`「转账」。
+- 转账链路：`ChatDetailScreen.onAttachAction` → `AppDataSources.hostPageSource.openNativeTransfer(chat.id)` → `QqBridge.openNativeTransfer(chatId)`。
+  - `uid = chatId.substringAfterLast("u_")`，uin 先查新增的 `chatPeerUins[chatId]`（`mapRecentContact` 里 `if (peerUin > 0L) chatPeerUins[chatId] = peerUin` 填充），再回落 `uinForUid(uid)` —— 后者对 `uid=nG02j6ZjCZtlOdY-PlKJGQ` 返回 0，必须靠前者。
+  - 宿主接口：`com.tencent.mobileqq.qwallet.transaction.IToPayManager`，实测只有 `sendTopay(AppActivity, ArrayList, QQCustomDialog)` 与 `topay(AppActivity, ArrayList)` 可用。
+  - **两条接口在 QQ 9.2.55 上都是「调用成功、无任何 UI」**（`ArrayList<String>` 与 `ArrayList<Long>` 都试过，`topResumedActivity` 始终停在 `SplashActivity`）。所以当前实现是：先尝试 `sendTopay`，然后**落到 `openNativeWallet()`**（实测能打开 `QPublicFragmentActivity` 原生钱包页，用户可在里面发起转账）。
+  - 踩坑：`return runCatching { … }.getOrElse { … }` 会让后面的 `return openNativeWallet()` 变成不可达代码，改成 `runCatching { … }.onFailure { … }` 之后钱包兜底才真正执行。
+- 真机：面板「更多」页 = 红包 / 名片 / 位置 / 转账；点「转账」→ `openNativeTransfer: sendTopay … attempted` → `openNativeWallet: launched via=SplashActivity` → `topResumedActivity=…QPublicFragmentActivity`（QQ 钱包页），FATAL 0；`assembleRelease` 1m 7s。
 
 ### 13:33 发版 v0.6.0（versionCode 10）
 
