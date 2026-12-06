@@ -597,15 +597,26 @@ private fun ChatRowContentMiuix(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = chat.name,
-                    // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。
-                    modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
-                    fontWeight = FontWeight(550),
-                    color = titleColor,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = chat.name,
+                        // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。
+                        modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
+                        fontWeight = FontWeight(550),
+                        color = titleColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    // 频道会话后面跟一个蓝色井号（与 QQ 原生一致）。
+                    if (chat.isGuild) {
+                        Text(
+                            text = "#",
+                            fontWeight = FontWeight(550),
+                            color = colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 Text(
                     text = summary,
                     // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。

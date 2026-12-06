@@ -54,6 +54,8 @@ data class ChatItem(
     val avatarPath: String? = null,
     /** 伪会话（QQ频道 / 关联QQ账号）没有头像文件，用内置图标顶替首字（"guild" / "associated"）。 */
     val avatarIcon: String? = null,
+    /** 是否为 QQ 频道会话（列表标题后面要跟一个蓝色井号，和原生一致）。 */
+    val isGuild: Boolean = false,
     /** 摘要前的提醒标签（@我 / 有新文件 / 群公告等，仅未读时由数据层给出） */
     val previewTag: ChatPreviewTag? = null,
     /**
