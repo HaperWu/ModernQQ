@@ -3338,6 +3338,10 @@ internal object QqBridge {
      * 数据通道由 [QqCompat.recentContacts] 决定（内核同步快照 → 异步回调 → wrapper 签名泛扫），
      * 这里只负责「短等待 + 映射」。任何一档拿不到都会返回 null，由 LiveChats 后续刷新重试。
      */
+    /** 临时探针：打印 MsgElement 里所有带 LOCATION 的常量值。 */
+
+    /** 临时探针：把所有最近会话里的位置消息的 text/ext 打出来，用来对齐原生格式。 */
+
     fun loadRecentChats(): List<ChatItem>? {
         if (!isHost) return null
         if (!ensureServices()) return null
@@ -5062,6 +5066,39 @@ internal object QqBridge {
     }
 
     /** 「发送位置」：拉起 QQ 原生地图选点页（`QQMapActivity`），选完由 onActivityResult 回传。 */
+    /**
+     * 打开宿主原生地图，展示一条位置消息的坐标（聊天里点 📍 气泡）。
+     * QQ 的 `QPublicFragmentActivity` + location 系列 Fragment 依赖实时共享会话（`LocationRoom`），
+     * 直启必崩（`LocationRoom$b.hashCode` NPE），所以走 `QQMapActivity` 这个原生地图页。
+     */
+    fun openNativeLocationView(coords: String): Boolean {
+        val parts = coords.split(",")
+        val lat = parts.getOrNull(0)?.toDoubleOrNull() ?: return false
+        val lng = parts.getOrNull(1)?.toDoubleOrNull() ?: return false
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(HostPaths.PACKAGE, "com.tencent.mobileqq.activity.QQMapActivity")
+                putExtra("latitude", lat)
+                putExtra("longitude", lng)
+                putExtra("lat", lat)
+                putExtra("lon", lng)
+                putExtra("title", "位置")
+            }
+            val act = lastResumedActivity.get()
+            if (act != null) {
+                act.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                hostContext()?.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeLocationView: lat=$lat lng=$lng")
+            true
+        }.getOrElse {
+            Log.w(TAG, "openNativeLocationView failed: ${it.javaClass.simpleName} ${it.message}")
+            false
+        }
+    }
+
     fun openNativeLocationPicker(chatId: String): Boolean {
         if (!isHost) return false
         val activity = lastResumedActivity.get() ?: return false
@@ -10737,7 +10774,14 @@ internal object QqBridge {
                         .distinct()
                         .joinToString("\n")
                     val shown = pretty.ifBlank { text ?: "位置共享" }
-                    return ElementInfo(ChatMessageType.ARK, "📍 " + shown)
+                    // 坐标用不可见分隔符附在文本尾部：UI 只显示分隔符前半段，点击时取后半段去开原生地图。
+                    val lat = runCatching { org.json.JSONObject(ext).optDouble("lat", Double.NaN) }
+                        .getOrDefault(Double.NaN)
+                    val lng = runCatching { org.json.JSONObject(ext).optDouble("lng", Double.NaN) }
+                        .getOrDefault(Double.NaN)
+                    val coords = if (lat.isNaN() || lng.isNaN()) "" else "$lat,$lng"
+                    val content = "📍 " + shown + if (coords.isBlank()) "" else "\u0000" + coords
+                    return ElementInfo(ChatMessageType.ARK, content)
                 }
 
                 ELEMENT_TYPE_TOFU_RECORD -> {

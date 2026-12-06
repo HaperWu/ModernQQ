@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 16:25（Asia/Shanghai）
+2026-12-06 17:03（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -332,6 +332,20 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
 
+### 17:03 位置气泡点击 → 打开宿主原生地图（QQMapActivity）
+
+- 需求：`点击位置卡片跳转到QQ原生地图`。
+- `QPublicFragmentActivity` + `com.tencent.mobileqq.location.ui.LocationShareFragment` / `LocationPickFragment` 实测**必崩**：
+  `java.lang.NullPointerException … at com.tencent.mobileqq.location.data.LocationRoom$b.hashCode`
+  （两个 Fragment 都依赖实时共享会话 `LocationRoom`，无法展示一条静态位置消息）。
+- 改为 `com.tencent.mobileqq.activity.QQMapActivity`：`QqBridge.openNativeLocationView(coords)` 传 `latitude/longitude/lat/lon/title`，
+  真机 `openNativeLocationView: lat=22.519842 lng=113.412624` → `topResumedActivity=com.tencent.mobileqq/.activity.QQMapActivity`，
+  地图定位到该坐标，FATAL 0。缺点：`QQMapActivity` 是选点页形态（标题「选择位置」+ 右上「发送」），不是纯展示页。
+- 坐标传递：解析 `ELEMENT_TYPE_SHARE_LOCATION` 时把 `"lat,lng"` 用 `\u0000` 附在气泡文本尾部；
+  `ChatDetailMaterial.kt` 的 `TextBubbleMaterial` 与 `ChatDetailMiuix.kt` 的 `TextBubbleMiuix` 只在显示时取分隔符前半段，
+  并在有坐标时给气泡加 `Modifier.clickable` 调 `QqBridge.openNativeLocationView(coords)`。
+- 探针全部删除：`locMsgProbe`、`probeAllLocationMessages()`、`probeElementTypeConstants()`、`QqUiHook.hookLocationProbe` 及其 `install()` / `hookActivityResume` 调用。
+- 仍开放：我们发出的位置消息在**原生 QQ 里仍显示「[该消息类型暂不支持查看]」**（`ELEMENT_TYPE_SHARE_LOCATION = 28` 是猜的，`MsgElement` 里没有任何元素类型常量）；原生入口其实是「+ → 位置 → ActionSheet」。
 ### 16:25 移除加号面板的「长按快捷方式可拖动排序」提示
 
 - `ChatAttachPanel.kt` 里四个面板实现（`ChatAttachPanelMaterial`、`ChatAttachPanelMiuix`、`ChatAttachPanelMiuixCardList`、`ChatAttachPanelMiuixGrid`）的提示行/提示卡整块删除，同时删掉私有 `AttachHintMaterial`（`git diff` 纯删除 123 行）。

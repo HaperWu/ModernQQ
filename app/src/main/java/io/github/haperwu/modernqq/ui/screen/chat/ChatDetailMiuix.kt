@@ -1280,6 +1280,14 @@ private fun TextBubbleMiuix(
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
         val context = androidx.compose.ui.platform.LocalContext.current
+        // 位置消息：坐标以 \u0000 分隔藏在文本尾部，点击气泡打开宿主原生地图。
+        val locationCoords = message.content.substringAfter('\u0000', "")
+        val displayText = message.content.substringBefore('\u0000')
+        val locationClick = if (locationCoords.isBlank()) null else Modifier.clickable {
+            runCatching {
+                io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationView(locationCoords)
+            }
+        }
         val uriHandler = remember(context) { openLinkHandler(context) }
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
@@ -1290,8 +1298,9 @@ private fun TextBubbleMiuix(
         var numberAction by remember { mutableStateOf<Pair<String, LinkSpanKind>?>(null) }
             Text(
                 // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
+                modifier = locationClick ?: Modifier,
                 text = linkifyContent(
-                    message.content,
+                    displayText,
                     if (message.isMe) content else colorScheme.primary,
                     // 自己的气泡是 primary 底，@ 用 onPrimary 之外的浅蓝才看得清。
                     mentionColor = if (message.isMe) {
