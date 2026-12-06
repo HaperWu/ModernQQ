@@ -7717,8 +7717,8 @@ internal object QqBridge {
     private val categoryNamesByUid = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** 读一次内核的「分组」：`BuddyListCategory{getCategoryId, getCategroyName, getBuddyUids}`。 */
-    private fun refreshBuddyCategories(service: Any) {
-        if (categoriesLoaded) return
+    private fun refreshBuddyCategories(service: Any, force: Boolean = false) {
+        if (categoriesLoaded && !force) return
         runCatching {
             val cl = hostClassLoader() ?: return
             val reqTypeClass = Class.forName("com.tencent.qqnt.kernel.nativeinterface.BuddyListReqType", false, cl)
@@ -15548,6 +15548,123 @@ internal object QqBridge {
      * - 非好友/旧通道失败：wrapper `IKernelBuddyService.setBuddyRemark(RemarkParams(uid, remark, null), cb)`；
      * 日志 manage: setFriendRemark attempt=... code=..
      */
+    /**
+     * 把好友移到指定 QQ 分组（内核 `IKernelBuddyService.setBuddyCategory(String uid, int categoryId, IOperateCallback)`）。
+     *
+     * 注意：这是**写宿主真实数据**的操作，和 QQ 原生「移动分组」等价。
+     */
+    /** QQ 旧版分组表：name -> byte id（`FriendListHandler.getFriendGroupList(true)`，元素 `com.tencent.mobileqq.data.Groups`）。 */
+    private fun legacyFriendGroups(): Map<String, Byte> {
+        val runtime = appRuntime() ?: return emptyMap()
+        val handler = runCatching {
+            runtime.javaClass.getMethod("getBusinessHandler", String::class.java)
+                .invoke(runtime, "com.tencent.mobileqq.app.FriendListHandler")
+        }.getOrNull() ?: return emptyMap()
+        val listMethod = handler.javaClass.methods.firstOrNull {
+            it.name == "getFriendGroupList" && it.parameterCount == 1
+        } ?: return emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        val groups = runCatching { listMethod.invoke(handler, true) as? List<*> }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, Byte>()
+        groups.filterNotNull().forEach { g ->
+            val name = runCatching { g.javaClass.getField("groupname").get(g) as? String }.getOrNull()
+            val id = runCatching { (g.javaClass.getField("groupid").get(g) as? Number)?.toByte() }.getOrNull()
+            if (!name.isNullOrBlank() && id != null) out[name] = id
+        }
+        return out
+    }
+
+    /**
+     * 把好友移到指定 QQ 分组（**旧版 servlet 通道**，和 QQ 原生「移动分组」一致）。
+     *
+     * 内核 `setBuddyCategory` 会回 code=0 但实际不搬人（`9999` 是虚拟「特别关心」），所以优先走这里。
+     */
+    private fun moveFriendToLegacyGroup(uid: String, groupName: String): Boolean {
+        val uin = runCatching { uinForUid(uid) }.getOrDefault(0L)
+        if (uin == 0L) {
+            Log.w(TAG, "moveFriendToGroup: no uin for $uid")
+            return false
+        }
+        val names = legacyFriendGroups()
+        val toId = names[groupName] ?: run {
+            Log.w(TAG, "moveFriendToGroup: target group '$groupName' not in legacy groups $names")
+            return false
+        }
+        val currentName = categoryNamesByUid[uid]
+        val fromId = currentName?.let { names[it] } ?: 0
+        val runtime = appRuntime() ?: return false
+        val handler = runCatching {
+            runtime.javaClass.getMethod("getBusinessHandler", String::class.java)
+                .invoke(runtime, "com.tencent.mobileqq.app.FriendListHandler")
+        }.getOrNull() ?: return false
+        val move = handler.javaClass.methods.firstOrNull {
+            it.name == "moveFriendToGroup" && it.parameterCount == 3
+        } ?: return false
+        return runCatching {
+            move.invoke(handler, uin.toString(), fromId, toId)
+            Log.i(TAG, "moveFriendToGroup: uin=$uin '$currentName'($fromId) -> '$groupName'($toId)")
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "moveFriendToGroup failed: ${e.message}")
+            false
+        }
+    }
+
+    fun setFriendGroup(uid: String, groupName: String): Boolean {
+        if (!isHost) return false
+        if (!ensureServices()) return false
+        val targetUid = uid.trim()
+        if (targetUid.isBlank() || groupName.isBlank()) return false
+        if (moveFriendToLegacyGroup(targetUid, groupName)) return true
+        // 回退：内核 setBuddyCategory（对真实分组 id 仍可能有效）。
+        val id = legacyFriendGroups()[groupName]?.toInt() ?: return false
+        return setFriendGroupByKernelId(targetUid, id)
+    }
+
+    private fun setFriendGroupByKernelId(uid: String, categoryId: Int): Boolean {
+        if (!isHost) return false
+        if (!ensureServices()) return false
+        val targetUid = uid.trim()
+        if (targetUid.isBlank()) return false
+        val service = nativeBuddyService() ?: run {
+            Log.w(TAG, "setFriendGroup: no buddy service")
+            return false
+        }
+        val method = service.javaClass.methods.firstOrNull {
+            it.name == "setBuddyCategory" && it.parameterCount == 3
+        } ?: run {
+            Log.w(TAG, "setFriendGroup: setBuddyCategory not found")
+            return false
+        }
+        val callbackClass = runCatching {
+            Class.forName("com.tencent.qqnt.kernel.nativeinterface.IOperateCallback", false, hostClassLoader())
+        }.getOrNull()
+        val callback = callbackClass?.let { cls ->
+            java.lang.reflect.Proxy.newProxyInstance(cls.classLoader, arrayOf(cls)) { _, m, args ->
+                if (m.name == "onResult") {
+                    val code = args?.getOrNull(0) as? Int
+                    Log.i(TAG, "setFriendGroup result: uid=$targetUid category=$categoryId " +
+                        "code=$code msg=${args?.getOrNull(1)}")
+                    if (code == 0) {
+                        // 成功后清掉分组缓存并重新拉一次，资料页/分组页才能看到新分组。
+                        categoryNamesByUid.clear()
+                        runCatching { refreshBuddyCategories(service, force = true) }
+                        refreshChatsSoon()
+                    }
+                }
+                null
+            }
+        }
+        return runCatching {
+            method.invoke(service, targetUid, categoryId, callback)
+            Log.i(TAG, "setFriendGroup: uid=$targetUid -> category=$categoryId invoked")
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "setFriendGroup failed: ${e.message}")
+            false
+        }
+    }
+
     fun setFriendRemark(uid: String, remark: String): Boolean {
         if (!isHost) return false
         if (!ensureServices()) return false
@@ -16644,6 +16761,10 @@ internal object QqBridge {
     }
 
     /** 待写入搜索框的关键词（打开原生搜索页后由 [QqUiHook] 在 onResume 里消费）。 */
+    @Volatile
+    private var groupMoveDiagDone = false
+
+
     @Volatile
     private var pendingSearchKeyword: String? = null
 
@@ -23372,6 +23493,9 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeAssociatedAccounts(): Boolean = QqBridge.openNativeAssociatedAccounts()
 
     override fun openNativeAddContact(keyword: String): Boolean = QqBridge.openNativeAddContact(keyword)
+
+    override fun setFriendGroup(uid: String, groupName: String): Boolean =
+        QqBridge.setFriendGroup(uid, groupName)
 
     override fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? =
         QqBridge.loadFriendGroups()

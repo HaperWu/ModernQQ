@@ -19,12 +19,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatMember
 import io.github.haperwu.modernqq.data.model.ContactDetail
+import io.github.haperwu.modernqq.data.model.TagGroup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.data.model.GroupMemberRole as ModelGroupMemberRole
 import io.github.haperwu.modernqq.data.model.DataLine
@@ -40,7 +44,6 @@ import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.screen.chat.GroupMemberRole
 import io.github.haperwu.modernqq.ui.screen.chat.canOperateMember
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -290,6 +293,40 @@ fun ContactDetailScreen(
         }
     }
     val onProfileRefresh: () -> Unit = { refreshTick += 1 }
+
+    // 「分组」行可编辑：拉宿主原生分组列表，选中后写回宿主（等价 QQ 原生移动分组）。
+    var friendGroups by remember { mutableStateOf<List<TagGroup>>(emptyList()) }
+    var showGroupPicker by remember { mutableStateOf(false) }
+    LaunchedEffect(remarkUid, showGroupPicker) {
+        if (!showGroupPicker && friendGroups.isNotEmpty()) return@LaunchedEffect
+        friendGroups = withContext(Dispatchers.IO) {
+            AppDataSources.hostPageSource?.loadFriendGroups().orEmpty()
+        }
+    }
+    val onPickGroup: (TagGroup) -> Unit = { group ->
+        showGroupPicker = false
+        val uid = remarkUid
+        if (uid.isBlank()) {
+            Toast.makeText(context, context.getString(R.string.contact_group_failed), Toast.LENGTH_SHORT).show()
+        } else {
+            val ok = AppDataSources.hostPageSource?.setFriendGroup(uid, group.name) == true
+            Toast.makeText(
+                context,
+                context.getString(if (ok) R.string.contact_group_success else R.string.contact_group_failed),
+                Toast.LENGTH_SHORT,
+            ).show()
+            if (ok) {
+                // 内核返回成功后再拉一次分组缓存，页面上的「分组」才会变成新值。
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        AppDataSources.contactSource?.loadContacts()
+                    }
+                    onProfileRefresh()
+                }
+            }
+        }
+    }
+
     // 仅「聊天头像入口且资料还没拿到」时显示局部 loading/失败态；拿到后（甚至刷新中）继续显示旧数据。
     val showProfilePlaceholders = isChatProfile && profile == null
     val profileLoading = showProfilePlaceholders && loading
@@ -318,6 +355,11 @@ fun ContactDetailScreen(
             deleteFriendChatId = deleteFriendChatId,
             deleteFriendUid = remarkUid,
             onDeleteFriendSuccess = onDeleteFriendSuccess,
+            onEditGroup = { showGroupPicker = true },
+            groups = friendGroups,
+            showGroupPicker = showGroupPicker,
+            onDismissGroupPicker = { showGroupPicker = false },
+            onPickGroup = onPickGroup,
         )
 
         UiMode.Miuix -> ContactDetailMiuix(
@@ -342,6 +384,11 @@ fun ContactDetailScreen(
             deleteFriendChatId = deleteFriendChatId,
             deleteFriendUid = remarkUid,
             onDeleteFriendSuccess = onDeleteFriendSuccess,
+            onEditGroup = { showGroupPicker = true },
+            groups = friendGroups,
+            showGroupPicker = showGroupPicker,
+            onDismissGroupPicker = { showGroupPicker = false },
+            onPickGroup = onPickGroup,
         )
     }
 }
