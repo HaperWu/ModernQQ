@@ -382,6 +382,10 @@
     <string name="attach_panel_record_video">录像</string>
     <string name="attach_panel_files">文件</string>
     <string name="attach_panel_contacts">名片</string>
+    <string name="chat_contact_card_pick">选择联系人</string>
+    <string name="chat_contact_card_loading">正在读取好友…</string>
+    <string name="chat_contact_card_empty">没有可选的好友</string>
+
     <string name="attach_panel_voice_call">语音通话</string>
     <string name="attach_panel_video_call">视频通话</string>
     <string name="attach_panel_screen_share">分享屏幕</string>

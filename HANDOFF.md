@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 14:05（Asia/Shanghai）
+2026-12-06 15:05（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,22 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 15:05 加号面板：长按拖动排序（两套 UI） + 「名片」真正能发
+
+- **长按拖动排序**：新增 `ui/screen/chat/AttachOrder.kt`
+  - `AttachOrder.load/save`：顺序按枚举名存 SharedPreferences `modernqq_attach_order`，读到未知项忽略、新版本新增的动作自动补到末尾。
+  - `rememberAttachOrder()` → `Pair<List<ChatAttachAction>, (Int, Int) -> Unit>`，移动即落盘。
+  - `Modifier.attachReorder(index, columns, total, cellWidthPx, cellHeightPx, onDraggingChange, onMove)`（**必须 `@Composable`**，内部用了 `rememberUpdatedState`）：`detectDragGesturesAfterLongPress`，把拖动位移换算成「跨了几格」（水平 ÷ 单格宽、竖直 ÷ 单格高），落到目标下标就调用 move 并清零位移。
+  - Material：`ChatAttachPanelMaterial` 改成 `attachOrder.chunked(4)`，外层 `BoxWithConstraints` 用 `cellWidthPx = (constraints.maxWidth - 14.dp*3)/4`、`cellHeightPx = MaterialAttachCellHeight(96.dp)`；拖动中的项 `alpha(0.55f)`。
+  - Miuix：`ChatAttachPanelMiuix` 的 `pages` 改成 `attachOrder.chunked(MiuixAttachPageSize=6)`，同样 `BoxWithConstraints`（`columns = 2`、`MiuixAttachCellHeight = 64.dp`）。
+  - 两个必踩坑：① `BoxWithConstraints` 的内容是 **BoxScope，不会纵向堆叠**——三排会互相重叠、只看到最后一排，必须在里面再包一层 `Column`；② 网格项必须 `key(action) { … }`（`androidx.compose.runtime.key`），否则列表重排后节点按位置复用，拖动手势在中途被重建，`idx` 一直停在原值、`target` 在 0/1 之间反复跳而不落地。
+- **名片**（`User said (m09065): "修复发送名片功能"`）：
+  - `AppDataSources` 的聊天接口新增 `fun sendContactCard(chatId, contactUid, name): Boolean = false`；`QqBridge.sendContactCard` 构造 QQ 名片 Ark（`app=com.tencent.structmsg`、`view=news`，`meta.news.jumpUrl = mqqapi://card/show_pslcard?...&uin=<uin>&card_type=person&source=sharecard`），`ELEMENT_TYPE_ARK = 10`，走和文本相同的 `sendElements`。
+  - **ArkElement 在 9.2.55 上是不可变对象**：`methods` 只有 `getBytesData/getLinkInfo/getSubElementType`，构造函数只有 `(String bytesData, LinkInfo, Integer)` —— 没有 `setBytesData(byte[])`（会 `NoSuchMethodException`），必须用这个三参构造，`LinkInfo` 传 null、subElementType 传 0。
+  - UI：新增 `ui/screen/chat/ContactCardPicker.kt`（Material `AlertDialog` / Miuix `GlassDialog`），按首字母分组显示（`groupBy { letterLabel(contact.letter) }.toSortedMap()`，非 A-Z 归 `#`），每行 `ChatAvatar(name, seed, 36.dp, rememberContactAvatarPath(id, avatarPath))` + 名字，和联系人列表样式一致。
+  - 坑：不要在弹层里「先显示 loading 再异步填数据」——Miuix `GlassDialog` 的内容不会随外部 state 刷新，会一直停在「正在读取好友…」。改成**先把好友读出来再 `visible = true`**（`openContactCardPicker()`）。
+  - 真机：`sendContactCard: chat=tim_2_961114239 uid=… uin=2909828061` → `sendElements(...) result=0`，会话里出现蓝色「推荐联系人」卡片（title=好友名、desc=`[推荐联系人]<名字>`），FATAL 0。
 
 ### 14:05 附件面板：移除「收藏 / 腾讯文档 / 收钱」，新增「转账」
 

@@ -1033,6 +1033,21 @@ private fun ChatDetailContent(
         }
     }
 
+    // 「名片」：先选好友，再把 TA 的名片（Ark）发到当前会话。
+    var contactCardPickerVisible by remember { mutableStateOf(false) }
+    var contactCardCandidates by remember { mutableStateOf<List<io.github.haperwu.modernqq.data.model.ContactItem>?>(null) }
+    /** 打开名片选择弹层：先把好友列表读出来再显示，避免弹层里先闪一帧「正在读取」。 */
+    fun openContactCardPicker() {
+        scope.launch {
+            if (contactCardCandidates == null) {
+                contactCardCandidates = withContext(Dispatchers.IO) {
+                    AppDataSources.contactSource?.loadContacts()
+                }.orEmpty()
+            }
+            contactCardPickerVisible = true
+        }
+    }
+
     val onAttachAction: (ChatAttachAction) -> Unit = { action ->
         when (action) {
             ChatAttachAction.Photo -> photoPickerLauncher.launch(
@@ -1067,6 +1082,7 @@ private fun ChatDetailContent(
                     ).show()
                 }
             }
+            ChatAttachAction.Contact -> openContactCardPicker()
             else -> android.widget.Toast.makeText(
                 context,
                 context.getString(R.string.feature_coming_soon),
@@ -1650,6 +1666,43 @@ private fun ChatDetailContent(
             imeController = imeController,
         )
         }
+
+        ContactCardPicker(
+            show = contactCardPickerVisible,
+            contacts = contactCardCandidates,
+            onDismiss = { contactCardPickerVisible = false },
+            onPick = { contact ->
+                contactCardPickerVisible = false
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.sendContactCard(
+                            chatId = chat.id,
+                            contactUid = contact.id.removePrefix("tim_friend_"),
+                            name = contact.name,
+                        ) ?: false
+                    }
+                    if (ok) {
+                        delay(300)
+                        val reloaded = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource?.loadMessages(chat.id)
+                        }
+                        if (reloaded != null) {
+                            baseMessages = reloaded
+                            localMessages = emptyList()
+                        }
+                        withContext(Dispatchers.IO) {
+                            io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
+                        }
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_attach_send_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+        )
         }
     }
 }

@@ -8,6 +8,7 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.material.trackPressPosition
 import io.github.haperwu.modernqq.ui.component.material.OffsetAnchoredExpressiveMenu
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -163,6 +165,11 @@ internal fun ChatAttachPanelMaterial(
     // 相机单击：弹出「拍照 / 录像」气泡菜单（锚点=点击位置），不直接拉起相机。
     var cameraMenuVisible by remember { mutableStateOf(false) }
     var cameraMenuOffset by remember { mutableStateOf(IntOffset.Zero) }
+    // 长按拖动排序：顺序持久化在 AttachOrder 里，两套 UI 共用。
+    val (attachOrder, moveAttach) = rememberAttachOrder()
+    var draggingAction by remember { mutableStateOf<ChatAttachAction?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val cellHeightPx = with(density) { MaterialAttachCellHeight.toPx() }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -175,13 +182,19 @@ internal fun ChatAttachPanelMaterial(
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 22.dp),
         ) {
-            ChatAttachRows.forEachIndexed { index, rowActions ->
+            androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gapPx = with(density) { 14.dp.toPx() }
+                val cellWidthPx = (constraints.maxWidth - gapPx * 3f) / 4f
+                Column {
+                attachOrder.chunked(4).forEachIndexed { index, rowActions ->
                 if (index > 0) Spacer(Modifier.height(24.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    rowActions.forEach { action ->
+                    rowActions.forEachIndexed { column, action ->
+                        val flatIndex = index * 4 + column
+                        androidx.compose.runtime.key(action) {
                         Box(modifier = Modifier.weight(1f)) {
                             AttachItemMaterial(
                                 action = action,
@@ -194,6 +207,17 @@ internal fun ChatAttachPanelMaterial(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .attachReorder(
+                                        index = flatIndex,
+                                        columns = 4,
+                                        total = attachOrder.size,
+                                        cellWidthPx = cellWidthPx,
+                                        cellHeightPx = cellHeightPx,
+                                        onDraggingChange = { dragging ->
+                                            draggingAction = if (dragging) action else null
+                                        },
+                                        onMove = moveAttach,
+                                    )
                                     .then(
                                         if (action == ChatAttachAction.Camera) {
                                             Modifier.trackPressPosition { offset ->
@@ -205,7 +229,8 @@ internal fun ChatAttachPanelMaterial(
                                         } else {
                                             Modifier
                                         },
-                                    ),
+                                    )
+                                    .alpha(if (draggingAction == action) 0.55f else 1f),
                             )
                             if (action == ChatAttachAction.Camera && cameraMenuVisible) {
                                 CameraMenuMaterial(
@@ -218,7 +243,10 @@ internal fun ChatAttachPanelMaterial(
                                 )
                             }
                         }
+                        }
                     }
+                }
+                }
                 }
             }
             if (hintVisible) {
@@ -345,8 +373,13 @@ internal fun ChatAttachPanelMiuix(
     // 相机项是点击触发（没有长按点）：用项中心点的 1x1 morph 锚点，
     // 菜单从中心点展开/收缩，不会扫过整个控件矩形。
     val cameraAnchor = rememberGlassPopupAnchor()
+    // 长按拖动排序：顺序与 Material 面板共用（AttachOrder），分页按新顺序重新切分。
+    val (attachOrder, moveAttach) = rememberAttachOrder()
+    var draggingAction by remember { mutableStateOf<ChatAttachAction?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val attachCellHeightPx = with(density) { MiuixAttachCellHeight.toPx() }
     // 每页最多 3 行 × 2 列 = 6 项，左右滑动切换页面；底栏用 Miuix TabRow。
-    val pages = ChatAttachAction.entries.chunked(MiuixAttachPageSize)
+    val pages = attachOrder.chunked(MiuixAttachPageSize)
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
     val pageTitles = listOf(
@@ -370,16 +403,35 @@ internal fun ChatAttachPanelMiuix(
                 .height(MiuixAttachPagerHeight),
         ) { pageIndex ->
             Column(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.foundation.layout.BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                val gapPx = with(density) { 10.dp.toPx() }
+                val cellWidthPx = (constraints.maxWidth - gapPx) / 2f
+                Column {
                 pages[pageIndex].chunked(2).forEachIndexed { rowIndex, pair ->
                     if (rowIndex > 0) Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        pair.forEach { action ->
+                        pair.forEachIndexed { column, action ->
+                            androidx.compose.runtime.key(action) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f),
+                                    .weight(1f)
+                                    .attachReorder(
+                                        index = pageIndex * MiuixAttachPageSize + rowIndex * 2 + column,
+                                        columns = 2,
+                                        total = attachOrder.size,
+                                        cellWidthPx = cellWidthPx,
+                                        cellHeightPx = attachCellHeightPx,
+                                        onDraggingChange = { dragging ->
+                                            draggingAction = if (dragging) action else null
+                                        },
+                                        onMove = moveAttach,
+                                    )
+                                    .alpha(if (draggingAction == action) 0.55f else 1f),
                             ) {
                                 if (action == ChatAttachAction.Camera) {
                                     // 相机项中心点 1dp 透明锚点：从中心展开/收缩，不扫过整项。
@@ -416,8 +468,11 @@ internal fun ChatAttachPanelMiuix(
                                     )
                                 }
                             }
+                            }
                         }
                     }
+                }
+                }
                 }
             }
         }
@@ -503,6 +558,10 @@ internal fun ChatAttachPanelMiuix(
 
 /** Miuix 附加菜单：每页最多 3 行 × 2 列。 */
 private const val MiuixAttachPageSize = 6
+
+/** 附件网格单格高度（含图标与标题），长按拖动的「一行」判定用。 */
+private val MiuixAttachCellHeight = 64.dp
+private val MaterialAttachCellHeight = 96.dp
 
 /** 3 行胶囊卡片（每行 58dp）+ 2 个 8dp 行距。 */
 private val MiuixAttachPagerHeight = 58.dp * 3 + 8.dp * 2
