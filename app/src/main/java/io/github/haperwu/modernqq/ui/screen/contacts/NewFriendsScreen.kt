@@ -17,6 +17,8 @@ import io.github.haperwu.modernqq.data.model.FriendRequestState
 import io.github.haperwu.modernqq.data.repository.ContentRepository
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.LocalUiMode
+import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.UiMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -98,11 +100,32 @@ fun NewFriendsScreen() {
         }
     }
 
+    // 「添加好友」：宿主里直接开原生找人/找群页（带 QQ 的搜索与推荐），
+    // 独立 App 或宿主失败时回落到我们自己的 AddFriend 页。
+    val navigator = LocalNavigator.current
+    val onAddFriend: () -> Unit = {
+        val opened = AppDataSources.hostPageSource?.openNativeAddContact() == true
+        if (!opened) navigator.push(Route.AddFriend)
+    }
+
+    // 点某条申请 → 打开对方资料（能拿到 uid 就按 uid，否则按 uin）。
+    val onOpenRequest: (FriendRequest) -> Unit = { request ->
+        navigator.push(
+            Route.ContactDetail(
+                contactId = "",
+                uid = request.uid,
+                uin = request.uin,
+            ),
+        )
+    }
+
     when (LocalUiMode.current) {
         UiMode.Material -> NewFriendsMaterial(
             requests = requests,
             loading = loading,
             loadFailed = loadFailed,
+            onAddFriend = onAddFriend,
+            onClickRequest = onOpenRequest,
             onRetry = { refreshTick += 1 },
             onAccept = { onRespond(it, true) },
             onReject = { onRespond(it, false) },
@@ -112,6 +135,8 @@ fun NewFriendsScreen() {
             requests = requests,
             loading = loading,
             loadFailed = loadFailed,
+            onAddFriend = onAddFriend,
+            onClickRequest = onOpenRequest,
             onRetry = { refreshTick += 1 },
             onAccept = { onRespond(it, true) },
             onReject = { onRespond(it, false) },

@@ -1,6 +1,7 @@
 package io.github.haperwu.modernqq.ui.screen.contacts
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -300,55 +301,6 @@ internal fun ContactDetailMaterial(
                         },
                     )
                 )
-            }
-            item(key = "tags") {
-                TonalCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Label,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.contact_tags),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        if (isProfileLoading || isProfileLoadFailed) {
-                            Text(
-                                text = if (isProfileLoading) loadingText else profileFailedText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else if (detail.tags.isEmpty()) {
-                            Text(
-                                text = notSet,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Row(
-                                modifier = Modifier.horizontalScroll(tagChipScrollState),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                detail.tags.forEach { tag ->
-                                    SuggestionChip(
-                                        onClick = showComingSoon,
-                                        label = { Text(text = tag) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
             if (isFriend && !isSelfProfile && !isGroupMemberProfile && !isProfileLoading && !isProfileLoadFailed) item(key = "danger") {
                 TonalCard(

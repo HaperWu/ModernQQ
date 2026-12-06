@@ -1,7 +1,9 @@
 package io.github.haperwu.modernqq.ui.screen.contacts
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,13 +56,12 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
  * 新建标签入口 + 标签卡片（名称、人数、FlowRow 换行成员 chip）。
  */
 @Composable
-fun TagsMaterial(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
-    }
-    val tags = ContentRepository.tags
+fun TagsMaterial(
+    tags: List<TagGroup>,
+    onBack: () -> Unit,
+    onTagClick: (TagGroup) -> Unit,
+    onTagLongClick: (TagGroup) -> Unit,
+) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
     ExpressiveScaffold(
@@ -94,7 +95,7 @@ fun TagsMaterial(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(13.dp),
         ) {
             Spacer(Modifier.height(4.dp))
-            TagsNewEntryMaterial(onClick = showComingSoon)
+            // 分组由 QQ 维护，不提供「新建」入口。
             if (tags.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -109,7 +110,11 @@ fun TagsMaterial(onBack: () -> Unit) {
                 }
             } else {
                 tags.forEach { tag ->
-                    TagCardMaterial(tag = tag, onClick = showComingSoon)
+                    TagCardMaterial(
+                        tag = tag,
+                        onClick = { onTagClick(tag) },
+                        onLongClick = { onTagLongClick(tag) },
+                    )
                 }
             }
             Spacer(
@@ -150,11 +155,14 @@ private fun TagsNewEntryMaterial(onClick: () -> Unit) {
 private fun TagCardMaterial(
     tag: TagGroup,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    // TonalCard 只有 onClick；长按用 combinedClickable 包一层。
     TonalCard(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -4069,6 +4069,137 @@ internal object QqBridge {
      * 频道名：优先走 QQ 侧的频道服务（`IGPSService.getGuildInfo` 带资料），
      * 拿不到再退回内核里可能存在的 `getGuildService().getGuildInfoFromCache`。
      */
+    /**
+     * 我加入的频道列表。
+     *
+     * 宿主走 `com.tencent.mobileqq.guild.util.bf.f()` 拿到 `IGPSService`（实现类是
+     * `com.tencent.mobileqq.qqguildsdk.api.impl.GPSServiceImpl`），其 `getGuildList(): List`
+     * 就是「我加入的频道」；每个元素是 `IGProGuildInfo`，用 getter 反射取 id / 名称 / 人数 / 头像。
+     */
+    /** 「我的关联QQ账号」伪会话：用第一个已绑定子账号的头像（拿不到就返回 null，UI 回落到图标）。 */
+    private fun associatedAccountAvatarPath(): String? = runCatching {
+        val api = qrouteApiClass("com.tencent.mobileqq.subaccount.api.ISubAccountApi")?.first ?: return null
+        val list = api.javaClass.methods
+            .firstOrNull { it.name == "getAllSubAccountInfo" && it.parameterCount == 0 }
+            ?.let { it.invoke(api) } as? Collection<*> ?: return null
+        val first = list.firstOrNull() ?: return null
+        val uin = listOf("getSubUin", "getUin", "getSubuin").firstNotNullOfOrNull { name ->
+            (invokeGetter(first, name) as? Number)?.toLong()
+        } ?: first.javaClass.declaredFields.firstNotNullOfOrNull { f ->
+            runCatching { f.isAccessible = true }.getOrNull()
+            (runCatching { f.get(first) }.getOrNull() as? Number)?.toLong()
+        } ?: return null
+        if (uin <= 0L) return null
+        kernelAvatarPathByUin(uin)
+    }.getOrNull()
+
+    /** 频道头像：guildId → 本地缓存路径。 */
+    private val guildAvatarPaths = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 取频道头像的 CDN 地址（`IGPSService.getGuildAvatarUrl(guildId, size)`）。 */
+    private fun guildAvatarUrl(guildId: String): String? = runCatching {
+        val gps = Class.forName("com.tencent.mobileqq.guild.util.bf", false, hostClassLoader())
+            .getMethod("f").invoke(null) ?: return null
+        val m = gps.javaClass.methods
+            .firstOrNull { it.name == "getGuildAvatarUrl" && it.parameterCount == 2 } ?: return null
+        (m.invoke(gps, guildId, 100) as? String)?.takeIf { it.startsWith("http") }
+    }.getOrNull()
+
+    /**
+     * 频道头像本地文件。
+     *
+     * @param blocking true 时同步下载（调用方必须在 IO 线程，如 MyGuilds 页）；false 时命中缓存才返回，
+     *   否则起后台线程下载并在完成后 refreshChatsSoon() 回填。
+     */
+    private fun guildAvatarFile(guildId: String, blocking: Boolean): String? {
+        if (guildId.isBlank()) return null
+        guildAvatarPaths[guildId]?.let { path ->
+            val f = java.io.File(path)
+            if (f.isFile && f.length() > 0L) return path
+        }
+        val ctx = hostContext() ?: return null
+        val url = guildAvatarUrl(guildId) ?: return null
+        val target = java.io.File(cacheDirForImages(ctx), "guild_${guildId.filter { it.isLetterOrDigit() }}.${extForUrl(url)}")
+            .apply { parentFile?.mkdirs() }
+        if (target.isFile && target.length() > 0L) {
+            guildAvatarPaths[guildId] = target.absolutePath
+            return target.absolutePath
+        }
+        val download = {
+            runCatching {
+                val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 20_000
+                connection.instanceFollowRedirects = true
+                connection.inputStream.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                connection.disconnect()
+                if (target.length() > 0L) {
+                    guildAvatarPaths[guildId] = target.absolutePath
+                    Log.i(TAG, "guild avatar cached: $guildId -> ${target.length()}B")
+                }
+            }.onFailure { Log.w(TAG, "guild avatar download failed: $guildId ${it.javaClass.simpleName} ${it.message}") }
+        }
+        if (blocking) {
+            download()
+            return guildAvatarPaths[guildId]
+        }
+        Thread {
+            download()
+            if (guildAvatarPaths.containsKey(guildId)) refreshChatsSoon()
+        }.start()
+        return null
+    }
+
+    fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? {
+        if (!isHost) return null
+        val gps = runCatching {
+            val cls = Class.forName("com.tencent.mobileqq.guild.util.bf", false, hostClassLoader())
+            cls.getMethod("f").invoke(null)
+        }.getOrNull() ?: return null
+        val raw = runCatching {
+            gps.javaClass.methods.firstOrNull { it.name == "getGuildList" && it.parameterCount == 0 }
+                ?.invoke(gps)
+        }.getOrNull() as? Collection<*> ?: return null
+        val items = raw.mapNotNull { info ->
+            info ?: return@mapNotNull null
+            // 实体是 com.tencent.mobileqq.qqguildsdk.data.GProGuildInfo：
+            // getGuildID():String、getGuildName():String、成员数取 getMemberNum/getMemberMaxNum。
+            val id = (invokeGetter(info, "getGuildID") ?: invokeGetter(info, "getGuildId"))
+                ?.toString()?.takeIf { it.isNotBlank() && it != "0" } ?: return@mapNotNull null
+            val name = (invokeGetter(info, "getGuildName") as? String)?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            // 注意：getMemberMaxNum() 是频道人数上限（150000/500000），不是当前成员数；
+            // 当前成员数从 getMemberNum() 或嵌套的 getGuild/getInnerGuildInfo 上取，取不到就 0（UI 不显示）。
+            val count = guildMemberCountOf(info)
+            val avatarPath = guildAvatarFile(id, blocking = true)
+            io.github.haperwu.modernqq.data.model.GuildItem(
+                id = id,
+                name = name,
+                memberCount = count,
+                avatarUrl = avatarPath,
+            )
+        }
+        Log.i(TAG, "loadJoinedGuilds: raw=${raw.size} mapped=${items.size}")
+        return items
+    }
+    /** GProGuildInfo 上的当前成员数（外层取不到就进 getGuild / getInnerGuildInfo 里取）。 */
+    private fun guildMemberCountOf(info: Any): Int {
+        listOf("getMemberNum", "getMemberCount", "getGuildMemberNum").forEach { name ->
+            val v = invokeGetter(info, name)?.toString()?.toIntOrNull()
+            if (v != null && v > 0) return v
+        }
+        listOf("getGuild", "getInnerGuildInfo").forEach { name ->
+            val nested = invokeGetter(info, name) ?: return@forEach
+            listOf("getMemberNum", "getMemberCount", "getGuildMemberNum").forEach { inner ->
+                val v = invokeGetter(nested, inner)?.toString()?.toIntOrNull()
+                if (v != null && v > 0) return v
+            }
+        }
+        return 0
+    }
+
     private fun guildNameOf(peerUid: String): String? {
         val guildId = peerUid.toLongOrNull() ?: return null
         if (guildId <= 0L) return null
@@ -4233,6 +4364,11 @@ internal object QqBridge {
         // 群头像：缓存命中直接填；未命中则后台下载（loadRecentChats 不阻塞），完成后 refreshChatsSoon 回填。
         val avatarPath = if (isTroopAssistant || dataLineKind != 0) {
             null // 群助手/设备会话用固定图标（UI 渲染）
+        } else if (isGuild) {
+            // 频道头像：CDN 地址来自 IGPSService.getGuildAvatarUrl，缓存到本地后回填。
+            guildAvatarFile(peerUid, blocking = false)
+        } else if (isAssociatedAccount) {
+            associatedAccountAvatarPath()
         } else if (isGroup) {
             scheduleGroupAvatarDownload(meta, meta.groupCode)
         } else {
@@ -4255,6 +4391,7 @@ internal object QqBridge {
             avatarPath = avatarPath,
             // 这两个是宿主内部的伪会话，没有头像文件，用内置图标顶替首字。
             avatarIcon = when {
+                avatarPath != null -> null
                 isGuild -> "guild"
                 isAssociatedAccount -> "associated"
                 else -> null
@@ -7570,8 +7707,77 @@ internal object QqBridge {
         if (uin != 0L) ((uin xor (uin ushr 32)).toInt() and 0x7fffffff) else fallback
 
     /** 读取真实好友列表（阻塞，IO 线程调用）。 */
+    @Volatile
+    private var groupDiagDone = false
+
+    /** 内核分组缓存（uid → 分组名），loadContacts 时顺手刷新。 */
+    @Volatile
+    private var categoriesLoaded = false
+    private val buddyCategories = java.util.concurrent.CopyOnWriteArrayList<Any>()
+    private val categoryNamesByUid = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 读一次内核的「分组」：`BuddyListCategory{getCategoryId, getCategroyName, getBuddyUids}`。 */
+    private fun refreshBuddyCategories(service: Any) {
+        if (categoriesLoaded) return
+        runCatching {
+            val cl = hostClassLoader() ?: return
+            val reqTypeClass = Class.forName("com.tencent.qqnt.kernel.nativeinterface.BuddyListReqType", false, cl)
+            val reqType = reqTypeClass.enumConstants?.firstOrNull { (it as? Enum<*>)?.name == "KNOMAL" } ?: return
+            val list = service.javaClass
+                .getMethod("getBuddyListFromCache", String::class.java, reqTypeClass)
+                .invoke(service, "", reqType) as? List<*> ?: return
+            buddyCategories.clear()
+            list.filterNotNull().forEach { cat -> buddyCategories.add(cat) }
+            list.filterNotNull().forEach { cat ->
+                val name = (invokeGetter(cat, "getCategroyName") as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+                @Suppress("UNCHECKED_CAST")
+                val uids = invokeGetter(cat, "getBuddyUids") as? List<String> ?: return@forEach
+                uids.forEach { uid -> if (uid.isNotBlank()) categoryNamesByUid[uid] = name }
+            }
+            categoriesLoaded = true
+            Log.i(TAG, "buddy categories: ${buddyCategories.size}")
+        }.onFailure { Log.w(TAG, "refreshBuddyCategories failed ${it.message}") }
+    }
+
+    /** 某个好友所属的分组名（QQ 原生分组，通常只有一个）。 */
+    fun groupNamesForUid(uid: String): List<String> =
+        categoryNamesByUid[uid]?.let { listOf(it) } ?: emptyList()
+
+    /** 「分组」页数据：QQ 原生分组 + 成员昵称（宿主不可用时返回 null）。 */
+    fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? {
+        if (!isHost) return null
+        val service = buddyService ?: return null
+        refreshBuddyCategories(service)
+        if (buddyCategories.isEmpty()) return null
+        val allUids = categoryNamesByUid.keys.toList()
+        val nickMap = runCatching {
+            service.javaClass.getMethod("getBuddyNick", ArrayList::class.java)
+                .invoke(service, ArrayList(allUids)) as? Map<*, *>
+        }.getOrNull()
+        val remarkMap = runCatching {
+            service.javaClass.getMethod("getBuddyRemark", ArrayList::class.java)
+                .invoke(service, ArrayList(allUids)) as? Map<*, *>
+        }.getOrNull()
+        return buddyCategories.mapNotNull { cat ->
+            val name = (invokeGetter(cat, "getCategroyName") as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = when (val raw = invokeGetter(cat, "getCategoryId")) {
+                is Number -> raw.toInt().toString()
+                else -> name
+            }
+            @Suppress("UNCHECKED_CAST")
+            val uids = invokeGetter(cat, "getBuddyUids") as? List<String> ?: emptyList()
+            val members = uids.map { uid ->
+                (remarkMap?.get(uid) as? String)?.takeIf { it.isNotBlank() }
+                    ?: (nickMap?.get(uid) as? String)?.takeIf { it.isNotBlank() }
+                    ?: "好友"
+            }
+            io.github.haperwu.modernqq.data.model.TagGroup(id = id, name = name, memberNames = members)
+        }
+    }
+
     fun loadContacts(): List<ContactItem>? {
         if (!isHost) return null
+
         if (!ensureServices()) return null
         var service = buddyService
         if (service == null) {
@@ -7600,6 +7806,7 @@ internal object QqBridge {
             val categories = service.javaClass
                 .getMethod("getBuddyListFromCache", String::class.java, reqTypeClass)
                 .invoke(service, "", reqType) as? List<Any?> ?: return null
+            refreshBuddyCategories(service)
             val uids = LinkedHashSet<String>()
             categories.forEach { category ->
                 @Suppress("UNCHECKED_CAST")
@@ -7717,7 +7924,8 @@ internal object QqBridge {
             phone = phone.orEmpty(),
             email = email.orEmpty(),
             region = "",
-            tags = emptyList(),
+            // 「分组」用 QQ 原生分组名（内核 BuddyListCategory），没有就留空。
+            tags = groupNamesForUid(uid),
             chatId = chatId,
         )
     }
@@ -16223,6 +16431,43 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 打开宿主「频道」主界面（联系人页快捷入口用）。
+     *
+     * 频道主界面在动态插件里，manifest 没有 Activity；先尝试 `IGuildMainFrameApi` 上
+     * 各种「进频道主页 / 频道 tab」的方法（方法名随版本变，逐个试并打日志），
+     * 都不行就退回到已知频道 `580418224080898225` 的会话页（至少落在频道功能里）。
+     */
+    fun openNativeGuildHome(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity: android.content.Context = lastResumedActivity.get() ?: context
+        val launched = runCatching {
+            val api = qrouteApiClass(
+                "com.tencent.mobileqq.guild.mainframe.api.IGuildMainFrameApi",
+            )?.first ?: return@runCatching false
+            // 实测 QQ 9.2.55：`newGuildMainFrame(FrameFragment)` 拿不到 FrameFragment；
+            // 真正可用的是 `gotoGuildTab(Context, int tabIndex, Bundle)` —— 直接把主框架切到「频道」tab。
+            // QQ 底部 tab 顺序：0 消息 / 1 频道 / 2 联系人 / 3 动态。
+            val gotoGuildTab = api.javaClass.methods.firstOrNull {
+                it.name == "gotoGuildTab" && it.parameterCount == 3
+            }
+            if (gotoGuildTab != null) {
+                val result = runCatching {
+                    gotoGuildTab.invoke(api, activity, 1, android.os.Bundle())
+                }
+                Log.i(TAG, "openNativeGuildHome: gotoGuildTab(1) -> " +
+                    (result.exceptionOrNull()?.javaClass?.simpleName ?: "ok"))
+                if (result.isSuccess) return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+        if (launched) return true
+        Log.i(TAG, "openNativeGuildHome: api route unavailable, fallback to guild conversation")
+        return openNativeGuild("580418224080898225")
+    }
+
     /** 打开宿主「我的关联QQ账号」页。 */
     fun openNativeAssociatedAccounts(): Boolean {
         if (!isHost) return false
@@ -16247,6 +16492,56 @@ internal object QqBridge {
             true
         }.getOrElse { e ->
             Log.w(TAG, "openNativeAssociatedAccounts: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * 打开宿主原生的「服务」页（我的 → 服务 的格子）。
+     *
+     * QQ 9.2.55 里这些服务大多是插件/网页形态，没有稳定可直开的 Activity，
+     * 所以统一走 QQ 自己的内嵌浏览器 `com.tencent.mobileqq.activity.QQBrowserActivity`
+     * （仍在 QQ 原生界面里，带 QQ 的登录态），钱包则直接进原生钱包页。
+     */
+    fun openNativeService(icon: String): Boolean {
+        if (!isHost) return false
+        if (icon == "wallet") return openNativeWallet()
+        val url = when (icon) {
+            "vip" -> "https://vip.qq.com/"
+            "game" -> "https://game.qq.com/"
+            "mail" -> "https://mail.qq.com/"
+            "recharge" -> "https://chong.qq.com/"
+            "movie" -> "https://maoyan.com/"
+            "travel" -> "https://touch.qunar.com/"
+            "bill" -> "https://pay.qq.com/"
+            "doc" -> "https://docs.qq.com/"
+            "meeting" -> "https://meeting.tencent.com/"
+            "cloud" -> "https://www.weiyun.com/"
+            "more" -> "https://kf.qq.com/"
+            else -> return false
+        }
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    context.packageName,
+                    "com.tencent.mobileqq.activity.QQBrowserActivity",
+                )
+                putExtra("url", url)
+            }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeService: icon=$icon url=$url via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeService: icon=$icon failed ${e.javaClass.simpleName} ${e.message}")
             false
         }
     }
@@ -22908,6 +23203,17 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeAssociatedAccounts(): Boolean = QqBridge.openNativeAssociatedAccounts()
 
     override fun openNativeAddContact(): Boolean = QqBridge.openNativeAddContact()
+
+    override fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? =
+        QqBridge.loadFriendGroups()
+
+    override fun openNativeService(icon: String): Boolean = QqBridge.openNativeService(icon)
+
+    override fun openNativeGuildHome(): Boolean = QqBridge.openNativeGuildHome()
+
+    override fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? =
+        QqBridge.loadJoinedGuilds()
+
 }
 
 internal class QqMyFilesSource : MyFilesSource {

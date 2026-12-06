@@ -1,4 +1,4 @@
-- [ ] **原生界面模式下按返回直接回桌面**（2026-12-06 00:58 进行中，**未修好**）
+- [x] **原生界面模式下按返回直接回桌面**（2026-12-06 01:53 复测通过，**当前构建不复现**）
       - 现象：进原生 QQ → 打开一个会话 → 按返回 → 整任务退到后台（看到桌面），而不是回到原生消息列表。
       - 已确认：原生聊天页不是独立 Activity（`dumpsys activity activities` 里 `SplashActivity tNNN sz=1`，只有这一个 Activity），是 `SplashActivity` 内的 Fragment 页面。
       - 已确认：我们自己的 Compose 界面里「聊天页返回 → 回到列表」是正常的（logcat `platformBackInvoked handled=true`），问题只在 `UiHost.isNativeUiMode()`。
@@ -7,9 +7,46 @@
       - **已定位的硬事实**（临时日志 `backDiag`）：返回时只出现一条 `backDiag: doOnKeyDown passthrough native=true result=true finishing=false`，`AppActivity.onBackPressed` 一次都没走到；随后 `dumpsys activity activities` 里 **QQ 任务/Activity 全没了**（`SplashActivity` 被真正 finish，不是退后台）。
       - **已排除的假设**：① owner 拆分（生命周期类留 decor、返回/导航事件类只挂我们 ComposeView）——仍回桌面；② 切原生时把 ComposeView 从 decor `removeView` 彻底摘掉——仍回桌面；③ 只挂 decor 的 lifecycle owner 会导致宿主首帧崩（`ViewTreeLifecycleOwner not found from DecorView`，QQ 自己的 `o0.onAttachedToWindow` 要用），所以 decor 上那三个 owner 不能摘。
       - 当前状态：`UiHost.kt` 已回退到实验前版本（`git checkout HEAD --`），只保留 `HostOwners.platformBackInvoked` 里「native 模式不 moveTaskToBack」的守卫与 `QqUiHook` 的 `backDiag` 诊断日志（都是临时/待清理）。
-      - 下一步方向：hook `SplashActivity.doOnBackPressed` / `MainFragment` 的返回处理打点，确认为什么 QQ 认为它在根页面；或查我们注册的 `OnBackInvokedCallback` 注销后是否把 QQ 自己的回调弄丢了（Android 13+ 的 `OnBackInvokedDispatcher` 是 LIFO 栈）。
+      - 复测（2026-12-06 01:53）：干净冷启动后「我的 → 进入原生 QQ 页面 → 进会话 → BACK」，好友/群/冷启动共 5 次，`topResumedActivity` 都停在 `SplashActivity`，截图落在原生消息列表，**不再退到桌面**；我们的 Compose 界面返回也正常。
+      - 期间加过 `Activity.finish()` 诊断 hook：返回时**根本没触发 finish()**；去掉 hook 复测行为不变 → 不是 hook 掩盖。
+      - `backDiag` 临时日志已删；保留 `HostOwners.platformBackInvoked()` 的 native 守卫。
+      - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 标签改成 QQ 原生分组（2026-12-06 11:22）：数据走 `BuddyService.getBuddyListFromCache` 的 `BuddyListCategory`，分组页只读，Miuix 下弹层改 `GlassDialog`
+
+- [x] 服务页点任意服务都弹 Toast（2026-12-06 11:02）：`ServicesMaterial/Miuix` 的 `showComingSoon` 包装先弹 toast 再打开，已删除；兜底文案改 `services_open_failed`
+
+- [x] 用户资料页「标签」可编辑（2026-12-06 10:57）：`TagEditorDialog` 勾选/新建，与标签页共用 `ContactTags` 本地存储
+  - 已知小瑕疵：对话框是 Material `AlertDialog`，Miuix 风格下外观不统一
+
+- [x] 「频道」显示宿主真实头像（2026-12-06 10:48）：`IGPSService.getGuildAvatarUrl` + 本地缓存，列表与「我的频道」页均生效
+- [x] 「我的关联QQ账号」头像：按 `ISubAccountApi.getAllSubAccountInfo()` 首个子账号 uin 取头像；本机 0 条绑定 → 仍是图标
+
+- [x] 「新的朋友」补完（2026-12-06 10:27）：添加好友 → 原生 `AddContactsActivity`；申请行点击 → `Route.ContactDetail(uid/uin)`
+  - 列表数据本来就是宿主真实数据（`getBuddyReq` + `OidbSvc.0xd69`），本机 0 条待处理申请 → 显示空态
+  - 待验证：接受/拒绝（`approveFriendRequest`）需要真实待处理申请
+
+- [x] 联系人「频道」= 我加入的频道（2026-12-06 10:22）：`QqBridge.loadJoinedGuilds()`（GPS `getGuildList()`）+ `Route.MyGuilds` 列表页（Material/Miuix），点行进原生频道页
+- [ ] 可选：频道行头像还是本地 `guild` 图标（`GProGuildInfo` 只给 `getAvatarSeq():long`，要显示真实头像得再调 `getGuildAvatarUrl`）
+
+- [x] 标签功能（2026-12-06 10:05）：QQ 9.2.55 原生无标签、内核无读接口 → 做成本地标签
+  - `data/repository/ContactTags.kt`（prefs `modernqq_contact_tags`，`id \t name \t ids`）+ `TagsScreen` 状态宿主
+  - 新建 / 点卡片选成员（真实联系人）/ 长按重命名·删除；Material + Miuix 两套 UI 同步
+  - 真机验证通过，重启后标签保留，FATAL 0
+
+- [x] 联系人页「公众号」改成「频道」并接宿主原生（2026-12-06 02:09）
+  - `contacts_guild` + `ContactQuickEntry(hostPage = true)`；`HostPageSource.openNativeGuildHome()` + `QqBridge.openNativeGuildHome()`。
+  - 用 `IGuildMainFrameApi.gotoGuildTab(Context, 1, Bundle())` 切到频道 tab（0 消息/1 频道/2 联系人/3 动态）；失败回落频道会话页。
+  - 关键：先 `switchToNativeUi()` 再切 tab，否则切换被我们自己的 Compose 覆盖层挡住。
+  - 真机 Material / Miuix 均进入原生频道 tab；`Route.OfficialAccounts` 已无入口（代码保留）。
+
+- [x] 我的 → 服务：12 个格子接到宿主原生页面（2026-12-06 01:45）
+  - `HostPageSource.openNativeService(icon)` + `QqBridge.openNativeService`：钱包走原生钱包页，其余走 `QQBrowserActivity` + url（vip/game/mail/chong/maoyan/qunar/pay/docs/meeting/weiyun/kf）。
+  - `ServicesScreen.onOpenService` 派发；`ServicesMaterial/Miuix` 的格子 `onClick` 改成 `(ServiceEntry) -> Unit`。
+  - 真机 12 项逐条验证；`life.qq.com`、`ti.qq.com`、`mqq.qq.com` 不可用已替换。
+  - 未 commit（等下次发版一起）。
+
 - [x] 发布 0.3.0（2026-12-06 01:34）
   - `versionCode 7` / `0.3.0`；APK 4,318,229 B，sha256 `9c72ed5bf5e0cbe577951da0f7306a5969d0088894eafc9c97323e4797d78604`；提交 `b3ed2d7` + tag `7-0.3.0`，两仓库 release 均有资产。
 

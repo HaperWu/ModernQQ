@@ -91,6 +91,8 @@ private data class ContactQuickEntryMiuix(
     val titleRes: Int,
     val icon: ImageVector,
     val route: Route,
+    /** true = 这一项没有本地页面，点了直接进宿主原生页（频道）。 */
+    val hostPage: Boolean = false,
 )
 
 @Composable
@@ -98,7 +100,8 @@ private fun rememberMiuixQuickEntries(): List<ContactQuickEntryMiuix> = listOf(
     ContactQuickEntryMiuix(R.string.contacts_new_friends, MiuixIcons.Contacts, Route.NewFriends),
     ContactQuickEntryMiuix(R.string.contacts_group_chats, MiuixIcons.Community, Route.GroupChats),
     ContactQuickEntryMiuix(R.string.contacts_tags, MiuixIcons.Pin, Route.Tags),
-    ContactQuickEntryMiuix(R.string.contacts_official, MiuixIcons.Promotions, Route.OfficialAccounts),
+    // 「频道」没有本地页面，点了直接进宿主原生频道主界面。
+    ContactQuickEntryMiuix(R.string.contacts_guild, MiuixIcons.Promotions, Route.Main, hostPage = true),
 )
 
 /**
@@ -113,6 +116,7 @@ fun ContactsPagerMiuix(
     onSearchStatusChange: (SearchStatus) -> Unit,
     bottomInnerPadding: Dp,
     onAddContact: () -> Unit = {},
+    onOpenGuild: () -> Unit = {},
 ) {
     val enableBlur = LocalEnableBlur.current
     val density = LocalDensity.current
@@ -259,7 +263,10 @@ fun ContactsPagerMiuix(
                     overscrollEffect = null,
                 ) {
                     item(key = "quick_entries") {
-                        ContactsQuickEntriesMiuix(onClick = { route -> navigator.push(route) })
+                        ContactsQuickEntriesMiuix(
+                            onClick = { route -> navigator.push(route) },
+                            onOpenGuild = onOpenGuild,
+                        )
                     }
                     groups.forEach { (letter, contacts) ->
                         item(key = "letter_$letter") {
@@ -291,7 +298,10 @@ fun ContactsPagerMiuix(
 }
 
 @Composable
-private fun ContactsQuickEntriesMiuix(onClick: (Route) -> Unit) {
+private fun ContactsQuickEntriesMiuix(
+    onClick: (Route) -> Unit,
+    onOpenGuild: () -> Unit,
+) {
     val entries = rememberMiuixQuickEntries()
     Row(
         modifier = Modifier
@@ -303,7 +313,7 @@ private fun ContactsQuickEntriesMiuix(onClick: (Route) -> Unit) {
         entries.forEach { entry ->
             Card(
                 modifier = Modifier.weight(1f),
-                onClick = { onClick(entry.route) },
+                onClick = { if (entry.hostPage) onOpenGuild() else onClick(entry.route) },
                 showIndication = true,
                 insideMargin = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
             ) {

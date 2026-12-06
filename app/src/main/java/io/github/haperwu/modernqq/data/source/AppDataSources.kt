@@ -389,6 +389,22 @@ interface HostPageSource {
 
     /** 打开宿主原生「找人 / 找群」页（`contact.addcontact.AddContactsActivity`）。 */
     fun openNativeAddContact(): Boolean = false
+
+    /** QQ 原生「分组」（内核 `BuddyListCategory`，含成员昵称）；宿主不可用时返回 null。 */
+    fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? = null
+
+    /**
+     * 打开宿主原生的某个「服务」页（我的 → 服务 里的格子）。
+     * @param icon 服务的 icon id（`wallet` / `vip` / `game` …），见 `ContentRepository.serviceGroups`
+     * @return true = 已拉起宿主页面
+     */
+    fun openNativeService(icon: String): Boolean = false
+
+    /** 打开宿主「频道」主界面（联系人页快捷入口）。 */
+    fun openNativeGuildHome(): Boolean = false
+
+    /** 我加入的频道列表；null = 宿主拿不到。 */
+    fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? = null
 }
 
 interface EmojiSource {

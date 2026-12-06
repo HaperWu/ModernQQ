@@ -65,12 +65,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
  * TextField 搜索框本地过滤 + 常用/生活/效率分组 + 每组四列 Card 网格。
  */
 @Composable
-fun ServicesMiuix(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
-    }
+fun ServicesMiuix(onBack: () -> Unit, onOpenService: (ServiceEntry) -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     val groups = remember(query) { filterServiceGroups(query) }
 
@@ -147,7 +142,7 @@ fun ServicesMiuix(onBack: () -> Unit) {
                         item(key = "group_${group.title}") {
                             ServicesGroupMiuix(
                                 group = group,
-                                onClick = showComingSoon,
+                                onClick = onOpenService,
                                 modifier = Modifier
                                     .padding(horizontal = 12.dp)
                                     .padding(vertical = 6.dp),
@@ -183,7 +178,7 @@ private fun HyperBackIcon(onClick: () -> Unit) {
 @Composable
 private fun ServicesGroupMiuix(
     group: ServiceGroup,
-    onClick: () -> Unit,
+    onClick: (ServiceEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,7 +198,7 @@ private fun ServicesGroupMiuix(
                     rowEntries.forEach { entry ->
                         ServiceCellMiuix(
                             entry = entry,
-                            onClick = onClick,
+                            onClick = { onClick(entry) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -219,12 +214,12 @@ private fun ServicesGroupMiuix(
 @Composable
 private fun ServiceCellMiuix(
     entry: ServiceEntry,
-    onClick: () -> Unit,
+    onClick: (ServiceEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Card(
         modifier = modifier,
-        onClick = onClick,
+        onClick = { onClick(entry) },
         showIndication = true,
         insideMargin = PaddingValues(horizontal = 2.dp, vertical = 10.dp),
     ) {

@@ -145,11 +145,6 @@ internal object QqUiHook {
             if (activity != null && activity.javaClass.name == MAIN_ACTIVITY && UiHost.consumeBack(activity)) {
                 null
             } else {
-                Log.i(
-                    TAG,
-                    "backDiag: AppActivity.onBackPressed native=${UiHost.isNativeUiMode()} " +
-                        "cls=${activity?.javaClass?.simpleName} finishing=${activity?.isFinishing}",
-                )
                 chain.proceed()
             }
         }
@@ -317,15 +312,7 @@ internal object QqUiHook {
             if (consumed) {
                 true
             } else {
-                val result = chain.proceed()
-                if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
-                    Log.i(
-                        TAG,
-                        "backDiag: doOnKeyDown passthrough native=${UiHost.isNativeUiMode()} " +
-                            "result=$result finishing=${activity?.isFinishing}",
-                    )
-                }
-                result
+                chain.proceed()
             }
         }
     }

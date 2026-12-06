@@ -60,12 +60,7 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
  * 搜索框本地过滤 + 常用/生活/效率分组 + 每组四列图标网格。
  */
 @Composable
-fun ServicesMaterial(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
-    }
+fun ServicesMaterial(onBack: () -> Unit, onOpenService: (ServiceEntry) -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     val groups = remember(query) { filterServiceGroups(query) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -116,7 +111,7 @@ fun ServicesMaterial(onBack: () -> Unit) {
                 }
             } else {
                 groups.forEach { group ->
-                    ServicesGroupMaterial(group = group, onClick = showComingSoon)
+                    ServicesGroupMaterial(group = group, onClick = onOpenService)
                 }
             }
             Spacer(
@@ -162,7 +157,7 @@ private fun ServicesSearchFieldMaterial(
 @Composable
 private fun ServicesGroupMaterial(
     group: ServiceGroup,
-    onClick: () -> Unit,
+    onClick: (ServiceEntry) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -184,7 +179,7 @@ private fun ServicesGroupMaterial(
                         rowEntries.forEach { entry ->
                             ServiceCellMaterial(
                                 entry = entry,
-                                onClick = onClick,
+                                onClick = { onClick(entry) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -201,13 +196,13 @@ private fun ServicesGroupMaterial(
 @Composable
 private fun ServiceCellMaterial(
     entry: ServiceEntry,
-    onClick: () -> Unit,
+    onClick: (ServiceEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
+            .clickable { onClick(entry) }
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

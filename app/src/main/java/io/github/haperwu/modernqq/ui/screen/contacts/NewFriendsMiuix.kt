@@ -2,6 +2,7 @@ package io.github.haperwu.modernqq.ui.screen.contacts
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,6 +72,8 @@ fun NewFriendsMiuix(
     loading: Boolean = false,
     loadFailed: Boolean = false,
     onRetry: () -> Unit = {},
+    onAddFriend: () -> Unit = {},
+    onClickRequest: (FriendRequest) -> Unit = {},
     onAccept: (FriendRequest) -> Unit = {},
     onReject: (FriendRequest) -> Unit = {},
 ) {
@@ -140,7 +143,7 @@ fun NewFriendsMiuix(
                                         modifier = Modifier.padding(end = 6.dp),
                                     )
                                 },
-                                onClick = showComingSoon,
+                                onClick = onAddFriend,
                             )
                         },
                     ),
@@ -208,6 +211,7 @@ fun NewFriendsMiuix(
                                             request = request,
                                             onAccept = { onAccept(request) },
                                             onReject = { onReject(request) },
+                                            onClick = { onClickRequest(request) },
                                         )
                                     }
                                 },
@@ -273,10 +277,12 @@ private fun NewFriendIncomingRowMiuix(
     request: FriendRequest,
     onAccept: () -> Unit,
     onReject: () -> Unit,
+    onClick: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -92,6 +92,7 @@ import io.github.haperwu.modernqq.ui.screen.contacts.ContactsPager
 import io.github.haperwu.modernqq.ui.screen.contacts.GroupChatsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.NewFriendsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.OfficialAccountsScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.MyGuildsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.TagsScreen
 import io.github.haperwu.modernqq.ui.screen.profile.EditProfileScreen
 import io.github.haperwu.modernqq.ui.screen.profile.FilesScreen
@@ -340,6 +341,7 @@ fun ModernQQRoot(
                         entry<Route.NewFriends>(swipeDismiss = swipeDismiss) { NewFriendsScreen() }
                         entry<Route.GroupChats>(swipeDismiss = swipeDismiss) { GroupChatsScreen() }
                         entry<Route.Tags>(swipeDismiss = swipeDismiss) { TagsScreen() }
+                        entry<Route.MyGuilds>(swipeDismiss = swipeDismiss) { MyGuildsScreen() }
                         entry<Route.OfficialAccounts>(swipeDismiss = swipeDismiss) { OfficialAccountsScreen() }
                         entry<Route.EditProfile>(swipeDismiss = swipeDismiss) { EditProfileScreen() }
                         entry<Route.Files>(swipeDismiss = swipeDismiss) { FilesScreen() }

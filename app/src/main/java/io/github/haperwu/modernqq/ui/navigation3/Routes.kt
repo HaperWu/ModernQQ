@@ -166,6 +166,11 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object Tags : Route
 
+    /** 我加入的频道（数据来自宿主 GPS 服务）。 */
+    @Parcelize
+    @Serializable
+    data object MyGuilds : Route
+
     @Parcelize
     @Serializable
     data object OfficialAccounts : Route
