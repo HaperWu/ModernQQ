@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 15:35（Asia/Shanghai）
+2026-12-06 15:52（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,20 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 15:52 「分享屏幕」：先拉视频通话，接通后自动开共享
+
+- 结论先行：**QQ 9.2.55 没有「聊天里直接共享屏幕」的入口**。dex 里屏幕共享只存在于通话与频道：
+  `com.tencent.av.screenshare.ScreenShareCtrl`（混淆方法 `d(String)/e(Bitmap,RecordParam)/f/g/h/i/j/k/l(…)/m(SessionInfo)/n(long,AVActivity)/p(long)`）与 `com.tencent.mobileqq.guild.*screen*`；`ScreenShareManager` 不存在，`IScreenShareApi`/`IAIOScreenShareApi`/`IAVScreenShareApi` 三个 QRoute 名字都是空的。
+- 所以 `ChatAttachAction.ScreenShare` 的实现是：`QqBridge.startScreenShare(chatId)`
+  1. 若当前前台已经是 `com.tencent.av.ui.AVActivity`（在通话中）→ 直接 `shareOnAvActivity(activity, uin)`，不重新拨号；
+  2. 否则记下 `pendingScreenShareUin` 并 `startCallInternal(chatId, video = true)` 发起视频通话；对端秒接时 `awaitAvActivity(2500L)` 立刻共享；
+  3. 否则等 `ensureCallActivityTracker` 的 `onActivityResumed`：一旦 resume 的是 `com.tencent.av.ui.AVActivity` 且 `pendingScreenShareUin != null`，在新线程里 `shareOnAvActivity` 并清空 pending。
+- `shareOnAvActivity` 反射调用 `ScreenShareCtrl.n(long, AVActivity)`：**第二个参数必须正好是 `com.tencent.av.ui.AVActivity`**，第一次我们传了刚 resume 的 `com.tencent.av.ui.AVLoadingDialogActivity`，直接
+  `IllegalArgumentException: method …ScreenShareCtrl.n argument 2 has type com.tencent.av.ui.AVActivity, got com.tencent.av.ui.AVLoadingDialogActivity`
+  —— 这就是为什么中间要 `awaitAvActivity()` 严格比类名、而不是 `startsWith("com.tencent.av.")`。
+- 真机：点「分享屏幕」→ `startScreenShare: video call started, 等接通后自动共享 uin=961114239`，通话界面正常拉起，FATAL 0。
+- **未验证部分（如实记）**：本机联系人不会接听，`AVActivity` 起不来，所以 `ScreenShareCtrl.n` 真正触发「开始共享屏幕」这一步没有在真机上跑到成功分支；等对端接通的自动共享逻辑只能算「按代码路径合理」。
 
 ### 15:35 「位置」能发了：宿主地图选点 → 回传经纬度 → ShareLocationElement
 
