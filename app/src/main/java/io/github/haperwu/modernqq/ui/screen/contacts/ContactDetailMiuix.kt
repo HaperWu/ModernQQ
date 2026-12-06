@@ -113,6 +113,11 @@ internal fun ContactDetailMiuix(
     deleteFriendChatId: String = "",
     deleteFriendUid: String = "",
     onDeleteFriendSuccess: () -> Unit = {},
+    onEditGroup: () -> Unit = {},
+    groups: List<io.github.haperwu.modernqq.data.model.TagGroup> = emptyList(),
+    showGroupPicker: Boolean = false,
+    onDismissGroupPicker: () -> Unit = {},
+    onPickGroup: (io.github.haperwu.modernqq.data.model.TagGroup) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -241,31 +246,15 @@ internal fun ContactDetailMiuix(
                         onAddFriend = onAddFriend,
                     )
                 }
-                if (showRemarkEntry && !isSelfProfile && !isProfileLoading && !isProfileLoadFailed) {
-                    item(key = "remark_action") {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { showRemarkDialog = true },
-                            showIndication = true,
-                        ) {
-                            BasicComponent(
-                                title = stringResource(
-                                    if (detail.remark.isBlank()) {
-                                        R.string.contact_remark_set
-                                    } else {
-                                        R.string.contact_remark_edit
-                                    },
-                                ),
-                                summary = "",
-                            )
-                        }
-                    }
-                }
-                item(key = "info") {
+    item(key = "info") {
                     ContactInfoCardMiuix(
                         detail = detail,
                         isProfileLoading = isProfileLoading,
                         isProfileLoadFailed = isProfileLoadFailed,
+                        canEditRemark = showRemarkEntry && !isSelfProfile,
+                        onEditRemark = { showRemarkDialog = true },
+                        canEditGroup = remarkUid.isNotBlank(),
+                        onEditGroup = onEditGroup,
                     )
                 }
                 if (isFriend && !isSelfProfile && !isGroupMemberProfile &&
@@ -342,6 +331,13 @@ internal fun ContactDetailMiuix(
         },
     )
     // 修改群名片：玻璃输入对话框；打开时重置为成员昵称，空白不可确认（保留原校验）。
+    ContactGroupPicker(
+        show = showGroupPicker,
+        groups = groups,
+        currentName = detail.tags.firstOrNull().orEmpty(),
+        onDismiss = onDismissGroupPicker,
+        onPick = onPickGroup,
+    )
     GlassInputDialog(
         show = cardTarget != null,
         onDismissRequest = { cardTarget = null },
@@ -579,6 +575,10 @@ private fun ContactInfoCardMiuix(
     detail: ContactDetail,
     isProfileLoading: Boolean = false,
     isProfileLoadFailed: Boolean = false,
+    canEditRemark: Boolean = false,
+    onEditRemark: () -> Unit = {},
+    canEditGroup: Boolean = false,
+    onEditGroup: () -> Unit = {},
 ) {
     val notSet = stringResource(R.string.contact_not_set)
     val loadingText = stringResource(R.string.user_profile_loading)
@@ -594,6 +594,7 @@ private fun ContactInfoCardMiuix(
         BasicComponent(
             title = stringResource(R.string.contact_remark),
             summary = infoValue(detail.remark),
+            onClick = if (canEditRemark) onEditRemark else null,
         )
         BasicComponent(
             title = stringResource(R.string.contact_phone),
@@ -612,6 +613,7 @@ private fun ContactInfoCardMiuix(
             summary = infoValue(
                 detail.tags.firstOrNull() ?: stringResource(R.string.contact_group_default),
             ),
+            onClick = if (canEditGroup) onEditGroup else null,
         )
     }
 }

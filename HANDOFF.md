@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 12:22（Asia/Shanghai）
+2026-12-06 12:47（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,25 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 12:47 用户资料页：备注合成一框可直接改；「分组」行可点选分组（写回宿主仍不生效）
+
+- 需求：`User said (m08170): "用户资料页内无法修改分组"` + `"修改备注合为一个框"`。
+- **备注合一**：删掉独立的「设置/修改备注」条目（`item(key = "remark_action")`），改成点「备注」信息行直接弹编辑框；
+  `ContactInfoRowMaterial(icon, label, value, onClick)` / Miuix `ContactInfoCardMiuix(..., canEditRemark, onEditRemark, canEditGroup, onEditGroup)`。
+  真机：详情页只剩一行「备注」，点它弹「设置备注 / 请输入备注 / 取消·确认」。
+- **分组选择器**：新增 `ui/screen/contacts/ContactGroupPicker.kt`，Material 用 `AlertDialog` + `RadioButton` 列表，Miuix 用 `GlassDialog`，
+  当前分组带 ✓；点「分组」行即打开，选中后调 `HostPageSource.setFriendGroup(uid, groupName)`。
+- 桥接侧新增：`QqBridge.setFriendGroup(uid, groupName)`：
+  1) 先试旧版 `FriendListHandler.moveFriendToGroup(String uin, byte from, byte to)`（搭配 `getFriendGroupList` 拿 name→byte id）；
+  2) 失败回落内核 `BuddyService.setBuddyCategory(String uid, int categoryId, IOperateCallback)`（`java.lang.reflect.Proxy` 造回调，`onResult` 打 code/msg）。
+- **实测结论（重要）**：QQ 9.2.55 上这条路走不通——
+  - 内核 `setBuddyCategory` 回 `code=0 msg=success`，但**我们界面和原生 QQ 联系人页都不变**（`特别关心 0/0`、`我的好友 3/3`）；
+  - 旧版 `FriendListHandler.getFriendGroupList(true)` 在 NT 版直接返回 **null**（`legacyGroups 1arg -> null / 2arg -> null`），拿不到 byte 分组 id，
+    所以 `moveFriendToGroup` 也调不到（日志 `moveFriendToGroup: target group '特别关心' not in legacy groups {}`）。
+  - 补充：本机只有「特别关心（内核 id 9999）」和「我的好友（id 0）」两个分组，9999 是虚拟的「星标」分组，不排除真实分组能生效，但当前无第二个真实分组可验证。
+- 现状：UI 与调用链都通了，点选分组会走宿主写入并弹「已移动到该分组 / 移动分组失败」；**能否真正搬人待找到 NT 版可用通道后再验证**。
+- 构建：`:app:assembleRelease` 1m 9s，FATAL 0。
 
 ### 12:22 号码/QQ 号操作面板在 Miuix 下走玻璃对话框；「找人/群」跳原生搜索并预填
 

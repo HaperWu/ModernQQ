@@ -13,6 +13,9 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 用户资料页：备注合并成一个可点框（2026-12-06 12:47）
+- [ ] 用户资料页「分组」写入：UI 与内核/旧版通道都已接，但 QQ 9.2.55 上 `setBuddyCategory` 回 code=0 却不搬人、`getFriendGroupList` 返回 null，需另找 NT 版通道（可用第二真实分组复验）
+
 - [x] 号码/QQ 号操作面板：Miuix 下改玻璃对话框；「找人/群」跳原生搜索页并预填（2026-12-06 12:22）
 
 - [x] 分组页点击展开、点成员进资料页、成员显示真实头像（2026-12-06 11:40）

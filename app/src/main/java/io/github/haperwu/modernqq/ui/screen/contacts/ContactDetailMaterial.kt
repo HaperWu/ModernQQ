@@ -117,6 +117,11 @@ internal fun ContactDetailMaterial(
     deleteFriendChatId: String = "",
     deleteFriendUid: String = "",
     onDeleteFriendSuccess: () -> Unit = {},
+    onEditGroup: () -> Unit = {},
+    groups: List<io.github.haperwu.modernqq.data.model.TagGroup> = emptyList(),
+    showGroupPicker: Boolean = false,
+    onDismissGroupPicker: () -> Unit = {},
+    onPickGroup: (io.github.haperwu.modernqq.data.model.TagGroup) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -233,31 +238,6 @@ internal fun ContactDetailMaterial(
                     onAddFriend = onAddFriend,
                 )
             }
-            if (showRemarkEntry && !isSelfProfile && !isProfileLoading && !isProfileLoadFailed) {
-                item(key = "remark_action") {
-                    SegmentedColumn {
-                        item {
-                            SegmentedListItem(
-                                onClick = { showRemarkDialog = true },
-                                leadingContent = {
-                                    Icon(Icons.Filled.Edit, contentDescription = null)
-                                },
-                                headlineContent = {
-                                    Text(
-                                        text = stringResource(
-                                            if (detail.remark.isBlank()) {
-                                                R.string.contact_remark_set
-                                            } else {
-                                                R.string.contact_remark_edit
-                                            },
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
             item(key = "info") {
                 SegmentedColumn(
                     content = listOf(
@@ -266,6 +246,9 @@ internal fun ContactDetailMaterial(
                                 icon = Icons.Filled.Person,
                                 label = stringResource(R.string.contact_remark),
                                 value = infoValue(detail.remark),
+                                onClick = if (showRemarkEntry && !isSelfProfile) {
+                                    { showRemarkDialog = true }
+                                } else null,
                             )
                         },
                         {
@@ -387,6 +370,13 @@ internal fun ContactDetailMaterial(
             onDismiss = { cardTarget = null },
         )
     }
+    ContactGroupPicker(
+        show = showGroupPicker,
+        groups = groups,
+        currentName = detail.tags.firstOrNull().orEmpty(),
+        onDismiss = onDismissGroupPicker,
+        onPick = onPickGroup,
+    )
     // 设置/修改好友备注（仅好友资料页显示入口）。
     ExpressiveInputDialog(
         show = showRemarkDialog,
@@ -644,8 +634,10 @@ private fun ContactInfoRowMaterial(
     icon: ImageVector,
     label: String,
     value: String,
+    onClick: (() -> Unit)? = null,
 ) {
     SegmentedListItem(
+        onClick = onClick,
         leadingContent = {
             Icon(
                 imageVector = icon,

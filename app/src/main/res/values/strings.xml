@@ -254,6 +254,9 @@
     <string name="contact_region">地区</string>
     <string name="contact_tags">分组</string>
     <string name="contact_group">分组</string>
+    <string name="contact_group_pick">选择分组</string>
+    <string name="contact_group_success">已移动到该分组</string>
+    <string name="contact_group_failed">移动分组失败</string>
     <string name="contact_delete">删除好友</string>
     <string name="contact_more_info">更多资料</string>
     <string name="contact_tim_id">QQ 号：%s</string>
