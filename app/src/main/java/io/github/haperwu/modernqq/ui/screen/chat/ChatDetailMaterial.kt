@@ -1299,6 +1299,14 @@ private fun TextBubbleMaterial(
         contentColor = content,
     ) {
         val context = androidx.compose.ui.platform.LocalContext.current
+        // 位置消息的坐标以 \u0000 分隔附在文本尾部：只显示前半段，点击整条气泡打开宿主原生地图。
+        val locationCoords = message.content.substringAfter('\u0000', "")
+        val displayText = message.content.substringBefore('\u0000')
+        val locationClick = if (locationCoords.isBlank()) null else Modifier.clickable {
+            runCatching {
+                io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationView(locationCoords)
+            }
+        }
         val uriHandler = remember(context) { openLinkHandler(context) }
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.platform.LocalUriHandler provides uriHandler,
@@ -1309,7 +1317,7 @@ private fun TextBubbleMaterial(
             var numberAction by remember { mutableStateOf<Pair<String, LinkSpanKind>?>(null) }
             Text(
                 text = linkifyContent(
-                    message.content,
+                    displayText,
                     if (message.isMe) content else MaterialTheme.colorScheme.primary,
                     // 自己的气泡是 primary 底，@ 用 inversePrimary 才看得清。
                     mentionColor = if (message.isMe) {
@@ -1341,7 +1349,7 @@ private fun TextBubbleMaterial(
                     },
                 ),
                 style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                modifier = (locationClick ?: Modifier).padding(horizontal = 14.dp, vertical = 9.dp),
             )
             numberAction?.let { (value, kind) ->
                 NumberActionSheet(number = value, kind = kind) { numberAction = null }

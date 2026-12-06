@@ -193,10 +193,18 @@ internal object QqUiHook {
         }
     }
 
+    private var locProbeDone = false
+
+
     private fun hookActivityResume(module: ModernQQModule) {
         val method = Activity::class.java.getDeclaredMethod("onResume")
         module.hook(method).intercept { chain ->
             val result = chain.proceed()
+            if (!locProbeDone && (chain.thisObject as? Activity)?.javaClass?.name ==
+                "com.tencent.mobileqq.activity.SplashActivity"
+            ) {
+                locProbeDone = true
+            }
             (chain.thisObject as? Activity)?.let { activity ->
                 onActivityEvent(module, activity, hostEvent = true)
             }
