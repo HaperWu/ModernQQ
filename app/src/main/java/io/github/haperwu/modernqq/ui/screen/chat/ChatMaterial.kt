@@ -527,15 +527,26 @@ internal fun ChatListRowMaterial(
                 }
             },
             headlineContent = {
-                Text(
-                    text = chat.name,
-                    // 滚动中暂停跑马灯（basicMarquee 会带来持续 layout/动画开销）；停止滚动后自动恢复。
-                    modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
-                    fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = chat.name,
+                        // 滚动中暂停跑马灯（basicMarquee 会带来持续 layout/动画开销）；停止滚动后自动恢复。
+                        modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
+                        fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // 频道会话后面跟一个蓝色井号，和 QQ 原生一致，便于和普通群区分。
+                    if (chat.isGuild) {
+                        Text(
+                            text = "#",
+                            color = colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             },
             supportingContent = {
                 Text(

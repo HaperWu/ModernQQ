@@ -4396,6 +4396,7 @@ internal object QqBridge {
                 isAssociatedAccount -> "associated"
                 else -> null
             },
+            isGuild = isGuild,
             dataLineKind = dataLineKind,
             previewTag = previewTagInfo.tag,
             previewEventSeqs = previewTagInfo.eventSeqs,
