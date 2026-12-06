@@ -173,6 +173,9 @@ interface MessageSource {
 
     fun sendText(chatId: String, text: String): Boolean
 
+    /** 发送联系人名片（推荐好友）；[contactUid] 为好友 uid。失败返回 false。 */
+    fun sendContactCard(chatId: String, contactUid: String, name: String): Boolean = false
+
     /** 删除一条消息；失败返回 false。 */
     fun deleteMessage(chatId: String, msgId: Long): Boolean = false
 

@@ -4917,6 +4917,63 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 发送「联系人名片」（推荐好友）：构造 QQ 名片 Ark（`com.tencent.structmsg` / view=news），
+     * 走和文本一致的内核 sendMsg。阻塞，需在 IO 线程调用。
+     */
+    fun sendContactCard(chatId: String, contactUid: String, name: String): Boolean {
+        if (!isHost) return false
+        val cl = hostClassLoader() ?: return false
+        val uin = uinForUid(contactUid)
+        Log.i(TAG, "sendContactCard: chat=$chatId uid=$contactUid uin=$uin name=$name")
+        if (uin == 0L) return false
+        return try {
+            val display = name.ifBlank { uin.toString() }
+            val jumpUrl = "mqqapi://card/show_pslcard?src_type=internal&version=1" +
+                "&uin=$uin&card_type=person&source=sharecard"
+            val json = org.json.JSONObject().apply {
+                put("app", "com.tencent.structmsg")
+                put("view", "news")
+                put("ver", "0.0.0.1")
+                put("desc", "")
+                put("prompt", "[推荐联系人]$display")
+                put("meta", org.json.JSONObject().apply {
+                    put("news", org.json.JSONObject().apply {
+                        put("tag", "推荐联系人")
+                        put("title", display)
+                        put("desc", "")
+                        put("preview", "")
+                        put("jumpUrl", jumpUrl)
+                        put("uin", uin.toString())
+                        put("name", display)
+                    })
+                })
+                put("config", org.json.JSONObject().apply {
+                    put("forward", true)
+                    put("type", "normal")
+                    put("autosize", true)
+                })
+            }.toString()
+            val arkClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.ArkElement", false, cl,
+            )
+            // 9.2.55 的 ArkElement 是不可变对象：只有 (String bytesData, LinkInfo, Integer) 构造函数，
+            // 没有 byte[] setter（getBytesData 返回的就是这段 JSON 文本）。
+            val linkInfoClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.LinkInfo", false, cl,
+            )
+            val ark = arkClass
+                .getConstructor(String::class.java, linkInfoClass, Integer::class.java)
+                .newInstance(json, null, 0)
+            val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_ARK)
+            msgElementClass.getMethod("setArkElement", arkClass).invoke(element, ark)
+            sendElements(chatId, arrayListOf(element))
+        } catch (t: Throwable) {
+            Log.e(TAG, "sendContactCard failed: ${t.javaClass.simpleName} ${t.message}", t)
+            false
+        }
+    }
+
     /** 转发消息到若干会话（内核 forwardMsg）。阻塞，需在 IO 线程调用。 */
     fun forwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean {
         if (!isHost || msgIds.isEmpty() || dstChatIds.isEmpty()) return false
@@ -23853,6 +23910,9 @@ internal class QqMessageSource : MessageSource {
         QqBridge.loadHistoryAround(chatId, seq, count)
 
     override fun sendText(chatId: String, text: String): Boolean = QqBridge.sendTextMessage(chatId, text)
+
+    override fun sendContactCard(chatId: String, contactUid: String, name: String): Boolean =
+        QqBridge.sendContactCard(chatId, contactUid, name)
 
     override fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean =
         QqBridge.sendImageMessage(chatId, filePath, width, height)
