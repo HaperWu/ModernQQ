@@ -286,6 +286,27 @@ internal object QqUiHook {
                 }
             }
         }
+        // 新增：位置选点页（QQMapActivity）返回结果 → 组装位置消息发出。
+        runCatching {
+            val baseMethod = Activity::class.java.getDeclaredMethod(
+                "onActivityResult",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                intentClass,
+            )
+            module.hook(baseMethod).intercept { chain ->
+                val args = chain.args
+                if (args.size >= 3) {
+                    QqBridge.handleLocationPickerResult(
+                        (args[0] as? Number)?.toInt() ?: 0,
+                        (args[1] as? Number)?.toInt() ?: 0,
+                        args[2],
+                    )
+                }
+                chain.proceed()
+            }
+        }
+
         // 兜底：Activity.onActivityResult（部分路径可能不经过 doOnActivityResult）
         runCatching {
             val baseMethod = Activity::class.java.getDeclaredMethod(

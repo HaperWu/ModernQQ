@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 15:05（Asia/Shanghai）
+2026-12-06 15:35（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,20 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 15:35 「位置」能发了：宿主地图选点 → 回传经纬度 → ShareLocationElement
+
+- 入口：`ChatAttachAction.Location` → `QqBridge.openNativeLocationPicker(chatId)`（原先只弹 `feature_coming_soon`）。
+  - 先 `uiautomator`/日志探到 QQ 9.2.55 的地图选点页是 **`com.tencent.mobileqq.activity.QQMapActivity`**（`:map` 进程，标题「选择位置」，右上角「发送」）；`IAIOLocationShareApi` 只有 `getLocationShareStatus(a)` / `onClickLocationShare(Context, MsgRecord)`，是**查看**已有位置消息用的，不能发起。
+  - 用 `startActivityForResult(intent, REQ_LOCATION_PICKER = 0x5A21)` 拉起，并把「当前要发给哪个会话」记在 `pendingLocationChatId`。
+- 结果回传：`QqUiHook` 增加对 `Activity.onActivityResult` 的 hook → `QqBridge.handleLocationPickerResult(requestCode, resultCode, data)`。
+  - QQMapActivity 回传的 extras（真机日志）：`latitude`、`longitude`、`summary`（地点名，无名点常是 `Unknown Address`）、`description`（详细地址）、`title`（「位置分享」）、`dianping_id`。
+- 发送：`QqBridge.sendLocationMessage(chatId, lat, lng, address, name)` 用 `MsgElement.setShareLocationElement(ShareLocationElement)` + `ELEMENT_TYPE_SHARE_LOCATION = 28` 走 `sendElements`。
+  - **`ShareLocationElement` 的真实形状**：构造 `(String, String)`，`getText/getExt` + `setText/setExt`；**第一个构造参数是气泡显示文本，第二个是 ext JSON**（一开始按 `(ext, text)` 传，气泡里直接显示了一坨 JSON，交换后正常）。
+  - ext 目前写 `{lat,lng,latitude,longitude,address,name,poi,zoom}`；真机本 App 能正常回读，与其它客户端逐字段兼容性还没验证。
+  - `summary` 为空或等于 `Unknown Address` 时改用 `description`，所以无名点也能显示「广东省中山市东区街道齐乐路2号」而不是 `Unknown Address`。
+- 解析侧顺带改造：`ELEMENT_TYPE_SHARE_LOCATION` 分支除了 `getText`，还会解析 `getExt` 里的 `name`/`address`，拼成两行并加 `📍 ` 前缀，气泡里读起来像位置消息。
+- 真机：`openNativeLocationPicker: chat=tim_2_961114239 peerUin=961114239 via=SplashActivity` →（地图选点 → 发送）→ `handleLocationPickerResult: keys=summary,description,latitude,title,longitude,dianping_id` → `sendElements(tim_2_961114239) result=0`，会话里出现 `📍 广东省中山市东区街道齐乐路2号`，FATAL 0。
 
 ### 15:05 加号面板：长按拖动排序（两套 UI） + 「名片」真正能发
 

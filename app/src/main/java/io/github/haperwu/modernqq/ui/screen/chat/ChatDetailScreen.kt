@@ -1083,6 +1083,18 @@ private fun ChatDetailContent(
                 }
             }
             ChatAttachAction.Contact -> openContactCardPicker()
+            ChatAttachAction.Location -> scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationPicker(chat.id)
+                }
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.feature_coming_soon),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
             else -> android.widget.Toast.makeText(
                 context,
                 context.getString(R.string.feature_coming_soon),
