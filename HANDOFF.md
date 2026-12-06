@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 16:12（Asia/Shanghai）
+2026-12-06 16:25（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,12 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 16:25 移除加号面板的「长按快捷方式可拖动排序」提示
+
+- `ChatAttachPanel.kt` 里四个面板实现（`ChatAttachPanelMaterial`、`ChatAttachPanelMiuix`、`ChatAttachPanelMiuixCardList`、`ChatAttachPanelMiuixGrid`）的提示行/提示卡整块删除，同时删掉私有 `AttachHintMaterial`（`git diff` 纯删除 123 行）。
+- `hintVisible` / `onDismissHint` 两个参数仍留在函数签名上（调用方还在传），暂不影响编译；后续要清就把这两参数一起删。
+- 真机：Material 面板只剩三排图标（无提示、无关闭按钮），Miuix 面板只剩 3 行胶囊 + `常用/更多` tab，FATAL 0。
 
 ### 16:12 加号面板拖动排序：跟手指 + 换位动画
 

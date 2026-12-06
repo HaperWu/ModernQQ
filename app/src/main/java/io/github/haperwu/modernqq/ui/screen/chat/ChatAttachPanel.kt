@@ -281,10 +281,6 @@ internal fun ChatAttachPanelMaterial(
                 }
                 }
             }
-            if (hintVisible) {
-                Spacer(Modifier.height(24.dp))
-                AttachHintMaterial(onDismissHint = onDismissHint)
-            }
         }
     }
 }
@@ -330,39 +326,6 @@ private fun AttachItemMaterial(
     }
 }
 
-@Composable
-private fun AttachHintMaterial(onDismissHint: () -> Unit) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(50),
-        color = colorScheme.surfaceContainerHigh,
-        contentColor = colorScheme.onSurfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.attach_panel_hint),
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            IconButton(
-                onClick = onDismissHint,
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-}
 
 // ============================================================================================
 // Miuix 版本
@@ -530,36 +493,6 @@ internal fun ChatAttachPanelMiuix(
                     }
                 }
                 }
-                }
-            }
-        }
-        // 提示行：放在分页内容与底部 TabRow 之间；关闭后不影响下面的固定间距。
-        if (hintVisible) {
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MiuixText(
-                    text = stringResource(R.string.attach_panel_hint),
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                MiuixIconButton(
-                    onClick = onDismissHint,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    MiuixIcon(
-                        imageVector = MiuixIcons.MiuixClose,
-                        contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
-                        tint = colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(16.dp),
-                    )
                 }
             }
         }
@@ -755,34 +688,6 @@ internal fun ChatAttachPanelMiuixCardList(
                 }
             }
         }
-        if (hintVisible) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MiuixText(
-                    text = stringResource(R.string.attach_panel_hint),
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                MiuixIconButton(
-                    onClick = onDismissHint,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    MiuixIcon(
-                        imageVector = MiuixIcons.MiuixClose,
-                        contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
-                        tint = colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -853,34 +758,6 @@ internal fun ChatAttachPanelMiuixGrid(
                             }
                         }
                     }
-                }
-            }
-        }
-        if (hintVisible) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MiuixText(
-                    text = stringResource(R.string.attach_panel_hint),
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                MiuixIconButton(
-                    onClick = onDismissHint,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    MiuixIcon(
-                        imageVector = MiuixIcons.MiuixClose,
-                        contentDescription = stringResource(R.string.chat_v2_hint_dismiss),
-                        tint = colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(16.dp),
-                    )
                 }
             }
         }
