@@ -89,6 +89,10 @@ import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.withFrameNanos
 
 /**
@@ -168,6 +172,7 @@ internal fun ChatAttachPanelMaterial(
     // 长按拖动排序：顺序持久化在 AttachOrder 里，两套 UI 共用。
     val (attachOrder, moveAttach) = rememberAttachOrder()
     var draggingAction by remember { mutableStateOf<ChatAttachAction?>(null) }
+    var dragOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val cellHeightPx = with(density) { MaterialAttachCellHeight.toPx() }
     Surface(
@@ -195,7 +200,16 @@ internal fun ChatAttachPanelMaterial(
                     rowActions.forEachIndexed { column, action ->
                         val flatIndex = index * 4 + column
                         androidx.compose.runtime.key(action) {
-                        Box(modifier = Modifier.weight(1f)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .attachPlacement(
+                                    index = flatIndex,
+                                    columns = 4,
+                                    cellWidthPx = cellWidthPx,
+                                    cellHeightPx = cellHeightPx,
+                                ),
+                        ) {
                             AttachItemMaterial(
                                 action = action,
                                 onClick = {
@@ -215,8 +229,10 @@ internal fun ChatAttachPanelMaterial(
                                         cellHeightPx = cellHeightPx,
                                         onDraggingChange = { dragging ->
                                             draggingAction = if (dragging) action else null
+                                            if (!dragging) dragOffset = androidx.compose.ui.geometry.Offset.Zero
                                         },
                                         onMove = moveAttach,
+                                        onDragDelta = { dragOffset = it },
                                     )
                                     .then(
                                         if (action == ChatAttachAction.Camera) {
@@ -230,7 +246,23 @@ internal fun ChatAttachPanelMaterial(
                                             Modifier
                                         },
                                     )
-                                    .alpha(if (draggingAction == action) 0.55f else 1f),
+                                    .zIndex(if (draggingAction == action) 2f else 0f)
+                                    .offset {
+                                        if (draggingAction == action) {
+                                            androidx.compose.ui.unit.IntOffset(
+                                                dragOffset.x.roundToInt(),
+                                                dragOffset.y.roundToInt(),
+                                            )
+                                        } else {
+                                            androidx.compose.ui.unit.IntOffset.Zero
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        val s = if (draggingAction == action) 1.06f else 1f
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .alpha(if (draggingAction == action) 0.95f else 1f),
                             )
                             if (action == ChatAttachAction.Camera && cameraMenuVisible) {
                                 CameraMenuMaterial(
@@ -376,6 +408,7 @@ internal fun ChatAttachPanelMiuix(
     // 长按拖动排序：顺序与 Material 面板共用（AttachOrder），分页按新顺序重新切分。
     val (attachOrder, moveAttach) = rememberAttachOrder()
     var draggingAction by remember { mutableStateOf<ChatAttachAction?>(null) }
+    var dragOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val attachCellHeightPx = with(density) { MiuixAttachCellHeight.toPx() }
     // 每页最多 3 行 × 2 列 = 6 项，左右滑动切换页面；底栏用 Miuix TabRow。
@@ -420,6 +453,12 @@ internal fun ChatAttachPanelMiuix(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .attachPlacement(
+                                        index = pageIndex * MiuixAttachPageSize + rowIndex * 2 + column,
+                                        columns = 2,
+                                        cellWidthPx = cellWidthPx,
+                                        cellHeightPx = attachCellHeightPx,
+                                    )
                                     .attachReorder(
                                         index = pageIndex * MiuixAttachPageSize + rowIndex * 2 + column,
                                         columns = 2,
@@ -428,10 +467,28 @@ internal fun ChatAttachPanelMiuix(
                                         cellHeightPx = attachCellHeightPx,
                                         onDraggingChange = { dragging ->
                                             draggingAction = if (dragging) action else null
+                                            if (!dragging) dragOffset = androidx.compose.ui.geometry.Offset.Zero
                                         },
                                         onMove = moveAttach,
+                                        onDragDelta = { dragOffset = it },
                                     )
-                                    .alpha(if (draggingAction == action) 0.55f else 1f),
+                                    .zIndex(if (draggingAction == action) 2f else 0f)
+                                    .offset {
+                                        if (draggingAction == action) {
+                                            androidx.compose.ui.unit.IntOffset(
+                                                dragOffset.x.roundToInt(),
+                                                dragOffset.y.roundToInt(),
+                                            )
+                                        } else {
+                                            androidx.compose.ui.unit.IntOffset.Zero
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        val s = if (draggingAction == action) 1.06f else 1f
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .alpha(if (draggingAction == action) 0.95f else 1f),
                             ) {
                                 if (action == ChatAttachAction.Camera) {
                                     // 相机项中心点 1dp 透明锚点：从中心展开/收缩，不扫过整项。
