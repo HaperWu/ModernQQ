@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 15:52（Asia/Shanghai）
+2026-12-06 16:05（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,16 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 16:05 「红包」：打开宿主原生发红包页
+
+- 入口改成真实页面：`ChatAttachAction.RedPacket` → `HostPageSource.openNativeRedPacket(chat.id)` → `QqBridge.openNativeRedPacket(chatId)` → `com.tencent.mobileqq.qwallet.hb.send.impl.SendHbActivity`。
+- 关键事实（从 `classes22.dex` 反汇编 `SendHbActivity` 读出来的）：宿主**不是**从 Intent 标量 extra 取参数，而是先把 `extra_info` 当 JSON 解析成 `Map`，再 `Map.get("recv_uin")` / `Map.get("recv_type")`，赋给 `mRecvUin` / `mRecvType`。所以正确写法是：
+  `intent.putExtra("extra_info", "{\"recv_uin\":\"<uin>\",\"recv_type\":\"<1|2>\",\"hb_from_type\":\"0\"}")`（同时冗余放一份标量 extra 不影响）。
+- `recv_type`：本实现按会话前缀判断——`tim_2_/tim_3_` 视为群（"2"），其它视为单聊（"1"）。群会话打开后是「拼手气 + 红包个数」属正常；单聊分支未在真机上验证。
+- 真机：`openNativeRedPacket: chat=tim_2_961114239 uin=961114239 type=2` → `topResumedActivity=…qwallet.hb.send.impl.SendHbActivity`（「发红包」页：拼手气/普通/语音/口令），FATAL 0。
+- 探测用的临时 hook（`hookHbProbe`，hook `ContextWrapper.startActivity` 打印红包 Intent 的 extras）已删除。
+- 注意：原生 AIO 的加号面板在 QQ 9.2.55 里**没有「红包」项**（两页分别是 语音/视频/位置/文件/收藏/转账/屏幕分享/名片 与 礼物/一起听歌），所以无法「照抄原生入口」，参数是读 dex 得到的。
 
 ### 15:52 「分享屏幕」：先拉视频通话，接通后自动开共享
 

@@ -16857,6 +16857,46 @@ internal object QqBridge {
         return openNativeWallet()
     }
 
+    /**
+     * 「红包」：打开宿主原生发红包页 `SendHbActivity`。
+     * 宿主从这个页的 `extra_info`（JSON 字符串）里读 `recv_uin` / `recv_type`，不是直接读 Intent 的标量 extra。
+     */
+    fun openNativeRedPacket(chatId: String): Boolean {
+        if (!isHost) return false
+        val uin = chatPeerUins[chatId] ?: 0L
+        if (uin <= 0L) {
+            Log.w(TAG, "openNativeRedPacket: no peer uin chat=$chatId")
+            return false
+        }
+        val isGroup = chatId.startsWith("tim_2_") || chatId.startsWith("tim_3_")
+        return runCatching {
+            val info = org.json.JSONObject()
+                .put("recv_uin", uin.toString())
+                .put("recv_type", if (isGroup) "2" else "1")
+                .put("hb_from_type", "0")
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    HostPaths.PACKAGE,
+                    "com.tencent.mobileqq.qwallet.hb.send.impl.SendHbActivity",
+                )
+                putExtra("extra_info", info.toString())
+                putExtra("recv_uin", uin.toString())
+                putExtra("recv_type", if (isGroup) "2" else "1")
+            }
+            val ctx = lastResumedActivity.get()
+            if (ctx != null) {
+                ctx.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                hostContext()?.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeRedPacket: chat=$chatId uin=$uin type=${if (isGroup) 2 else 1}")
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeRedPacket failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+    }
+
     fun openNativeWallet(): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
@@ -23867,6 +23907,8 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeEditProfile(): Boolean = QqBridge.openNativeEditProfile()
 
     override fun openNativeWallet(): Boolean = QqBridge.openNativeWallet()
+
+    override fun openNativeRedPacket(chatId: String): Boolean = QqBridge.openNativeRedPacket(chatId)
 
     override fun openNativeTransfer(chatId: String): Boolean = QqBridge.openNativeTransfer(chatId)
 
