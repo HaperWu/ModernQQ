@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
+import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.data.model.TagGroup
 import io.github.haperwu.modernqq.data.repository.ContentRepository
 import io.github.haperwu.modernqq.data.source.AppDataSources
@@ -41,6 +42,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 
 /**
  * 分组页（QQ 原生分组）。根据 [LocalUiMode] 分发到 Material / Miuix 两套实现。
@@ -57,32 +59,46 @@ fun TagsScreen() {
     // 「分组」= QQ 原生分组（内核 BuddyListCategory）。宿主拿不到时回落到示例数据。
     var loading by remember { mutableStateOf(true) }
     var groups by remember { mutableStateOf<List<TagGroup>>(emptyList()) }
+    var contactsById by remember { mutableStateOf<Map<String, ContactItem>>(emptyMap()) }
     LaunchedEffect(Unit) {
-        val host = withContext(Dispatchers.IO) {
-            AppDataSources.hostPageSource?.loadFriendGroups()
+        val (host, contacts) = withContext(Dispatchers.IO) {
+            (AppDataSources.hostPageSource?.loadFriendGroups()) to
+                (AppDataSources.contactSource?.loadContacts().orEmpty())
         }
         groups = host ?: ContentRepository.tags
+        contactsById = contacts.associateBy { it.id }
         loading = false
     }
 
+    // 展开态：点分组行展开成员，再点收起；点成员跳资料页。
+    var expandedIds by remember { mutableStateOf(setOf<String>()) }
+    val onToggle: (TagGroup) -> Unit = { group ->
+        expandedIds = if (group.id in expandedIds) expandedIds - group.id else expandedIds + group.id
+    }
+    val onMemberClick: (String) -> Unit = { contactId ->
+        navigator.push(
+            Route.ContactDetail(contactId = contactId),
+        )
+    }
     var viewing by remember { mutableStateOf<TagGroup?>(null) }
-    val onTagClick: (TagGroup) -> Unit = { group -> viewing = group }
-    // 分组由 QQ 维护，这里不提供改名/删除/加人。
-    val noop: (TagGroup) -> Unit = {}
 
     when (LocalUiMode.current) {
         UiMode.Material -> TagsMaterial(
             tags = groups,
             onBack = onBack,
-            onTagClick = onTagClick,
-            onTagLongClick = noop,
+            expandedIds = expandedIds,
+            onToggle = onToggle,
+            onMemberClick = onMemberClick,
+            avatarOf = { id -> contactsById[id]?.avatarPath },
         )
 
         UiMode.Miuix -> TagsMiuix(
             tags = groups,
             onBack = onBack,
-            onTagClick = onTagClick,
-            onTagLongClick = noop,
+            expandedIds = expandedIds,
+            onToggle = onToggle,
+            onMemberClick = onMemberClick,
+            avatarOf = { id -> contactsById[id]?.avatarPath },
         )
     }
 

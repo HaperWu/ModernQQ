@@ -7771,7 +7771,12 @@ internal object QqBridge {
                     ?: (nickMap?.get(uid) as? String)?.takeIf { it.isNotBlank() }
                     ?: "好友"
             }
-            io.github.haperwu.modernqq.data.model.TagGroup(id = id, name = name, memberNames = members)
+            io.github.haperwu.modernqq.data.model.TagGroup(
+                id = id,
+                name = name,
+                memberNames = members,
+                memberIds = uids.map { uid -> "tim_friend_$uid" },
+            )
         }
     }
 
