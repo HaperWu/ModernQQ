@@ -5,6 +5,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -25,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -41,11 +48,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.TagGroup
 import io.github.haperwu.modernqq.data.repository.ContentRepository
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.TonalCard
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
@@ -59,8 +68,10 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
 fun TagsMaterial(
     tags: List<TagGroup>,
     onBack: () -> Unit,
-    onTagClick: (TagGroup) -> Unit,
-    onTagLongClick: (TagGroup) -> Unit,
+    expandedIds: Set<String>,
+    onToggle: (TagGroup) -> Unit,
+    onMemberClick: (String) -> Unit,
+    avatarOf: (String) -> String? = { null },
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -112,8 +123,10 @@ fun TagsMaterial(
                 tags.forEach { tag ->
                     TagCardMaterial(
                         tag = tag,
-                        onClick = { onTagClick(tag) },
-                        onLongClick = { onTagLongClick(tag) },
+                        expanded = tag.id in expandedIds,
+                        onToggle = { onToggle(tag) },
+                        onMemberClick = onMemberClick,
+                        avatarOf = avatarOf,
                     )
                 }
             }
@@ -154,18 +167,26 @@ private fun TagsNewEntryMaterial(onClick: () -> Unit) {
 @Composable
 private fun TagCardMaterial(
     tag: TagGroup,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onMemberClick: (String) -> Unit,
+    avatarOf: (String) -> String? = { null },
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    // TonalCard 只有 onClick；长按用 combinedClickable 包一层。
+    // 分组卡：点一行展开/收起；展开后每个成员一行，点成员跳资料页。
     TonalCard(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(onClick = onToggle, onLongClick = onToggle),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = tag.name,
                     style = MaterialTheme.typography.titleMedium,
@@ -177,17 +198,53 @@ private fun TagCardMaterial(
                     style = MaterialTheme.typography.bodyMedium,
                     color = colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
-            if (tag.memberNames.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    tag.memberNames.forEach { name ->
-                        TagMemberChipMaterial(name = name)
+            if (expanded) {
+                tag.memberNames.forEachIndexed { index, name ->
+                    val contactId = tag.memberIds.getOrNull(index)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = contactId != null) { contactId?.let(onMemberClick) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChatAvatar(
+                            name = name,
+                            seed = tagMemberAvatarSeed(name),
+                            size = 34.dp,
+                            avatarPath = rememberContactAvatarPath(contactId.orEmpty(), contactId?.let(avatarOf)),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
+                }
+                if (tag.memberNames.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.tags_members_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                    )
                 }
             }
         }

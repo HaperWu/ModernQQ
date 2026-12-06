@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 11:26（Asia/Shanghai）
+2026-12-06 11:40（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,19 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 11:40 分组页改成「点击展开 + 点成员进资料页」
+
+- 需求：`User said (m07739): "分组样式应是点击后展开 点击人物跳转到人物资料"`、`User said (m07817): "没有显示头像"`。
+- 数据：`TagGroup` 新增 `memberIds: List<String> = emptyList()`（与 `memberNames` 一一对应，值形如 `tim_friend_<uid>`）；
+  `QqBridge.loadFriendGroups()` 用同一个 `uids` 列表同时产出名字与 id（之前只给名字，点击无法路由）。
+- UI（Material `TagsMaterial.kt` / Miuix `TagsMiuix.kt`）：
+  - 分组卡从「名称 + 成员 chip」改为折叠行：名称 / N 人 / 展开箭头（`ExpandLess`/`ExpandMore`），点整行或整卡切换展开态；
+  - 展开后一人一行：真实头像（`rememberContactAvatarPath(id, avatarOf(id))`）+ 名字 + `ChevronRight`，点行 `navigator.push(Route.ContactDetail(contactId = id))`；
+  - `TagsScreen` 里用 `expandedIds: Set<String>` 记录展开，`LaunchedEffect` 里同时取分组与联系人（`contactsById`），把 `avatarOf = { contactsById[it]?.avatarPath }` 传下去。
+- 坑：排查「点了不展开」时先怀疑点击没命中——临时日志证明 `onToggle` 有触发、`memberIds` 也有值，实际是 `input tap` 的 y 坐标落在卡片空白处；
+  `TagsMiuix.kt` 里还踩了 `androidx.compose.material3.Icon` 与 `top.yukonga.miuix.kmp.basic.Icon` 同名重载歧义（把 Material 的那个 `import ... as MaterialIcon` 消歧）。
+- 真机：分组页初始折叠；点「我的好友」展开 3 个成员且头像为真实头像（埃菲尔铁塔 / 67 小丑 / 夜景头像）；点成员进「用户资料」页；再点标题收起。FATAL 0，构建 55s。
 
 ### 11:26 发布 0.4.0（versionCode 8）
 

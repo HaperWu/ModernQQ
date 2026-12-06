@@ -29,7 +29,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon as MaterialIcon
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -45,6 +50,7 @@ import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.TagGroup
 import io.github.haperwu.modernqq.data.repository.ContentRepository
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.CardItem
@@ -71,8 +77,10 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun TagsMiuix(
     tags: List<TagGroup>,
     onBack: () -> Unit,
-    onTagClick: (TagGroup) -> Unit,
-    onTagLongClick: (TagGroup) -> Unit,
+    expandedIds: Set<String>,
+    onToggle: (TagGroup) -> Unit,
+    onMemberClick: (String) -> Unit,
+    avatarOf: (String) -> String? = { null },
 ) {
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -140,8 +148,10 @@ fun TagsMiuix(
                             CardItem(tag.id) {
                                 TagSegmentMiuix(
                                     tag = tag,
-                                    onClick = { onTagClick(tag) },
-                                    onLongClick = { onTagLongClick(tag) },
+                                    expanded = tag.id in expandedIds,
+                                    onToggle = { onToggle(tag) },
+                                    onMemberClick = onMemberClick,
+                                    avatarOf = avatarOf,
                                 )
                             }
                         },
@@ -172,21 +182,27 @@ private fun HyperBackIcon(onClick: () -> Unit) {
     }
 }
 
-/** 单个标签分段内容：名称 + 人数 + 成员 chip 自动换行。 */
-@OptIn(ExperimentalLayoutApi::class)
+/** 单个分组分段：点标题行展开/收起；展开后一人一行，点成员跳资料页。 */
 @Composable
 private fun TagSegmentMiuix(
     tag: TagGroup,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onMemberClick: (String) -> Unit,
+    avatarOf: (String) -> String? = { null },
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(14.dp),
+            .padding(vertical = 6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = tag.name,
                 fontSize = 16.sp,
@@ -199,18 +215,56 @@ private fun TagSegmentMiuix(
                 fontSize = 12.sp,
                 color = colorScheme.onSurfaceVariantSummary,
             )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(20.dp),
+            )
         }
-        if (tag.memberNames.isNotEmpty()) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                tag.memberNames.forEach { name ->
-                    TagMemberChipMiuix(name = name)
+        if (expanded) {
+            tag.memberNames.forEachIndexed { index, name ->
+                val contactId = tag.memberIds.getOrNull(index)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = contactId != null) {
+                            contactId?.let(onMemberClick)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChatAvatar(
+                        name = name,
+                        seed = tagMemberAvatarSeed(name),
+                        size = 32.dp,
+                        avatarPath = rememberContactAvatarPath(contactId.orEmpty(), contactId?.let(avatarOf)),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = name,
+                        fontSize = 15.sp,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
+            }
+            if (tag.memberNames.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.tags_members_empty),
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                )
             }
         }
     }

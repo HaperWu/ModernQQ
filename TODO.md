@@ -13,6 +13,8 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 分组页点击展开、点成员进资料页、成员显示真实头像（2026-12-06 11:40）
+
 - [x] 发布 0.4.0（2026-12-06 11:26）：versionCode 8，APK sha256 `41be6668…1ffef`，tag `8-0.4.0`，两仓库 release 已上传
 
 - [x] 标签改成 QQ 原生分组（2026-12-06 11:22）：数据走 `BuddyService.getBuddyListFromCache` 的 `BuddyListCategory`，分组页只读，Miuix 下弹层改 `GlassDialog`

@@ -116,6 +116,8 @@ data class TagGroup(
     val id: String,
     val name: String,
     val memberNames: List<String>,
+    /** 与 [memberNames] 一一对应的联系人 id（`tim_friend_<uid>`），用于点击跳转资料页。 */
+    val memberIds: List<String> = emptyList(),
 )
 
 @Immutable
