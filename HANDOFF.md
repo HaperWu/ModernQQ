@@ -16,7 +16,7 @@
 # 项目交接
 
 ## 更新时间
-2026-12-06 13:22（Asia/Shanghai）
+2026-12-06 13:28（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
@@ -331,6 +331,14 @@ QQ 原生界面被我们接管后，QQ 自己不再渲染头像 → 缓存永远
   - https://github.com/HaperWu/ModernQQ/releases/tag/6-0.2.1
   - https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/6-0.2.1
 - 0.2.1 内容：@ 艾特标蓝可点跳资料页；QQ号/电话标蓝 + 复制/呼叫/加通讯录/找人·群；聊天信息页长按改对方头像（本机）并同步到消息·联系人列表与聊天顶栏；点头像全屏预览 + 长按存相册；「QQ频道」「我的关联QQ账号」不再显示「QQ用户(0)」；加号「创建群聊」改走 QQ 原生建群页。
+
+### 13:28 通话记录气泡支持「点击回拨」
+
+- 需求（`User said (m08550): "点击通话记录可以回拨"`）；QQ 原生气泡本来就写着「已取消，点击重拨」，我们之前只画了文字没有点击。
+- 做法：新增 `ui/screen/chat/CallRedial.kt` 的 `val LocalCallRedial = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }`（true=语音、false=视频），避免给 `ChatDetailMaterial/Miuix → ChatBubble* → CallBubble*` 层层加参数。
+- `ChatDetailScreen.kt` 的 `CompositionLocalProvider` 里加 `LocalCallRedial provides startTimCall`（复用顶部那套：`AppDataSources.callSource.startVoiceCall/startVideoCall(chat.id)`，失败 Toast `chat_call_failed`，独立形态 `chat_call_host_only`）。
+- `CallBubbleMaterial`（`ChatDetailMaterial.kt:1853`）在 `Surface` 上加 `Modifier.clickable { redial.invoke(!message.callVideo) }`；`CallBubbleMiuix`（`ChatDetailMiuix.kt`）在 `Row` 的 modifier 链上加同样点击。`redial == null`（独立 App）时不可点。
+- 真机：点「已取消，点击重拨」→ 拉起 `com.tencent.av.ui.AVActivity` 通话界面，挂断后聊天页新增一条通话记录（「对方已拒绝」），FATAL 0；`:app:assembleRelease` 1m 3s。
 
 ### 13:22 消息列表：频道会话标题后面加蓝色「#」
 

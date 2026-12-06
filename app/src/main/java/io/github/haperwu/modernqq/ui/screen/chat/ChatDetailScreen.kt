@@ -1526,6 +1526,8 @@ private fun ChatDetailContent(
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
+            // 通话记录气泡点击回拨：直接复用顶部那套 startTimCall（失败会 Toast）。
+            LocalCallRedial provides startTimCall,
         ) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(

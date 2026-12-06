@@ -1856,10 +1856,17 @@ private fun CallBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
+    // 通话记录气泡点一下就能回拨（QQ 原生行为）；无 callSource 的独立形态不响应。
+    val redial = LocalCallRedial.current
     Surface(
         shape = chatBubbleShape(position, message.isMe),
         color = container,
         contentColor = content,
+        modifier = if (redial != null) {
+            Modifier.clickable { redial.invoke(!message.callVideo) }
+        } else {
+            Modifier
+        },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
