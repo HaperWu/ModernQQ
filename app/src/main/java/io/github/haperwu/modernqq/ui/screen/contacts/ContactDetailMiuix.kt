@@ -333,7 +333,7 @@ internal fun ContactDetailMiuix(
     // 修改群名片：玻璃输入对话框；打开时重置为成员昵称，空白不可确认（保留原校验）。
     ContactGroupPicker(
         show = showGroupPicker,
-        groups = groups,
+        groups = groups.filterNot { it.id == "9999" },
         currentName = detail.tags.firstOrNull().orEmpty(),
         onDismiss = onDismissGroupPicker,
         onPick = onPickGroup,

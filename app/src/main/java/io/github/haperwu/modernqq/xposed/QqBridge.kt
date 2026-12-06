@@ -7747,7 +7747,9 @@ internal object QqBridge {
     fun loadFriendGroups(): List<io.github.haperwu.modernqq.data.model.TagGroup>? {
         if (!isHost) return null
         val service = buddyService ?: return null
-        refreshBuddyCategories(service)
+        // 分组页/选择器每次打开都从内核缓存重读一次，刚在别处新建的分组才能立刻出现。
+        categoryNamesByUid.clear()
+        refreshBuddyCategories(service, force = true)
         if (buddyCategories.isEmpty()) return null
         val allUids = categoryNamesByUid.keys.toList()
         val nickMap = runCatching {
@@ -15616,9 +15618,17 @@ internal object QqBridge {
         val targetUid = uid.trim()
         if (targetUid.isBlank() || groupName.isBlank()) return false
         if (moveFriendToLegacyGroup(targetUid, groupName)) return true
-        // 回退：内核 setBuddyCategory（对真实分组 id 仍可能有效）。
-        val id = legacyFriendGroups()[groupName]?.toInt() ?: return false
-        return setFriendGroupByKernelId(targetUid, id)
+        // 回退：内核 setBuddyCategory —— 直接按名字在内核分组里找真实 categoryId。
+        val kernelId = runCatching {
+            buddyCategories.firstOrNull {
+                (invokeGetter(it, "getCategroyName") as? String) == groupName
+            }?.let { invokeGetter(it, "getCategoryId")?.toString()?.toIntOrNull() }
+        }.getOrNull()
+        if (kernelId == null) {
+            Log.w(TAG, "setFriendGroup: kernel group '$groupName' not found")
+            return false
+        }
+        return setFriendGroupByKernelId(targetUid, kernelId)
     }
 
     private fun setFriendGroupByKernelId(uid: String, categoryId: Int): Boolean {
