@@ -22,7 +22,11 @@
 - 解析（`QqBridge.describeArkElement`）：`app == "com.tencent.map" && view == "LocationShare"` 时读 `meta["Location.Search"]` 的 `name/address/lat/lng`，渲染成「📍 地点 / 地址」两行，并把 `lat,lng` 以 `\u0000` 附在末尾，点击仍走 `openNativeLocationView()`。
 - 真机验证：解析侧那条原生消息从「`{位置}…` 的蓝色 Ark 卡片」变成两行「📍 中山市东区街道老富头村 / 广东省中山市中山市康湾路」；发送侧用一次性临时触发发到群 `1136847965`（`tim_2_1136847965`），列表预览出现 `Haper: [位置]中山市东区街道老富头村`，进群可见同样的两行气泡。
 - 临时物已清理：`QqBridge.describeElements` 的 `locProbe` 探针、`QqUiHook.hookActivityResume` 里的临时发送触发都已删除；清理后重新构建装机冷启 `FATAL` 为 0。
-- 未做：地图缩略图卡片；原生客户端里这条 Ark 的实际外观尚未截图确认（`QQMapActivity` 也仍是「选择位置」形态）。
+- 位置卡片外观（2026-12-11 23:59 补齐）：用户要求「卡片外观与地图页面都用原生的」（参照 `/sdcard/a1.jpg`、`a2.jpg`）。
+  - 卡片：`ChatDetailMaterial.kt` / `ChatDetailMiuix.kt` 新增 `LocationCardBubbleMaterial/ Miuix`，`arkApp == "com.tencent.map"` 时走它 —— 白底卡片、上面地点名 + 地址、下面地图缩略图，整卡点击 `openNativeLocationView`；不再借用通用 ARK 卡片的「来源/标签/页脚」结构。
+  - 缩略图：**不联网抓瓦片**（`rt0.map.gtimg.com` 的 vector 瓦片无鉴权全白、`sateTiles` 高倍全白），改为「让宿主自己画、我们截图」：`QqBridge.openNativeLocationView` 在 intent 里带 `modernqq_loc_snap=<cache>/m3tim_locmap/<md5(lat,lng)>.png`；`QQMapActivity` 跑在 **`:map` 进程**，所以 `ModernQQModule.onPackageReady` 对 `com.tencent.mobileqq:map` 单独安装 `QqUiHook.installMapSnapshot()`（只 hook `Activity.onWindowFocusChanged`，不装任何 UI hook），`PixelCopy` 截窗口 → 裁中间 2:1 → PNG 落地；解析侧用 `locationThumbFile(lat,lng)` 命中缓存即作为卡片缩略图。
+  - 真机验证：点位置卡片 → `openNativeLocationView: lat=22.537861 lng=113.403754` → `location snapshot saved: 15bfddf5….png` → 返回会话两张位置卡片都带上了腾讯地图底图与红蓝点，布局与原生一致。
+- 未做：原生客户端里我们自己发出的这条 Ark 的实际外观尚未截图确认；`QQMapActivity` 仍是「选择位置」形态（右上「发送」）。
 
 # 项目交接
 

@@ -5083,6 +5083,10 @@ internal object QqBridge {
                 putExtra("lat", lat)
                 putExtra("lon", lng)
                 putExtra("title", "位置")
+                // 地图页跑在 :map 进程，主进程的 pending 变量传不过去，用 intent 带上截图目标路径。
+                locationThumbTarget(lat.toString(), lng.toString())?.let {
+                    putExtra("modernqq_loc_snap", it.absolutePath)
+                }
             }
             val act = lastResumedActivity.get()
             if (act != null) {
@@ -5091,6 +5095,8 @@ internal object QqBridge {
                 intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 hostContext()?.startActivity(intent)
             }
+            // 记下这次要截图的坐标，QQMapActivity 起来后由 QqUiHook 截图存成卡片缩略图。
+            pendingLocationSnap = locationThumbTarget(lat.toString(), lng.toString())
             Log.i(TAG, "openNativeLocationView: lat=$lat lng=$lng")
             true
         }.getOrElse {
@@ -9070,7 +9076,16 @@ internal object QqBridge {
                     if (shown.isNotEmpty()) {
                         val coords = if (lat.isNotEmpty() && lng.isNotEmpty()) "$lat,$lng" else ""
                         val content = "📍 " + shown + if (coords.isBlank()) "" else "\u0000" + coords
-                        ElementInfo(ChatMessageType.ARK, content)
+                        // 原生位置卡片：标题=地点名、描述=地址、缩略图=我们截图缓存（有则显示），
+                        // 不显示来源/标签/页脚，布局由 UI 按 arkApp 特判。
+                        ElementInfo(
+                            type = ChatMessageType.ARK,
+                            content = content,
+                            arkApp = "com.tencent.map",
+                            arkTitle = name,
+                            arkDesc = address,
+                            arkPreviewPath = locationThumbFile(lat, lng),
+                        )
                     } else {
                         null
                     }
@@ -9213,6 +9228,28 @@ internal object QqBridge {
             arkPrompt = promptDisplay,
             arkGroupNotice = groupNoticeCard,
         )
+    }
+
+    /** 位置卡片缩略图：宿主的 QQMapActivity 截图缓存（按 坐标 命名）。 */
+    private fun locationThumbFile(lat: String, lng: String): String? {
+        if (lat.isBlank() || lng.isBlank()) return null
+        val context = appContext() ?: return null
+        val dir = java.io.File(context.cacheDir, "m3tim_locmap").apply { mkdirs() }
+        val target = java.io.File(dir, arkMd5("$lat,$lng") + ".png")
+        return if (target.isFile && target.length() > 0L) target.absolutePath else null
+    }
+
+    /** 本次打开地图时想截图的目标文件（null=不需要截图）。 */
+    @Volatile
+    var pendingLocationSnap: java.io.File? = null
+        private set
+
+    /** 供截图器拿到「这次要截哪张图」的目标文件；null 表示不需要截图。 */
+    fun locationThumbTarget(lat: String, lng: String): java.io.File? {
+        if (lat.isBlank() || lng.isBlank()) return null
+        val context = appContext() ?: return null
+        val dir = java.io.File(context.cacheDir, "m3tim_locmap").apply { mkdirs() }
+        return java.io.File(dir, arkMd5("$lat,$lng") + ".png")
     }
 
     private fun arkCacheDir(context: Context): java.io.File =
