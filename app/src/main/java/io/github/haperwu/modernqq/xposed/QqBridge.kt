@@ -5114,8 +5114,11 @@ internal object QqBridge {
             val cl = hostClassLoader() ?: return false
             val intentClass = Class.forName("android.content.Intent", false, cl)
             val intent = intentClass.getConstructor().newInstance()
+            // QQ 原生「发送位置」选点页（a3）：QPublicFragmentActivity + PoiMapPartFragment
             intentClass.getMethod("setClassName", String::class.java, String::class.java)
-                .invoke(intent, activity.packageName, "com.tencent.mobileqq.activity.QQMapActivity")
+                .invoke(intent, activity.packageName, "com.tencent.mobileqq.activity.QPublicFragmentActivity")
+            intentClass.getMethod("putExtra", String::class.java, String::class.java)
+                .invoke(intent, "public_fragment_class", "com.tencent.biz.map.poi.PoiMapPartFragment")
             if (peerUin > 0L) {
                 intentClass.getMethod("putExtra", String::class.java, Long::class.javaPrimitiveType)
                     .invoke(intent, "friend_uin", peerUin)
@@ -5146,22 +5149,21 @@ internal object QqBridge {
         runCatching {
             val bundle = android.content.Intent::class.java.getMethod("getExtras").invoke(data)
                 as? android.os.Bundle
-            val keys = bundle?.keySet()?.joinToString(",").orEmpty()
-            Log.i(TAG, "handleLocationPickerResult: resultCode=$resultCode keys=$keys")
-            bundle?.keySet()?.forEach { k ->
-                Log.i(TAG, "handleLocationPickerResult: $k=${bundle.get(k)}")
-            }
             if (chatId == null) return
             // QQ 的 extras 里有经纬度和地址，具体键名以日志为准（首次实现按常见键取）。
             val lat = bundle?.get("latitude")?.toString()?.toDoubleOrNull()
                 ?: bundle?.get("lat")?.toString()?.toDoubleOrNull()
             val lng = bundle?.get("longitude")?.toString()?.toDoubleOrNull()
                 ?: bundle?.get("lng")?.toString()?.toDoubleOrNull()
-            // QQMapActivity 回传的键：summary=地点名、description=详细地址、title=「位置分享」。
-            val address = bundle?.get("description")?.toString()
+            // 不同版本回传的键不一样：PoiMapPartFragment 是 title/description=地点名、summary=地址；
+            // 老 QQMapActivity 是 summary=地点名、description=地址。按「谁像地点名」判断。
+            val title = bundle?.get("title")?.toString().orEmpty()
+            val desc = bundle?.get("description")?.toString().orEmpty()
+            val summary = bundle?.get("summary")?.toString().orEmpty()
+            val name = listOf(title, desc, summary).firstOrNull { it.isNotBlank() }.orEmpty()
+            val address = listOf(summary, desc)
+                .firstOrNull { it.isNotBlank() && it != name }
                 ?: bundle?.get("address")?.toString().orEmpty()
-            val name = bundle?.get("summary")?.toString()
-                ?: bundle?.get("name")?.toString().orEmpty()
             if (lat != null && lng != null) {
                 sendLocationMessage(chatId, lat, lng, address, name)
             }
