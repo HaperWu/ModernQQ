@@ -1,3 +1,12 @@
+### 00:45 发版 v0.7.1（versionCode 12）
+
+- 版本：`versionCode 12` / `versionName "0.7.1"`，`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=0.7.1` / `versionCode=12`。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，4,368,441 B，sha256 `cff212802c064413d65cdbfbdfedf2487f81cf8de026b4cc3d72660da42b8667`。
+- 提交 `e788d07 release: v0.7.1 (versionCode 12)`，tag `12-0.7.1`；`HaperWu/ModernQQ` 与 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 两个 release 均上传 `ModernQQ-v0.7.1.apk`。
+- 装机核对：`versionCode=12`、`versionName=0.7.1`，冷启动 FATAL 0。
+- 本版内容：位置卡片原生外观（白底卡片 + 地点名/地址 + 腾讯地图缩略图）、位置消息改用原生 Ark 收发一致、卡片点击打开宿主位置详情页 `com.tencent.biz.PoiMapActivity`、`:map` 进程截图 hook。
+- 坑：`git push --tags` 若远端已有同名 tag 会整体报错（提示「该标签在远程已经存在」），但 `main` 仍会推上去；用 `git ls-remote` 对 tag/head 的 SHA 双重核对。
+
 ### 00:58 原生界面模式下返回键直接回桌面（**未修好，进行中**）
 
 - 用户报：进原生 QQ 页面 → 打开一个会话 → 返回 → 直接到桌面（应回原生消息列表）。
