@@ -13,10 +13,21 @@
 - 验证：`predictive back registered/unregistered` 日志都出现；但原生聊天里按返回仍退到桌面。
 - 下一步见 `TODO.md` 顶部该条。
 
+### 23:30 位置消息改成原生 Ark 结构（发送 + 解析）
+
+- 用户给的线索：原生位置消息是自己发给自己的那条（`User said (m10468)` 同时要求「位置测试只发群 1136847965」）。
+- 探针结论：**原生「位置」不是 `ShareLocationElement`，而是 Ark（`elementType = 10`）**；`getShareLocationElement()` 分支在真机上一次都没命中。原生样本原文：
+  `{"app":"com.tencent.map","config":{"autosize":false,"ctime":1797001299,"forward":true,"token":"699fa4b2c6267673a5e0d1d2ce27b15d","type":"normal"},"desc":"","from":1,"meta":{"Location.Search":{"address":"广东省中山市中山市康湾路","enum_relation_type":0,"from":"plusPanel","from_account":2445076301,"id":"","lat":"22.537861","lng":"113.403754","name":"中山市东区街道老富头村","uint64_peer_account":2445076301}},"prompt":"[位置]中山市东区街道老富头村","ver":"1.1.2.21","view":"LocationShare"}`
+- 发送（`QqBridge.sendLocationMessage`）：按上面结构生成 Ark（`lat/lng` 也是字符串、`from_account`=自己 uin、`uint64_peer_account`=对方 uin、`token` 随机 32 位 hex、`ctime` 当前秒），用 `ArkElement(String bytesData, LinkInfo, Integer)` + `newMsgElement(cl, ELEMENT_TYPE_ARK)` + `setArkElement` + `sendElements`。
+- 解析（`QqBridge.describeArkElement`）：`app == "com.tencent.map" && view == "LocationShare"` 时读 `meta["Location.Search"]` 的 `name/address/lat/lng`，渲染成「📍 地点 / 地址」两行，并把 `lat,lng` 以 `\u0000` 附在末尾，点击仍走 `openNativeLocationView()`。
+- 真机验证：解析侧那条原生消息从「`{位置}…` 的蓝色 Ark 卡片」变成两行「📍 中山市东区街道老富头村 / 广东省中山市中山市康湾路」；发送侧用一次性临时触发发到群 `1136847965`（`tim_2_1136847965`），列表预览出现 `Haper: [位置]中山市东区街道老富头村`，进群可见同样的两行气泡。
+- 临时物已清理：`QqBridge.describeElements` 的 `locProbe` 探针、`QqUiHook.hookActivityResume` 里的临时发送触发都已删除；清理后重新构建装机冷启 `FATAL` 为 0。
+- 未做：地图缩略图卡片；原生客户端里这条 Ark 的实际外观尚未截图确认（`QQMapActivity` 也仍是「选择位置」形态）。
+
 # 项目交接
 
 ## 更新时间
-2026-12-06 17:10（Asia/Shanghai）
+2026-12-11 23:30（Asia/Shanghai）
 
 ## 项目目标
 用自写的 **Jetpack Compose** 界面整体接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 的官方 UI。
