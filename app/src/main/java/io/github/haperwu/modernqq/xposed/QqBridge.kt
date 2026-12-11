@@ -5071,18 +5071,19 @@ internal object QqBridge {
      * QQ 的 `QPublicFragmentActivity` + location 系列 Fragment 依赖实时共享会话（`LocationRoom`），
      * 直启必崩（`LocationRoom$b.hashCode` NPE），所以走 `QQMapActivity` 这个原生地图页。
      */
-    fun openNativeLocationView(coords: String): Boolean {
+    fun openNativeLocationView(coords: String, name: String = "", address: String = ""): Boolean {
         val parts = coords.split(",")
         val lat = parts.getOrNull(0)?.toDoubleOrNull() ?: return false
         val lng = parts.getOrNull(1)?.toDoubleOrNull() ?: return false
         return runCatching {
+            // 用宿主的位置详情页（PoiMapActivity）：与原生「点位置消息」看到的一致
+            // ——地图 + 底部「地点名 / 距离 / 地址 / 导航」，不是选点形态。
             val intent = android.content.Intent().apply {
-                setClassName(HostPaths.PACKAGE, "com.tencent.mobileqq.activity.QQMapActivity")
-                putExtra("latitude", lat)
-                putExtra("longitude", lng)
-                putExtra("lat", lat)
-                putExtra("lon", lng)
-                putExtra("title", "位置")
+                setClassName(HostPaths.PACKAGE, "com.tencent.biz.PoiMapActivity")
+                putExtra("lat", lat.toString())
+                putExtra("lon", lng.toString())
+                putExtra("title", name.ifBlank { "位置" })
+                putExtra("loc", address)
                 // 地图页跑在 :map 进程，主进程的 pending 变量传不过去，用 intent 带上截图目标路径。
                 locationThumbTarget(lat.toString(), lng.toString())?.let {
                     putExtra("modernqq_loc_snap", it.absolutePath)

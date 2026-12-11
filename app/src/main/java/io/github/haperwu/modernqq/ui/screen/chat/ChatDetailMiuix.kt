@@ -2384,7 +2384,11 @@ private fun LocationCardBubbleMiuix(message: ChatMessage) {
                 } else {
                     Modifier.clickable {
                         runCatching {
-                            io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationView(coords)
+                            io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationView(
+                                coords,
+                                name = message.arkTitle,
+                                address = message.arkDesc,
+                            )
                         }
                     }
                 },

@@ -26,7 +26,10 @@
   - 卡片：`ChatDetailMaterial.kt` / `ChatDetailMiuix.kt` 新增 `LocationCardBubbleMaterial/ Miuix`，`arkApp == "com.tencent.map"` 时走它 —— 白底卡片、上面地点名 + 地址、下面地图缩略图，整卡点击 `openNativeLocationView`；不再借用通用 ARK 卡片的「来源/标签/页脚」结构。
   - 缩略图：**不联网抓瓦片**（`rt0.map.gtimg.com` 的 vector 瓦片无鉴权全白、`sateTiles` 高倍全白），改为「让宿主自己画、我们截图」：`QqBridge.openNativeLocationView` 在 intent 里带 `modernqq_loc_snap=<cache>/m3tim_locmap/<md5(lat,lng)>.png`；`QQMapActivity` 跑在 **`:map` 进程**，所以 `ModernQQModule.onPackageReady` 对 `com.tencent.mobileqq:map` 单独安装 `QqUiHook.installMapSnapshot()`（只 hook `Activity.onWindowFocusChanged`，不装任何 UI hook），`PixelCopy` 截窗口 → 裁中间 2:1 → PNG 落地；解析侧用 `locationThumbFile(lat,lng)` 命中缓存即作为卡片缩略图。
   - 真机验证：点位置卡片 → `openNativeLocationView: lat=22.537861 lng=113.403754` → `location snapshot saved: 15bfddf5….png` → 返回会话两张位置卡片都带上了腾讯地图底图与红蓝点，布局与原生一致。
-- 未做：原生客户端里我们自己发出的这条 Ark 的实际外观尚未截图确认；`QQMapActivity` 仍是「选择位置」形态（右上「发送」）。
+- 地图页改原生详情页（2026-12-12 00:16，参照 `/sdcard/a2.jpg`）：`QqBridge.openNativeLocationView` 从 `com.tencent.mobileqq.activity.QQMapActivity`（选点形态、右上「发送」）改为 `com.tencent.biz.PoiMapActivity`（宿主位置详情页：蓝顶栏「位置」+ 地图 + 底部「地点名 / 距离 x 公里 / 地址 / 导航」），extras 用 `lat`/`lon`（**字符串**）+ `title`（地点名，空则「位置」）+ `loc`（地址）；UI 侧调用点改成 `openNativeLocationView(coords, name = message.arkTitle, address = message.arkDesc)`。
+  - `PoiMapActivity` 同样跑在 `com.tencent.mobileqq:map` 进程，所以 `QqUiHook` 的截图判定抽成 `isNativeMapPage(activity)`（同时认 `com.tencent.biz.PoiMapActivity` 与 `com.tencent.mobileqq.activity.QQMapActivity`），`:map` 进程的 `installMapSnapshot` 也走它。
+  - 真机：点卡片 → `topResumedActivity=…/com.tencent.biz.PoiMapActivity t420`，页面即 a2 那种详情页（名称被截断为「中山市东区街道老富…」、`距离我1.9公里`、`广东省中山市中山市康湾路`、右下「导航」）。
+- 未做：原生客户端里我们自己发出的这条 Ark 的实际外观尚未截图确认；`PoiMapActivity` 只有「导航」，a2 里的「打车」按钮 QQ 这版没有。
 
 # 项目交接
 

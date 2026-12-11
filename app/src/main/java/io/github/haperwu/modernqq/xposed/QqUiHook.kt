@@ -207,7 +207,7 @@ internal object QqUiHook {
             }
             (chain.thisObject as? Activity)?.let { activity ->
                 onActivityEvent(module, activity, hostEvent = true)
-                if (activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity") {
+                if (isNativeMapPage(activity)) {
                     scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
                 }
             }
@@ -219,6 +219,13 @@ internal object QqUiHook {
      * 位置卡片缩略图：宿主 QQMapActivity 渲染完成后，把这扇窗口截成一张图存到缓存目录，
      * 我们的「位置卡片」下次渲染时就会带上真实的地图画面（与原生卡片一致）。
      */
+    /** 位置详情页（宿主地图页）：两种候选类名，缩略图截图对它们都生效。 */
+    private fun isNativeMapPage(activity: Activity): Boolean {
+        val name = activity.javaClass.name
+        return name == "com.tencent.biz.PoiMapActivity" ||
+            name == "com.tencent.mobileqq.activity.QQMapActivity"
+    }
+
     /** :map 进程里的轻量安装：只做「位置卡片缩略图」截图，不挂任何 UI hook。 */
     fun installMapSnapshot(module: ModernQQModule) {
         val method = Activity::class.java.getDeclaredMethod(
@@ -229,9 +236,7 @@ internal object QqUiHook {
             val result = chain.proceed()
             val hasFocus = chain.args.firstOrNull() as? Boolean == true
             val activity = chain.thisObject as? Activity
-            if (hasFocus && activity != null &&
-                activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity"
-            ) {
+            if (hasFocus && activity != null && isNativeMapPage(activity)) {
                 val path = activity.intent?.getStringExtra("modernqq_loc_snap")
                 if (!path.isNullOrBlank()) {
                     scheduleLocationSnapshot(activity, java.io.File(path))
