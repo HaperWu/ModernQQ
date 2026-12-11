@@ -167,6 +167,13 @@ class ModernQQModule : XposedModule() {
         // QQ 的 :qzone / :msf / :qzone_plugin 等子进程也会走到这里；只有主进程有
         // SplashActivity。processName 为空时无法判断，按主进程处理（保持旧行为）。
         val processName = currentProcessName()
+        // :map 进程单独处理：位置消息里的地图缩略图要在 QQMapActivity 所在进程截图。
+        if (!processName.isNullOrEmpty() && processName == "$TARGET_PACKAGE:map") {
+            hostClassLoader = param.classLoader
+            runCatching { QqUiHook.installMapSnapshot(this) }
+                .onFailure { Log.w(TAG, "install map snapshot hook failed: ${it.message}") }
+            return
+        }
         if (!processName.isNullOrEmpty() && processName != TARGET_PACKAGE) {
             Log.i(TAG, "skip non-main process $processName")
             return

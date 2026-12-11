@@ -207,9 +207,98 @@ internal object QqUiHook {
             }
             (chain.thisObject as? Activity)?.let { activity ->
                 onActivityEvent(module, activity, hostEvent = true)
+                if (activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity") {
+                    scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
+                }
             }
             result
         }
+    }
+
+    /**
+     * 位置卡片缩略图：宿主 QQMapActivity 渲染完成后，把这扇窗口截成一张图存到缓存目录，
+     * 我们的「位置卡片」下次渲染时就会带上真实的地图画面（与原生卡片一致）。
+     */
+    /** :map 进程里的轻量安装：只做「位置卡片缩略图」截图，不挂任何 UI hook。 */
+    fun installMapSnapshot(module: ModernQQModule) {
+        val method = Activity::class.java.getDeclaredMethod(
+            "onWindowFocusChanged",
+            Boolean::class.javaPrimitiveType,
+        )
+        module.hook(method).intercept { chain ->
+            val result = chain.proceed()
+            val hasFocus = chain.args.firstOrNull() as? Boolean == true
+            val activity = chain.thisObject as? Activity
+            if (hasFocus && activity != null &&
+                activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity"
+            ) {
+                val path = activity.intent?.getStringExtra("modernqq_loc_snap")
+                if (!path.isNullOrBlank()) {
+                    scheduleLocationSnapshot(activity, java.io.File(path))
+                }
+            }
+            result
+        }
+        Log.i(TAG, "map process snapshot hook installed")
+    }
+
+    private fun scheduleLocationSnapshot(activity: Activity, pending: java.io.File?) {
+        val target = pending
+        if (target == null) {
+            Log.i(TAG, "location snapshot skipped: no pending target")
+            return
+        }
+        if (target.isFile && target.length() > 0L) return
+        mainHandler.postDelayed({
+            runCatching {
+                if (activity.isFinishing || activity.isDestroyed) return@postDelayed
+                val window = activity.window ?: return@postDelayed
+                val width = window.decorView.width
+                val height = window.decorView.height
+                if (width <= 0 || height <= 0) return@postDelayed
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    width,
+                    height,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                android.view.PixelCopy.request(
+                    window,
+                    bitmap,
+                    { result ->
+                        if (result == android.view.PixelCopy.SUCCESS) {
+                            Thread {
+                                runCatching {
+                                    // 截中间一条 2:1 的地图区域，去掉顶部标题栏与底部按钮。
+                                    val cropHeight = (width / 2).coerceAtMost(height)
+                                    val top = ((height - cropHeight) / 2).coerceAtLeast(0)
+                                    val cropped = android.graphics.Bitmap.createBitmap(
+                                        bitmap,
+                                        0,
+                                        top,
+                                        width,
+                                        cropHeight,
+                                    )
+                                    target.parentFile?.mkdirs()
+                                    java.io.FileOutputStream(target).use { output ->
+                                        cropped.compress(
+                                            android.graphics.Bitmap.CompressFormat.PNG,
+                                            90,
+                                            output,
+                                        )
+                                    }
+                                    Log.i(TAG, "location snapshot saved: ${target.name}")
+                                }.onFailure {
+                                    Log.w(TAG, "location snapshot write failed: ${it.message}")
+                                }
+                            }.start()
+                        } else {
+                            Log.w(TAG, "location snapshot PixelCopy result=$result")
+                        }
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper()),
+                )
+            }.onFailure { Log.w(TAG, "location snapshot failed: ${it.message}") }
+        }, 1_600L)
     }
 
     private fun hookWindowFocus(module: ModernQQModule) {
@@ -223,6 +312,9 @@ internal object QqUiHook {
             if (hasFocus) {
                 (chain.thisObject as? Activity)?.let { activity ->
                     onActivityEvent(module, activity, hostEvent = true)
+                    if (activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity") {
+                        scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
+                    }
                 }
             }
             result

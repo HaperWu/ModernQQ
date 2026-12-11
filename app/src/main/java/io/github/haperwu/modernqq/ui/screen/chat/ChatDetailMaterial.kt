@@ -2405,6 +2405,69 @@ private fun ChatRecordBubbleMaterial(
 }
 
 /**
+ * 位置卡片气泡（与宿主原生一致）：白底卡片，上面是地点名 + 地址，下面是地图缩略图，
+ * 整卡点击打开宿主原生地图页。缩略图来自宿主 QQMapActivity 的截图缓存，没有缓存时只显示文字。
+ */
+@Composable
+private fun LocationCardBubbleMaterial(message: ChatMessage) {
+    val colorScheme = MaterialTheme.colorScheme
+    val coords = message.content.substringAfter('\u0000', "")
+    val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 280.dp)
+            .then(
+                if (coords.isBlank()) {
+                    Modifier
+                } else {
+                    Modifier.clickable {
+                        runCatching {
+                            io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationView(coords)
+                        }
+                    }
+                },
+            ),
+        shape = RoundedCornerShape(12.dp),
+        color = colorScheme.surface,
+        contentColor = colorScheme.onSurface,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = message.arkTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (message.arkDesc.isNotBlank()) {
+                    Text(
+                        text = message.arkDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (previewBitmap != null) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = message.arkTitle.ifBlank { null },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
  * ARK 卡片气泡（小程序 / 结构化消息 / 分享卡片）：
  * 预览图 + 来源/标签行 + 标题 + 描述 + 页脚（prompt + 箭头）；点击跳转 arkJumpUrl。
  * 所有 ARK 字段都为空时退回普通文本气泡。
@@ -2419,6 +2482,10 @@ private fun ArkCardBubbleMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    if (message.arkApp == "com.tencent.map") {
+        LocationCardBubbleMaterial(message)
+        return
+    }
     val hasCardContent = message.arkSource.isNotBlank() ||
         message.arkTitle.isNotBlank() ||
         message.arkDesc.isNotBlank() ||

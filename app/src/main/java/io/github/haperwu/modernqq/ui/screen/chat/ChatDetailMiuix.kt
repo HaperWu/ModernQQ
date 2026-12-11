@@ -2368,6 +2368,71 @@ private fun ChatRecordBubbleMiuix(
 }
 
 /**
+ * 位置卡片气泡（Miuix）：与宿主原生一致的白底卡片（地点名 + 地址 + 地图缩略图），
+ * 整卡点击打开宿主原生地图页。
+ */
+@Composable
+private fun LocationCardBubbleMiuix(message: ChatMessage) {
+    val coords = message.content.substringAfter('\u0000', "")
+    val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
+    Card(
+        modifier = Modifier
+            .widthIn(max = 280.dp)
+            .then(
+                if (coords.isBlank()) {
+                    Modifier
+                } else {
+                    Modifier.clickable {
+                        runCatching {
+                            io.github.haperwu.modernqq.xposed.QqBridge.openNativeLocationView(coords)
+                        }
+                    }
+                },
+            ),
+        showIndication = coords.isNotBlank(),
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(
+            color = MiuixTheme.colorScheme.surface,
+            contentColor = MiuixTheme.colorScheme.onSurface,
+        ),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                MiuixText(
+                    text = message.arkTitle,
+                    style = MiuixTheme.textStyles.body1,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (message.arkDesc.isNotBlank()) {
+                    MiuixText(
+                        text = message.arkDesc,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (previewBitmap != null) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = message.arkTitle.ifBlank { null },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
  * ARK 卡片气泡（Miuix）：结构同 M3E（预览图 + 来源/标签 + 标题 + 描述 + 页脚箭头），
  * 用 Miuix Card/MiuixText 呈现；所有 ARK 字段为空时退回普通文本气泡。
  */
@@ -2379,6 +2444,10 @@ private fun ArkCardBubbleMiuix(
     position: ChatBubblePosition,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
+    if (message.arkApp == "com.tencent.map") {
+        LocationCardBubbleMiuix(message)
+        return
+    }
     val hasCardContent = message.arkSource.isNotBlank() ||
         message.arkTitle.isNotBlank() ||
         message.arkDesc.isNotBlank() ||
