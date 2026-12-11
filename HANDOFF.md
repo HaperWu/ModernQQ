@@ -1,3 +1,11 @@
+### 01:10 发版 v0.7.2（versionCode 13）
+
+- 版本：`versionCode 13` / `versionName "0.7.2"`，`module.prop` 同步 `version=0.7.2` / `versionCode=13`。
+- 产物：4,368,481 B，sha256 `15e6fba3ab871781e889cd9eb6be08f51167c0c710d027f2c0772aa02eee71e2`。
+- 提交 `8f6477e release: v0.7.2 (versionCode 13)`，tag `13-0.7.2`；装机核对 `versionCode=13` / `versionName=0.7.2`，冷启 FATAL 0。
+- 两仓库 release 均上传 `ModernQQ-v0.7.2.apk`：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+- 本版内容：选位置改宿主原生选点页（`QPublicFragmentActivity` + `PoiMapPartFragment`，对齐 a3）、选点结果字段映射修正（`title`/`description`=地点名、`summary`=地址）。
+
 ### 01:03 选位置改用宿主原生选点页（a3）
 
 - 需求：`User said (m11069): "选位置也用qq原本的 参考a3.jpg"`。
