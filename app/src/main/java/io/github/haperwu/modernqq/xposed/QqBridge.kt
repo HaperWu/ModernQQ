@@ -5163,31 +5163,67 @@ internal object QqBridge {
         }
     }
 
-    /** 发送位置消息（ShareLocationElement，elementType=28）。阻塞，需在 IO 线程调用。 */
+    /**
+     * 发送位置消息。宿主原生实现是 **Ark 卡片**（`app=com.tencent.map` / `view=LocationShare` /
+     * `meta["Location.Search"]`），不是 `ShareLocationElement`——后者在原生客户端会显示
+     * 「[该消息类型暂不支持查看]」。原生样本（抓自 QQ 9.2.55）：
+     * {"app":"com.tencent.map","config":{"autosize":false,"ctime":<秒>,"forward":true,
+     *  "token":"<32 hex>","type":"normal"},"desc":"","from":1,
+     *  "meta":{"Location.Search":{"address":"…","enum_relation_type":0,"from":"plusPanel",
+     *  "from_account":<自己 uin>,"id":"","lat":"…","lng":"…","name":"…",
+     *  "uint64_peer_account":<对方 uin>}},"prompt":"[位置]<name>","ver":"1.1.2.21",
+     *  "view":"LocationShare"}
+     * 阻塞，需在 IO 线程调用。
+     */
     fun sendLocationMessage(chatId: String, lat: Double, lng: Double, address: String, name: String): Boolean {
         if (!isHost) return false
         val cl = hostClassLoader() ?: return false
         val place = name.takeIf { it.isNotBlank() && !it.equals("Unknown Address", true) }
-        val text = place ?: address.ifBlank { "$lat,$lng" }
+        val title = place ?: address.ifBlank { "$lat,$lng" }
+        val peerUin = chatPeerUins[chatId] ?: 0L
+        val selfUin = selfUinText().toLongOrNull() ?: 0L
         return try {
-            val ext = org.json.JSONObject().apply {
-                put("lat", lat)
-                put("lng", lng)
-                put("latitude", lat)
-                put("longitude", lng)
-                put("address", address)
-                put("name", name)
-                put("poi", name)
-                put("zoom", 15)
+            val token = (1..32).map { "0123456789abcdef"[(Math.random() * 16).toInt()] }
+                .joinToString("")
+            val json = org.json.JSONObject().apply {
+                put("app", "com.tencent.map")
+                put("view", "LocationShare")
+                put("ver", "1.1.2.21")
+                put("desc", "")
+                put("from", 1)
+                put("prompt", "[位置]$title")
+                put("meta", org.json.JSONObject().apply {
+                    put("Location.Search", org.json.JSONObject().apply {
+                        put("address", address)
+                        put("enum_relation_type", 0)
+                        put("from", "plusPanel")
+                        put("from_account", selfUin)
+                        put("id", "")
+                        put("lat", lat.toString())
+                        put("lng", lng.toString())
+                        put("name", title)
+                        put("uint64_peer_account", peerUin)
+                    })
+                })
+                put("config", org.json.JSONObject().apply {
+                    put("autosize", false)
+                    put("ctime", System.currentTimeMillis() / 1000)
+                    put("forward", true)
+                    put("token", token)
+                    put("type", "normal")
+                })
             }.toString()
-            val sleClass = Class.forName(
-                "com.tencent.qqnt.kernel.nativeinterface.ShareLocationElement", false, cl,
+            val arkClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.ArkElement", false, cl,
             )
-            // 构造参数顺序：第一个是气泡上显示的文本，第二个是 ext（坐标/地址 JSON）。
-            val sle = sleClass.getConstructor(String::class.java, String::class.java)
-                .newInstance(text, ext)
-            val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_SHARE_LOCATION)
-            msgElementClass.getMethod("setShareLocationElement", sleClass).invoke(element, sle)
+            val linkInfoClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.LinkInfo", false, cl,
+            )
+            val ark = arkClass
+                .getConstructor(String::class.java, linkInfoClass, Integer::class.java)
+                .newInstance(json, null, 0)
+            val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_ARK)
+            msgElementClass.getMethod("setArkElement", arkClass).invoke(element, ark)
             sendElements(chatId, arrayListOf(element))
         } catch (t: Throwable) {
             Log.e(TAG, "sendLocationMessage failed: ${t.javaClass.simpleName} ${t.message}", t)
@@ -9017,6 +9053,35 @@ internal object QqBridge {
             )
         }.getOrNull()
         if (chatRecordInfo != null) return chatRecordInfo
+        // 原生「位置」消息：app=com.tencent.map / view=LocationShare，meta["Location.Search"] 带坐标与地址。
+        // 渲染成「📍 地点 / 地址」，坐标以 \u0000 附在尾部供点击开原生地图。
+        val locationInfo = runCatching {
+            if (app == "com.tencent.map" && arkView == "LocationShare") {
+                val search = root.optJSONObject("meta")?.optJSONObject("Location.Search")
+                if (search != null) {
+                    val name = search.optString("name").trim()
+                    val address = search.optString("address").trim()
+                    val lat = search.optString("lat").trim()
+                    val lng = search.optString("lng").trim()
+                    val shown = listOf(name, address)
+                        .filter { it.isNotEmpty() && !it.equals("Unknown Address", true) }
+                        .distinct()
+                        .joinToString("\n")
+                    if (shown.isNotEmpty()) {
+                        val coords = if (lat.isNotEmpty() && lng.isNotEmpty()) "$lat,$lng" else ""
+                        val content = "📍 " + shown + if (coords.isBlank()) "" else "\u0000" + coords
+                        ElementInfo(ChatMessageType.ARK, content)
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        }.getOrNull()
+        if (locationInfo != null) return locationInfo
         if (app.isNotBlank() && loggedArkRawApps.add(app)) {
             // 每个 app 首次打完整（截断 2000 字符）JSON，便于真机对照真实结构修 fallback。
             Log.i(TAG, "ark element raw: app=$app msg=$msgId data=${rawData.take(2000)}")
