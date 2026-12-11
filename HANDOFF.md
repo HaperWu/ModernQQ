@@ -1,3 +1,13 @@
+### 01:03 选位置改用宿主原生选点页（a3）
+
+- 需求：`User said (m11069): "选位置也用qq原本的 参考a3.jpg"`。
+- 定位方法：切宿主原生界面 → 群聊「更多功能 → 位置 → 发送位置」，临时在 `QqUiHook.hookActivityResume` 里加 `pickerProbe`（打印 `QPublicFragmentActivity` 的 intent extras 与 `fragmentManager.fragments`），得到真相：
+  `Intent { cmp=…/.activity.QPublicFragmentActivity (has extras) }`，extras 关键项 **`public_fragment_class=com.tencent.biz.map.poi.PoiMapPartFragment`**（topResumedActivity 就是 `QPublicFragmentActivity`）。
+- 落地：`QqBridge.openNativeLocationPicker` 从 `QQMapActivity`（选点形态但不带搜索/POI 列表）改为 `QPublicFragmentActivity` + `public_fragment_class`；仍用 `startActivityForResult`（`REQ_LOCATION_PICKER`），仍带 `friend_uin`/`peer_uid`。页面即 a3：地图 + 「取消/发送」+「搜索地点」+ POI 列表（`100m内 | 地址`，选中项带 ✓）。
+- 结果回传键（实测 PoiMapPartFragment）：`title`=POI 名、`description`=POI 名、`summary`=地址（**与老 `QQMapActivity` 的 summary=名字、description=地址相反**）、`latitude`/`longitude`、`dianping_id`。`handleLocationPickerResult` 改成按「谁像地点名」取值：`name = title ?: description ?: summary`，`address = summary（且 != name）?: description ?: address`。
+- 真机验证：面板「更多 → 位置」→ a3 页 → 选「中山市紫茵庭园(富湾南路东)」→ 发送 → 会话里出现位置卡片，抬头为「中山市紫茵庭园(富湾南路东) / 广东省中山市中山市富湾南路2号12号卡」，顺序与原生一致（缩略图要等点开一次生成，首次为纯文字）。
+- 探针已删（`pickerProbe` 与逐键日志），`assembleRelease` `BUILD SUCCESSFUL in 1m 9s`。
+
 ### 00:45 发版 v0.7.1（versionCode 12）
 
 - 版本：`versionCode 12` / `versionName "0.7.1"`，`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=0.7.1` / `versionCode=12`。

@@ -226,6 +226,7 @@ internal object QqUiHook {
             name == "com.tencent.mobileqq.activity.QQMapActivity"
     }
 
+
     /** :map 进程里的轻量安装：只做「位置卡片缩略图」截图，不挂任何 UI hook。 */
     fun installMapSnapshot(module: ModernQQModule) {
         val method = Activity::class.java.getDeclaredMethod(
