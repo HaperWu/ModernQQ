@@ -7,33 +7,12 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,14 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.source.AppDataSources
+import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.component.AnimatedOrStaticImage
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import kotlinx.coroutines.Dispatchers
@@ -70,14 +45,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.abs
 
 /** 查看器解码像素预算：优先保留原始像素密度，仅超大图按 2 的幂降采样避免 OOM。 */
 private const val ViewerMaxDecodePixels = 12_000_000L
 private const val ViewerHardMaxDecodePixels = 20_000_000L
 
 /**
- * 图片详情页（M3E 悬浮顶栏）：
+ * 图片详情页：状态、手势与保存逻辑都在这里，渲染按 [UiMode] 分派给
+ * [ChatImageMaterial]（M3E 悬浮顶栏）或 [ChatImageMiuix]（Miuix 悬浮顶栏）。
+ *
  * - 先显示气泡里的缩略图（立即有画面），宿主且有 id 时后台加载原图，返回后切换（小 loading、不闪黑）；
  * - 长图按「不低于屏幕像素密度 + 像素预算」解码，Fit 完整显示，可双指放大看细节；
  * - 双指缩放 / 拖动、双击放大（再次双击还原）、单击显隐顶栏；缩放/双击不会误触顶栏显隐。
@@ -238,125 +214,80 @@ fun ChatImageScreen(
             translationY = offset.y,
         )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        val original = originalBitmap
-        val animatedOriginal = originalAnimatedPath
-        if (original != null && animatedOriginal == null) {
-            Image(
-                bitmap = original,
-                contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Fit,
-                modifier = imageModifier,
-            )
-        } else {
-            AnimatedOrStaticImage(
-                path = animatedOriginal ?: imagePath,
-                contentDescription = stringResource(R.string.chat_image_message),
-                contentScale = ContentScale.Fit,
-                modifier = imageModifier,
-                // 查看器需要清晰原图，单独放宽解码上限。
-                maxDimension = 2048,
-            )
-        }
-
-        // 原图加载中的小指示：底部右侧，不遮挡整图。
-        if (originalLoading) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 28.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.4f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-
-        // 悬浮顶栏：不参与布局，显隐时图片不移动
-        AnimatedVisibility(
-            visible = chromeVisible,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent),
-                        ),
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(
-                    onClick = { navigator.pop() },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.chat_detail_back),
-                        tint = Color.White,
+    val onSave: () -> Unit = {
+        if (!saving && File(savePath).isFile) {
+            saving = true
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    saveImageToGallery(
+                        context = context,
+                        sourceFile = File(savePath),
+                        bitmap = null,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                IconButton(
-                    onClick = {
-                        if (!saving && File(savePath).isFile) {
-                            saving = true
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    saveImageToGallery(
-                                        context = context,
-                                        sourceFile = File(savePath),
-                                        bitmap = null,
-                                    )
-                                }
-                                saving = false
-                                Toast.makeText(
-                                    context,
-                                    if (ok) R.string.chat_image_saved else R.string.chat_image_save_failed,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f)),
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = stringResource(R.string.chat_image_save),
-                            tint = Color.White,
-                        )
-                    }
-                }
+                saving = false
+                Toast.makeText(
+                    context,
+                    if (ok) R.string.chat_image_saved else R.string.chat_image_save_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
+    }
+
+    when (io.github.haperwu.modernqq.ui.LocalUiMode.current) {
+        UiMode.Miuix -> ChatImageMiuix(
+            imagePath = imagePath,
+            originalBitmap = originalBitmap,
+            animatedOriginalPath = originalAnimatedPath,
+            originalLoading = originalLoading,
+            chromeVisible = chromeVisible,
+            saving = saving,
+            imageModifier = imageModifier,
+            onBack = { navigator.pop() },
+            onSave = onSave,
+        )
+        UiMode.Material -> ChatImageMaterial(
+            imagePath = imagePath,
+            originalBitmap = originalBitmap,
+            animatedOriginalPath = originalAnimatedPath,
+            originalLoading = originalLoading,
+            chromeVisible = chromeVisible,
+            saving = saving,
+            imageModifier = imageModifier,
+            onBack = { navigator.pop() },
+            onSave = onSave,
+        )
+    }
+}
+
+/**
+ * 查看器图片本体（两套 UI 共用）：优先显示解码后的原图位图，动图原图交回
+ * [AnimatedOrStaticImage]，其余情况显示气泡缩略图。手势层由 [imageModifier] 提供。
+ */
+@Composable
+internal fun ViewerImageBody(
+    imagePath: String,
+    originalBitmap: ImageBitmap?,
+    animatedOriginalPath: String?,
+    imageModifier: Modifier,
+) {
+    if (originalBitmap != null && animatedOriginalPath == null) {
+        Image(
+            bitmap = originalBitmap,
+            contentDescription = stringResource(R.string.chat_image_message),
+            contentScale = ContentScale.Fit,
+            modifier = imageModifier,
+        )
+    } else {
+        AnimatedOrStaticImage(
+            path = animatedOriginalPath ?: imagePath,
+            contentDescription = stringResource(R.string.chat_image_message),
+            contentScale = ContentScale.Fit,
+            modifier = imageModifier,
+            // 查看器需要清晰原图，单独放宽解码上限。
+            maxDimension = 2048,
+        )
     }
 }
 

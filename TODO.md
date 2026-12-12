@@ -19,6 +19,10 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 图片 / 视频详情页补齐 Miuix 版本（2026-12-12 16:40）：都按「Screen 持状态 + Material/Miuix 只渲染」拆成三文件；图片页两套 UI 外观一致，视频页 Miuix 用 `MiuixIcons` + Miuix `Slider` + 文字「全屏/退出全屏」（图标集没有 Fullscreen）。真机两套均验证通过
+      - 顺带修掉两个真 bug：① 视频页黑底失效（`VideoView` 的 `SurfaceView` 打洞透出下层）→ `holder.setFormat(PixelFormat.OPAQUE)` + `setBackgroundColor(BLACK)`；② 视频播不出来（`setVideoPath` 把无 scheme 的绝对路径当 content URI → `No content provider`）→ 本地文件改走 `setVideoURI(Uri.fromFile(file))`
+      - 剩余：Miuix 图标集（156 个）没有 `Fullscreen`/`FullscreenExit`，全屏切换暂时只能用文字按钮；等图标集补齐再换成图标
+- [ ] 视频页「保存视频」在两套 UI 下的相册落盘未逐一验证（本轮只验证了播放与全屏切换）
 - [x] 「我的文件」行右侧 ⋮ 真菜单（2026-12-12 15:05）：四项「打开 / 转发 / 查看来源聊天 / 复制文件名」，Material 用 `OffsetAnchoredExpressiveMenu`、Miuix 用 `GlassMenuState`+`GlassMenuHost`；`Forward`/`Locate` 仅在条目带 `chatId`+`msgId` 时出现（60 天前老条目没有来源信息）；两套 UI 真机均验证通过
 - [x] 用户资料页：备注合并成一个可点框（2026-12-06 12:47）
 - [x] 用户资料页「分组」写入：改用内核真实 categoryId（`setBuddyCategory`）已实测生效；「特别关心」(9999) 是虚拟组，写不进，已在选择器里隐藏（2026-12-06 13:16）

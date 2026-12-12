@@ -1,3 +1,34 @@
+### 16:40 图片/视频详情页补齐 Miuix 版本（并把视频页的两个真 bug 修掉）
+
+- 需求（`User said (m18565): "图片/视频详情页仍是单一 M3E 风格，Miuix 风格详情页未补齐。"`）。
+- 拆分范式沿用项目既有做法（`ChatRecordScreen` / `ScanQrScreen`）：`XxxScreen.kt` 只放状态与逻辑，渲染交给 `XxxMaterial.kt` / `XxxMiuix.kt`，用 `when (LocalUiMode.current)` 分派。
+- 图片页（原 `ChatImageScreen.kt` 471 行单文件 → 3 个文件）：
+  - `ChatImageScreen.kt`：保留 `chromeVisible/scale/offset/saving`、原图加载、`pointerInput`（1f..6f 缩放 + 拖动 + 双击 2.6f + 单击 320ms 切 chrome）、`onSave`；新增两套 UI 共用的 `ViewerImageBody(...)`（有静态原图用 `Image(bitmap, ContentScale.Fit)`，否则 `AnimatedOrStaticImage(maxDimension = 2048)`）。
+  - `ChatImageMaterial.kt`：原 M3E 外观原样搬出（黑底 + 右下加载点 + `AnimatedVisibility` 渐变顶栏 + 44.dp 圆形 `IconButton`）。
+  - `ChatImageMiuix.kt`：同参数同结构，控件换 `top.yukonga.miuix.kmp.basic.IconButton(backgroundColor, cornerRadius = 22.dp)` + `MiuixIcon(MiuixIcons.Back / MiuixIcons.Download)` + `InfiniteProgressIndicator`。
+- 视频页（原 `ChatVideoScreen.kt` 757 行 → 3 个文件）：
+  - `ChatVideoScreen.kt`：抽出 `VideoPlaybackState`（`videoView/isPlaying/buffering/position/duration/dragging` + `togglePlay()` / `seekTo(ms)`）、`rememberVideoPlaybackState(source)`（250ms 轮询）、两套共用的 `VideoSurface(...)`。
+  - `ChatVideoMaterial.kt`：M3 `TopAppBar`（透明、`windowInsets = WindowInsets(0)`）+ 中央 64.dp 播放钮 + M3 `Slider` + `Icons.Filled.Fullscreen/FullscreenExit`。
+  - `ChatVideoMiuix.kt`：手写悬浮顶栏 + `MiuixIcons.Pause/Play` + Miuix `Slider` + 文字 `TextButton`（「全屏 / 退出全屏」）—— **Miuix 图标集 156 个里没有 Fullscreen/FullscreenExit**，只能用文字。
+  - 新增字符串 `chat_video_exit_fullscreen`「退出全屏」。
+- **修 bug 1：视频页黑底失效（透出聊天页）**。真因是 `android.widget.VideoView` 内部的 `SurfaceView` 默认「打洞」：视频还没出画面时那块是透明的，直接透出下层 Compose 内容。定位手段是把根 `Box` 的 `background(Color.Black)` 临时改红 → 点开仍是聊天页（说明背景被洞盖住）；再把 `VideoSurface(...)` 整段注释 → 红底立刻铺满整屏。修法（`VideoSurface` 里 `VideoView` 初始化时）：
+  ```kotlin
+  holder.setFormat(android.graphics.PixelFormat.OPAQUE)
+  setBackgroundColor(android.graphics.Color.BLACK)
+  ```
+- **修 bug 2：视频播不出来，`MediaPlayer: FileNotFoundException: No content provider: /storage/.../shortvideo/<md5>/<md5>.mp4`**。文件真实存在（`ls` 确认 934996 B、属主 `u0_a347`），真因是 `VideoView.setVideoPath()` 内部走 `setVideoURI(Uri.parse(path))`，没有 scheme 的绝对路径会被当 content URI 解析。修法：
+  ```kotlin
+  val local = java.io.File(source)
+  if (local.isFile) setVideoURI(android.net.Uri.fromFile(local)) else setVideoPath(source)
+  ```
+  修完 `logcat` 出现 `MediaPlayer start called` + `c2.qti.avc.decoder 1080x2376`，进度条从 `0:01` 走到 `0:04`。
+- 真机（设备 `3B157N001GB00000`，QQ 9.2.55，测试群 `tim_2_1136847965` 的视频消息 msg `7792541337542681164`）：
+  - Material：黑底铺满、顶栏/播放钮/进度条/全屏正常，播放到 `0:04 / 0:06`；
+  - Miuix：黑底铺满、Miuix 风格进度条与蓝色滑块、`全屏` → 点击后变 `退出全屏` 且顶栏隐藏；
+  - `FATAL EXCEPTION` = 0；`./gradlew :app:compileDebugKotlin --console=plain --rerun-tasks` → `BUILD SUCCESSFUL in 26s`。
+- 取证坑：`screencap` 抓不到 `SurfaceView` 的硬件合成层，视频画面在截图里是纯黑 —— 判断是否真的在播要看 `logcat` 的 `MediaPlayer start called` / `VideoRenderFps` 与进度条数值，不要看截图。
+- 待办（`TODO.md`）：Miuix 版全屏按钮暂时只能用文字，等图标集补 `Fullscreen` 再换。
+
 ### 15:35 记录：实时模糊 / 悬浮底栏是 Miuix 专属，M3E 不等价
 
 - 用户确认（`User said (m18509): "实时模糊、悬浮底栏是 Miuix 专属，M3E 未完全等价。"`）。

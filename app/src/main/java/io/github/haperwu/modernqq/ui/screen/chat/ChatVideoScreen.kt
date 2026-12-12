@@ -2,58 +2,23 @@ package io.github.haperwu.modernqq.ui.screen.chat
 
 import android.app.DownloadManager
 import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.util.Log
-import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
+import android.content.ContentValues
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,18 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.source.AppDataSources
-import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
-import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
-import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
+import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -87,11 +48,13 @@ import java.io.File
 import java.io.FileInputStream
 
 /**
- * 视频播放页（M3E 样式，与图片详情页一致）：
- * - M3E 顶栏：返回 + 「视频」+ 右上角下载按钮（正确处理状态栏安全区）
- * - 顶栏与播放控制条（进度/时间/全屏）显示状态完全一致：点一下显示，再点隐藏，3 秒自动隐藏
- * - 全屏时顶栏始终隐藏；控制条仍可点击显隐
- * - 进度条吸附在屏幕最底部，使用莫奈主题色
+ * 视频播放页：状态与播放引擎都在这里，渲染按 [UiMode] 分派给
+ * [ChatVideoMaterial]（M3E 顶栏 + M3 Slider）或 [ChatVideoMiuix]（Miuix 悬浮顶栏 + Miuix Slider）。
+ *
+ * 交互（两套 UI 完全一致）：
+ * - 顶栏与底部控制条共用 `controlsVisible`：点一下显示、再点隐藏、3 秒自动隐藏；
+ * - 全屏时顶栏始终隐藏，控制条仍可点击显隐；返回键先退出全屏；
+ * - 进度条吸附屏幕最底部，使用各自主题色。
  */
 @Composable
 fun ChatVideoScreen(
@@ -139,306 +102,154 @@ fun ChatVideoScreen(
         }
     }
 
-    // 整页全屏播放；顶栏/底栏都是悬浮层，显隐不会改变视频区域大小（避免画面上下跳）。
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        when {
-            source.isNotBlank() -> VideoStage(
-                source = source,
-                ratio = ratio,
-                accent = MaterialTheme.colorScheme.primary,
-                fullscreen = fullscreen,
-                controlsVisible = controlsVisible,
-                onToggleFullscreen = {
-                    fullscreen = !fullscreen
-                    controlsVisible = true
-                },
-                onToggleControls = { controlsVisible = !controlsVisible },
-            )
-            loading -> CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.align(Alignment.Center),
-            )
-            else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                VideoPlaceholder(thumbnailPath = thumbnailPath)
+    val playback = rememberVideoPlaybackState(source)
+    val onToggleFullscreen: () -> Unit = {
+        fullscreen = !fullscreen
+        controlsVisible = true
+    }
+    val onToggleControls: () -> Unit = { controlsVisible = !controlsVisible }
+    val onSave: () -> Unit = {
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                saveVideo(context = context, source = source)
             }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
+    }
 
-        AnimatedVisibility(
-            visible = controlsVisible && !fullscreen,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.66f), Color.Transparent),
-                        ),
-                    )
-                    .statusBarsPadding(),
-            ) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.chat_video_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { navigator.pop() }) {
-                            Icon(
-                                imageVector = Icons.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.chat_detail_back),
-                                tint = Color.White,
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    val message = withContext(Dispatchers.IO) {
-                                        saveVideo(context = context, source = source)
-                                    }
-                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = stringResource(R.string.chat_video_save),
-                                tint = Color.White,
-                            )
-                        }
-                    },
-                    colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent,
-                    ),
-                    windowInsets = WindowInsets(0),
-                )
-            }
+    when (io.github.haperwu.modernqq.ui.LocalUiMode.current) {
+        UiMode.Miuix -> ChatVideoMiuix(
+            source = source,
+            ratio = ratio,
+            thumbnailPath = thumbnailPath,
+            loading = loading,
+            fullscreen = fullscreen,
+            controlsVisible = controlsVisible,
+            playback = playback,
+            onBack = { navigator.pop() },
+            onSave = onSave,
+            onToggleFullscreen = onToggleFullscreen,
+            onToggleControls = onToggleControls,
+        )
+        UiMode.Material -> ChatVideoMaterial(
+            source = source,
+            ratio = ratio,
+            thumbnailPath = thumbnailPath,
+            loading = loading,
+            fullscreen = fullscreen,
+            controlsVisible = controlsVisible,
+            playback = playback,
+            onBack = { navigator.pop() },
+            onSave = onSave,
+            onToggleFullscreen = onToggleFullscreen,
+            onToggleControls = onToggleControls,
+        )
+    }
+}
+
+/**
+ * 播放引擎状态：持 VideoView 与播放进度，两套 UI 只负责画控件、不重复实现轮询。
+ * 播放态由 250ms 轮询刷新（拖动进度时暂停回写，避免抢滑块）。
+ */
+internal class VideoPlaybackState {
+    var videoView by mutableStateOf<android.widget.VideoView?>(null)
+    var isPlaying by mutableStateOf(true)
+    var buffering by mutableStateOf(true)
+    var position by mutableLongStateOf(0L)
+    var duration by mutableLongStateOf(0L)
+    var dragging by mutableStateOf(false)
+
+    fun togglePlay() {
+        val view = videoView ?: return
+        if (view.isPlaying) {
+            view.pause()
+            isPlaying = false
+        } else {
+            view.start()
+            isPlaying = true
         }
+    }
+
+    fun seekTo(ms: Long) {
+        videoView?.seekTo(ms.toInt())
     }
 }
 
 @Composable
-private fun VideoStage(
-    source: String,
-    ratio: Float,
-    accent: Color,
-    fullscreen: Boolean,
-    controlsVisible: Boolean,
-    onToggleFullscreen: () -> Unit,
-    onToggleControls: () -> Unit,
-) {
-    val context = LocalContext.current
-    var videoView by remember { mutableStateOf<android.widget.VideoView?>(null) }
-    var isPlaying by remember { mutableStateOf(true) }
-    var buffering by remember { mutableStateOf(true) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var dragging by remember { mutableStateOf(false) }
-
+internal fun rememberVideoPlaybackState(source: String): VideoPlaybackState {
+    val state = remember(source) { VideoPlaybackState() }
     DisposableEffect(source) {
-        onDispose { videoView?.stopPlayback() }
+        onDispose { state.videoView?.stopPlayback() }
     }
-    LaunchedEffect(videoView) {
+    LaunchedEffect(state.videoView) {
         while (true) {
-            val view = videoView ?: run {
+            val view = state.videoView ?: run {
                 delay(300)
                 return@LaunchedEffect
             }
-            if (!dragging) {
-                position = view.currentPosition.toLong()
-                if (view.duration > 0) duration = view.duration.toLong()
+            if (!state.dragging) {
+                state.position = view.currentPosition.toLong()
+                if (view.duration > 0) state.duration = view.duration.toLong()
             }
-            isPlaying = view.isPlaying
-            buffering = duration <= 0L && !view.isPlaying
+            state.isPlaying = view.isPlaying
+            state.buffering = state.duration <= 0L && !view.isPlaying
             delay(250)
         }
     }
-
-    val interactionSource = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-            ) { onToggleControls() },
-    ) {
-        val videoModifier = if (ratio >= 1f) {
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(ratio)
-        } else {
-            Modifier
-                .fillMaxHeight()
-                .aspectRatio(ratio)
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .then(videoModifier)
-                .clip(RoundedCornerShape(if (fullscreen) 0.dp else 14.dp)),
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    android.widget.VideoView(ctx).apply {
-                        setVideoPath(source)
-                        setOnPreparedListener { mp ->
-                            duration = mp.duration.toLong()
-                            buffering = false
-                            start()
-                        }
-                        setOnCompletionListener { isPlaying = false }
-                        setOnErrorListener { _, _, _ ->
-                            buffering = false
-                            true
-                        }
-                    }.also { videoView = it }
-                },
-            )
-        }
-
-        if (buffering) {
-            CircularProgressIndicator(
-                color = accent,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(38.dp),
-            )
-        } else if (controlsVisible) {
-            IconButton(
-                onClick = {
-                    val view = videoView
-                    if (view != null && view.isPlaying) {
-                        view.pause()
-                        isPlaying = false
-                    } else {
-                        view?.start()
-                        isPlaying = true
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.42f)),
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(R.string.chat_video_title),
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp),
-                )
-            }
-        }
-
-        // 底部控制条：固定在屏幕最底部，莫奈主题色；与顶栏共用 controlsVisible 状态
-        if (controlsVisible) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
-                        ),
-                    )
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                val max = duration.coerceAtLeast(1L)
-                Slider(
-                    value = position.coerceIn(0L, max).toFloat(),
-                    onValueChange = {
-                        dragging = true
-                        position = it.toLong()
-                    },
-                    onValueChangeFinished = {
-                        videoView?.seekTo(position.toInt())
-                        dragging = false
-                    },
-                    valueRange = 0f..max.toFloat(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = accent,
-                        activeTrackColor = accent,
-                        inactiveTrackColor = accent.copy(alpha = 0.28f),
-                    ),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = formatVideoDuration((position / 1000L).toInt()),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "/",
-                        color = Color.White.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = formatVideoDuration((duration / 1000L).toInt()),
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (fullscreen) {
-                                Icons.Filled.FullscreenExit
-                            } else {
-                                Icons.Filled.Fullscreen
-                            },
-                            contentDescription = stringResource(R.string.chat_video_fullscreen),
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
+    return state
 }
 
+/** 视频画面（两套 UI 共用）：按宽高比居中摆放，非全屏时带 14.dp 圆角。 */
 @Composable
-private fun VideoPlaceholder(thumbnailPath: String) {
-    val bitmap = io.github.haperwu.modernqq.ui.component.rememberLocalImage(thumbnailPath, maxDimension = 1024)
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        if (bitmap != null) {
-            androidx.compose.foundation.Image(
-                bitmap = bitmap,
-                contentDescription = stringResource(R.string.chat_video_title),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
-            )
-        }
-        Text(
-            text = stringResource(R.string.chat_video_missing),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White,
-            modifier = Modifier.padding(24.dp),
+internal fun VideoSurface(
+    source: String,
+    ratio: Float,
+    fullscreen: Boolean,
+    state: VideoPlaybackState,
+    modifier: Modifier = Modifier,
+) {
+    val videoModifier = if (ratio >= 1f) {
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+    } else {
+        Modifier
+            .fillMaxHeight()
+            .aspectRatio(ratio)
+    }
+    Box(
+        modifier = modifier
+            .then(videoModifier)
+            .clip(RoundedCornerShape(if (fullscreen) 0.dp else 14.dp)),
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                android.widget.VideoView(ctx).apply {
+                    // SurfaceView 默认打洞：视频还没渲染时洞是透明的，会透出底下的聊天页。
+                    // 强制不透明 surface，未出画面时填黑。
+                    holder.setFormat(android.graphics.PixelFormat.OPAQUE)
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    // setVideoPath 内部走 setVideoURI(Uri.parse(path))，无 scheme 的绝对路径
+                    // 会被当 content URI 解析 → "No content provider" 播放失败。
+                    val local = java.io.File(source)
+                    if (local.isFile) {
+                        setVideoURI(android.net.Uri.fromFile(local))
+                    } else {
+                        setVideoPath(source)
+                    }
+                    setOnPreparedListener { mp ->
+                        state.duration = mp.duration.toLong()
+                        state.buffering = false
+                        start()
+                    }
+                    setOnCompletionListener { state.isPlaying = false }
+                    setOnErrorListener { _, _, _ ->
+                        state.buffering = false
+                        true
+                    }
+                }.also { state.videoView = it }
+            },
         )
     }
 }
