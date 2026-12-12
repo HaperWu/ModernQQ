@@ -1,3 +1,15 @@
+### 15:15 发版 v0.8.0（versionCode 14）
+
+- 版本：`versionCode 14` / `versionName "0.8.0"`，`module.prop` 同步 `version=0.8.0` / `versionCode=14`。
+- 产物：4,385,161 B，sha256 `5f6fb895320b464eeaf5d97cc545acce1f44b49bc995b3f7f56d4c266fa81f62`。
+- 装机核对 `versionCode=14` / `versionName=0.8.0`，冷启 `ModernQQ: host com.tencent.mobileqq 9.2.55 (12840)`，`FATAL EXCEPTION` = 0。
+- 本版内容（相对 0.7.2，共 14 个提交）：
+  - 文件：点文件改走 QQ 原生流式预览（`FileMsgItem(MsgRecord)` + `IRichMediaBrowserApi.enterFileBrowser`），zip 可直接列目录；
+  - 文件：下载通道改走 `NTFileManageBridger.J`（与 QQ 自身同链路），进度扫描只认文件名/uuid 匹配的临时文件（修掉 mmkv 被当成下载中文件的假进度）；
+  - 文件：`我的文件` 行右侧 ⋮ 换成真菜单（打开 / 转发 / 查看来源聊天 / 复制文件名，两套 UI）；
+  - 文件：新增 `probeFileDirWritable()` 自检 —— 定位到「任何文件都下载不到」的真因是 `Tencent/` 属主被其他模块（`io.github.jhl337.qqhook`）占用，QQ 建不了下载目录。
+- 两仓库 release 上传 `ModernQQ-v0.8.0.apk`：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+
 ### 15:05 「我的文件」行右侧 ⋮ 换成真菜单（两套 UI）
 
 - 需求（`User said (m17370): "实现我的文件右边3个点"`）：列表行尾的 `MoreVert` 以前和行点击一样都是 `openFile(file)`，等于没菜单。
