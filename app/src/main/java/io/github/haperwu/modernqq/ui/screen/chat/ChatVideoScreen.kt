@@ -234,10 +234,10 @@ internal fun VideoSurface(
             .fillMaxHeight()
             .aspectRatio(ratio)
     }
+    // 注意：**不要**给 SurfaceView 的祖先加 clip()。SurfaceView 不支持裁剪/变换，
+    // 一旦父级带 clip(RoundedCornerShape)，这一层会整块变成黑色（有声音没画面）。
     Box(
-        modifier = modifier
-            .then(videoModifier)
-            .clip(RoundedCornerShape(if (fullscreen) 0.dp else 14.dp)),
+        modifier = modifier.then(videoModifier),
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -256,6 +256,15 @@ internal fun VideoSurface(
                     } else {
                         setVideoPath(source)
                     }
+                    postDelayed({
+                        // 排查用：SurfaceView 的尺寸/位置（screencap 拍不到它，只能靠这行日志确认摆放正确）
+                        val loc = IntArray(2)
+                        getLocationOnScreen(loc)
+                        android.util.Log.i(
+                            "ModernQQ",
+                            "videoPlayback: surface ${width}x${height} at=${loc[0]},${loc[1]}",
+                        )
+                    }, 1500)
                     setOnPreparedListener { mp ->
                         state.duration = mp.duration.toLong()
                         start()

@@ -1,3 +1,29 @@
+### 21:35 视频画面：定位到 SurfaceView 的裁剪与摆放，并留下可辨的测试样本
+
+**用户反馈**（m21602）：「视频还是只可播放音频 画面是黑的」。
+
+**这轮拿到的硬证据**（`dumpsys SurfaceFlinger` + 代码日志）：
+
+- 播放页 `VideoSurface` 里 `VideoView` 布局后 `1080x1920 at (0,228)` —— 尺寸、位置都正确；
+- SurfaceFlinger 里对应层 `visible … buffer=… frame=180 geomBufferSize=[0 0 720 1280] contentDirty`
+  —— 帧缓冲**是有的、层是可见的**，说明 MediaPlayer→Surface 这一段通着。
+- 之前 `clip(RoundedCornerShape(14.dp))` 直接套在 `SurfaceView` 的父 `Box` 上：
+  **SurfaceView 不支持裁剪/变换**，父级一旦带 clip，这一层就可能整块变黑（有声音没画面）。
+  → 已移除该 clip（`ChatVideoScreen.kt` 的 `VideoSurface` 注释写明原因），改为「不裁剪」；
+  需要圆角时只能给上层画遮罩，不能 clip surface。
+
+**为了能客观判断"有没有画面"**，造了一个可辨样本并已发到测试群 `tim_2_1136847965`：
+- `ffmpeg -f lavfi -i color=c=magenta:s=720x1280:d=6 -vf drawtext=…'MODERNQQ-TEST'` → `/tmp/testvideo.mp4`（525,605 B，6.0s）；
+- `adb push … /sdcard/DCIM/Camera/testvideo.mp4` + `am broadcast … MEDIA_SCANNER_SCAN_FILE` 让它出现在相册；
+- 走「+ → 相册 → 选它 → 发送」，聊天里出现洋红缩略图（21:28，0:06）。
+- **判据**：播放页若是洋红 + `MODERNQQ-TEST` 白字＝画面正常；若是纯黑＝仍未渲染。
+  （不能再拿"聊天录屏"当样本 —— 那玩意儿和底层聊天页长得一模一样，之前就是被它误导的。）
+
+**已回退/保留**：
+- 保留 `holder.setFormat(PixelFormat.OPAQUE)`（填掉 SurfaceView 的洞）；
+- 保留「用其他应用打开」入口；
+- 新增一行排查日志 `videoPlayback: surface WxH at=x,y`（`screencap` 拍不到 SurfaceView，只能靠它确认摆放）。
+
 ### 21:20 更正：视频播放一直是正常的（此前「黑屏」是误判），恢复 OPAQUE，保全「用其他应用打开」
 
 **结论更正**：20:00–21:00 这段时间我判定「覆盖层里放 VideoView/TextureView 都出不了画面、视频只有声音」，

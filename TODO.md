@@ -339,3 +339,10 @@
 - 仍未解决：应用内播放页只有声音、画面全黑（`TextureView` 有帧但不显示；
   `enterVideoPreview` 实为 `enterToGallery(…, vp2.c, …)`，参数凑不齐）。
 - 下一步：模块自带 `PlayerActivity` + QQ FileProvider URI 授权播放；或凑齐 `enterToGallery` 参数。
+
+## 视频画面（排查中）
+
+- 已定位/修掉：`SurfaceView` 父级 `clip(RoundedCornerShape)` → 画面整块变黑；已移除 clip。
+- 已备样本：群 `tim_2_1136847965` 里的洋红测试视频「MODERNQQ-TEST」（6s），
+  用来客观判断"有没有画面"（黑 vs 洋红），不要再拿聊天录屏当样本。
+- 待确认：用户肉眼是否已见画面。
