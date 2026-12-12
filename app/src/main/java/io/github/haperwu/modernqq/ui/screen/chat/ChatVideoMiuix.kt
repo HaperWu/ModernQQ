@@ -38,6 +38,7 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.icon.extended.Share
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Download
@@ -64,6 +65,7 @@ internal fun ChatVideoMiuix(
     playback: VideoPlaybackState,
     onBack: () -> Unit,
     onSave: () -> Unit,
+    onOpenExternal: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleControls: () -> Unit,
 ) {
@@ -174,7 +176,17 @@ internal fun ChatVideoMiuix(
                 )
                 Spacer(Modifier.weight(1f))
                 IconButton(
-                    onClick = onSave,
+                    onClick = onOpenExternal,
+            ) {
+                MiuixIcon(
+                    imageVector = MiuixIcons.Share,
+                    contentDescription = stringResource(R.string.chat_video_open_external),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            IconButton(
+                onClick = onSave,
                     modifier = Modifier.size(44.dp),
                     backgroundColor = Color.Transparent,
                     cornerRadius = 22.dp,

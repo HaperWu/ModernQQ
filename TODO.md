@@ -321,3 +321,10 @@
 
 - 已修：长标题时「头像+名字」整组外扩压住返回键（Miuix `sideReservePx=56dp` 内区居中；Material padding 48→56dp）。
 - 约定：顶栏 overlay 一律在「扣除两侧按钮后的可用区」内居中，不要按整栏居中。
+
+## 视频播放（未解决）
+
+- 现象：视频页只有声音、画面全黑。已排除 `PixelFormat.OPAQUE`、`TextureView`、独立 Dialog 窗口三种改法，
+  `enterVideoPreview` 传 null 锚点不弹页、传 decorView 抛 `InvocationTargetException`。
+- 现状：播放页顶栏加了「用系统播放器打开」逃生口；`MEDIA_INFO_VIDEO_RENDERING_START` 会关掉转圈。
+- 真正要解决需要让视频离开「叠在 QQ 窗口上的 ComposeView」：见 `HANDOFF.md` 20:33 的方案 A/B/C。

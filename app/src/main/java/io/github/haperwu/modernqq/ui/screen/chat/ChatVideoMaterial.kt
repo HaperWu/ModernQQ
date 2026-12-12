@@ -64,6 +64,7 @@ internal fun ChatVideoMaterial(
     playback: VideoPlaybackState,
     onBack: () -> Unit,
     onSave: () -> Unit,
+    onOpenExternal: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleControls: () -> Unit,
 ) {
@@ -167,6 +168,14 @@ internal fun ChatVideoMaterial(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onOpenExternal) {
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Filled.PlayArrow,
+                                contentDescription = stringResource(R.string.chat_video_open_external),
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                         IconButton(onClick = onSave) {
                             Icon(
                                 imageVector = Icons.Filled.Download,

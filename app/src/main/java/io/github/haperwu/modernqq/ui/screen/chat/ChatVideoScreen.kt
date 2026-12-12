@@ -108,6 +108,18 @@ fun ChatVideoScreen(
         controlsVisible = true
     }
     val onToggleControls: () -> Unit = { controlsVisible = !controlsVisible }
+    // 本机文件 → 丢给系统播放器（我们在 Compose 覆盖层里放 VideoView/TextureView 都出不了画面：
+    // SurfaceView 会被窗口盖住、TextureView 合成不出来，只有声音）。这个入口保证「能看到画面」。
+    val onOpenExternal: () -> Unit = {
+        val path = source
+        val ok = runCatching {
+            if (!File(path).isFile) return@runCatching false
+            AppDataSources.messageSource?.openLocalFile(path) == true
+        }.getOrDefault(false)
+        if (!ok) {
+            Toast.makeText(context, R.string.chat_video_open_external_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
     val onSave: () -> Unit = {
         scope.launch {
             val message = withContext(Dispatchers.IO) {
@@ -128,6 +140,7 @@ fun ChatVideoScreen(
             playback = playback,
             onBack = { navigator.pop() },
             onSave = onSave,
+            onOpenExternal = onOpenExternal,
             onToggleFullscreen = onToggleFullscreen,
             onToggleControls = onToggleControls,
         )
@@ -141,6 +154,7 @@ fun ChatVideoScreen(
             playback = playback,
             onBack = { navigator.pop() },
             onSave = onSave,
+            onOpenExternal = onOpenExternal,
             onToggleFullscreen = onToggleFullscreen,
             onToggleControls = onToggleControls,
         )
@@ -226,9 +240,9 @@ internal fun VideoSurface(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 android.widget.VideoView(ctx).apply {
-                    // SurfaceView 默认打洞：视频还没渲染时洞是透明的，会透出底下的聊天页。
-                    // 强制不透明 surface，未出画面时填黑。
-                    holder.setFormat(android.graphics.PixelFormat.OPAQUE)
+                    // 注意：**不要**给 holder 设 PixelFormat.OPAQUE。
+                    // OPAQUE 会让 SurfaceFlinger 把「洞」填成不透明黑，于是只有声音、画面全黑。
+                    // 洞的透明问题改由「首帧之前不做可见合成 + 页面黑底」来兜（见下）。
                     setBackgroundColor(android.graphics.Color.BLACK)
                     // setVideoPath 内部走 setVideoURI(Uri.parse(path))，无 scheme 的绝对路径
                     // 会被当 content URI 解析 → "No content provider" 播放失败。
@@ -240,8 +254,14 @@ internal fun VideoSurface(
                     }
                     setOnPreparedListener { mp ->
                         state.duration = mp.duration.toLong()
-                        state.buffering = false
                         start()
+                    }
+                    setOnInfoListener { _, what, _ ->
+                        if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                            android.util.Log.i("ModernQQ", "videoPlayback: first frame rendered")
+                            state.buffering = false
+                        }
+                        false
                     }
                     setOnCompletionListener { state.isPlaying = false }
                     setOnErrorListener { _, _, _ ->
