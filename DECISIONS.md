@@ -71,3 +71,18 @@
 - 原因：用户 2026-12-12 明确「实时模糊、悬浮底栏是 Miuix 专属，M3E 未完全等价」。把这条写死，避免以后有人为了"两套 UI 必须同步"去给 M3E 造一个视觉不一致的仿制品；也避免反过来把 Miuix 的模糊删掉。
 - 做法约束：新增页面/交互仍然两套都要有（`*Material.kt` + `*Miuix.kt`），但**视觉能力不对等的地方以各自平台能给的最佳效果为准**，不强行拉平。同类既有先例：`LocalShowNavigationBar`（「显示底栏」）也只服务 Miuix，M3E 恒显示底栏。
 - 影响文件：`ui/component/bottombar/BottomBar.kt`、`BottomBarMaterial.kt`、`BottomBarMiuix.kt`、`ui/screen/colorpalette/ColorPaletteScreenMiuix.kt`、`ui/MainActivity.kt`、`docs/AGENTS-detail.md`（第 5 节 UI 规范例外条目）
+
+## 决策 10：宿主 → 模块 App 的设置同步用「显式组件广播」，不用 provider / service / remote prefs
+
+**背景**：宿主（QQ 进程）里改的设置需要落到模块 App 自己的偏好文件，跨进程、跨重启都保持。宿主进程没有写模块数据目录的权限，必须走 IPC。
+
+**选择**：`Context.sendBroadcast(Intent().setClassName(MODULE_PACKAGE, "…SettingsSyncReceiver").addFlags(FLAG_INCLUDE_STOPPED_PACKAGES))`，由模块自己的 manifest receiver 写自己的 `shared_prefs/settings.xml`；另在 QQ 每次启动时把 `local.all` 全量补发一次。
+
+**原因**（三条更"正统"的通道都在真机上被证伪）：
+1. `getRemotePreferences().edit()` → `UnsupportedOperationException: Read only implementation`（libxposed 只给宿主只读视图）；
+2. 自建 ContentProvider + `ContentResolver.call` → `IllegalArgumentException: Unknown authority`，而同一 authority 在 `resolveContentProvider` 能解析、`exported=true`（不是包可见性问题）；
+3. 显式组件 `startService` → `BackgroundServiceStartNotAllowedException`（被禁的是模块 App 自己）。
+
+**影响文件**：`sync/SettingsSyncReceiver.kt`（新）、`xposed/HostSettingsPrefs.kt`、`xposed/HostPaths.kt`、`AndroidManifest.xml`。
+
+**代价 / 边界**：广播无回执（用启动时全量补发收敛）；模块 App 处于 stopped 时会被系统/OEM 自启动管理拦掉（点开一次即解除）。若将来要可靠握手，可换成「模块进程常驻 + AIDL」，但那会把模块 App 变成常驻成本。

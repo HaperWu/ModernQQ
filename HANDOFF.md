@@ -1,3 +1,36 @@
+### 18:47 设置写回模块 App：显式组件广播（四条通道试错记录）
+
+需求：宿主（QQ 进程）里改的设置要写回模块 App 自己的偏好，跨进程重启都保持。
+
+**四条通道，前三条真机全废（这是本轮最值钱的结论）**：
+
+| 通道 | 结果 |
+|---|---|
+| `getRemotePreferences("settings").edit()` | `UnsupportedOperationException: Read only implementation` —— libxposed 给宿主的是只读实现 |
+| `ContentResolver.call(content://<模块>.settingssync, …)` + 自建 provider | `IllegalArgumentException: Unknown authority`，而同一个 authority 在 `PackageManager.resolveContentProvider` 能解析且 `exported=true`、`getPackageInfo` 也拿得到（包可见性没问题） |
+| `startService`（显式组件） | `BackgroundServiceStartNotAllowedException: app is in background` —— 被禁的是**模块 App 自己** |
+| **显式组件广播 → 模块自己的 receiver** | ✅ 通了 |
+
+**实现**：
+- `app/src/main/java/io/github/haperwu/modernqq/sync/SettingsSyncReceiver.kt`（新）：`exported=true` 的 manifest receiver，收到 `keys` + `values`(Bundle) + `clear` 后用**自己的** Context 写 `shared_prefs/settings.xml`，日志 `settingsSync: receiver write clear=… written=… ok=…`。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/HostSettingsPrefs.kt`：
+  - 写本地（QQ 的 `modernqq_host`）保持同步落盘 + 通知监听者，行为不变；
+  - 同一批改动丢进 `pendingRemote` 队列，单线程 `modernqq-settings-sync` 去 `sendBroadcast(显式组件 + FLAG_INCLUDE_STOPPED_PACKAGES)`；
+  - **启动时全量补发**（`scheduleFullResync()`）：广播没有回执，模块 App 处于 stopped 时首次广播会被系统拦掉，所以每次 QQ 进程起来把 `local.all` 整份推一次来收敛；
+  - 不再用 `remote.edit()`，也不再需要 provider（已删）。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/HostPaths.kt`：新增 `MODULE_PACKAGE = "io.github.haperwu.modernqq"`。
+
+**真机验证**（`3B157N001GB00000`，QQ 9.2.55）：
+- 宿主里切「双击加一」→ `settings sync: sent 1 keys clear=false to module receiver` → `settingsSync: receiver write clear=false written=1 ok=true`；
+- 两份文件同步：`modernqq_host.xml` 与模块 `settings.xml` 的 `enable_double_tap_plus_one` 一致（先 false 后 true 各测一轮）；
+- 重启 QQ 后设置保持、`FATAL EXCEPTION` = 0；模块 `settings.xml` 现在有 11 个 key，与宿主完全对齐。
+
+**已知限制**：
+- 模块 App 被系统/OEM 标成 stopped（例如刚 `install -r` 之后）时，广播会被
+  `OplusAppStartupManager: prevent start io.github.haperwu.modernqq … scenePriority = 0` 拦掉；
+  点开过模块 App 一次即解除，之后靠启动时全量补发收敛。
+- 广播是「发出即算成功」，没有回执；写失败的窗口靠下一次改动或下次进程启动兜底。
+
 ### 18:21 「新的朋友」去重 / 方向分组 / 接受后状态同步
 
 - 三条需求逐一核对后的落点：

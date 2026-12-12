@@ -285,3 +285,10 @@
 - 已做：`FriendRequest.listKey`（方向+人）统一去重键、桥接与 UI 共用；`dedupeFriendRequests` 页面兜底；
   两套 UI 的列表 key 改 `listKey`；接受/拒绝改逐行乐观更新 + 成功重拉 + 失败回滚 + Toast。
 - 待验证：需要一条真实好友申请才能跑通去重/乐观更新/失败回滚三条分支（本机申请数为 0，且不造真人申请）。
+
+## 设置跨进程同步
+
+- 已做：宿主改设置 → 显式组件广播 → 模块 `SettingsSyncReceiver` 写自己的 `settings.xml`；
+  启动时全量补发；QQ 重启后设置保持（真机验证）。
+- 限制：模块 App 处于 stopped（如刚重装）时广播会被系统/OEM 自启动管理拦掉，需点开模块 App 一次。
+- 已废弃通道（别重复踩）：`getRemotePreferences().edit()`（只读）、provider + `ContentResolver.call`（Unknown authority）、`startService`（后台服务被禁）。
