@@ -1,6 +1,5 @@
 package io.github.haperwu.modernqq.ui.screen.contacts
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,14 +51,9 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
  * 群聊数量汇总 + 创建群聊入口 + 群列表，点击进入会话。
  */
 @Composable
-fun GroupChatsMaterial(groupChats: List<ChatItem>) {
+fun GroupChatsMaterial(groupChats: List<ChatItem>, onCreateGroup: () -> Unit) {
     val navigator = LocalNavigator.current
-    val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
-    }
 
     ExpressiveScaffold(
         topBar = {
@@ -94,7 +88,7 @@ fun GroupChatsMaterial(groupChats: List<ChatItem>) {
             item(key = "summary") {
                 GroupChatsSummaryMaterial(
                     count = groupChats.size,
-                    onCreateGroup = showComingSoon,
+                    onCreateGroup = onCreateGroup,
                 )
             }
             if (groupChats.isEmpty()) {

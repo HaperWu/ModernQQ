@@ -1,3 +1,30 @@
+### 02:20 群聊页「创建群聊」接宿主原生页，失败回退自研选人页
+
+**需求**（`User said (m21957): "群聊摘要卡建群：接 openNativeCreateGroup，失败回退自研选人页。"`）：
+联系人 → 群聊页顶部汇总卡上的「创建群聊」按钮原来只弹「敬请期待」（`showComingSoon`）。
+
+**改动**：
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/contacts/GroupChatsScreen.kt`：新增
+  ```kotlin
+  val navigator = LocalNavigator.current
+  val onCreateGroup: () -> Unit = {
+      val launched = AppDataSources.hostPageSource?.openNativeCreateGroup() == true
+      if (!launched) navigator.push(Route.CreateGroup)
+  }
+  ```
+  并把它传给两套 UI。
+- `GroupChatsMaterial(groupChats, onCreateGroup)` / `GroupChatsMiuix(groupChats, onCreateGroup)`：签名加参数，
+  汇总卡的 `onCreateGroup` 由 `showComingSoon` 换成传入的回调；顺手删掉两份已无用的 `showComingSoon`、
+  `comingSoon` 文案引用与 `android.widget.Toast` / `LocalContext` import。
+
+**真机验证**：
+- 宿主形态（QQ 内）：群聊页点「创建群聊」→ `openNativeCreateGroup: launched via=SplashActivity`，
+  `topResumedActivity=com.tencent.mobileqq/.activity.QPublicFragmentActivity`，页面是 QQ 原生「创建群聊」
+  （按分类建群 / 面对面建群 / 从群聊中选择 / 最近联系人列表），没有回 code=2 的问题；
+- 独立 App 形态（`io.github.haperwu.modernqq/.ui.MainActivity`，无 hostPageSource）：同一按钮进入我们自己的
+  「创建群聊 / 确认(0)」选人页 —— 即回退分支生效；
+- 两轮 `FATAL EXCEPTION` = 0。
+
 ### 02:12 「回到底部」按钮：滑动中不显示，停手 1s 后才出现
 
 **需求**（`User said (m21904): "滑动时不显示回到底部按钮 停止滑动1s后再出现"`）：

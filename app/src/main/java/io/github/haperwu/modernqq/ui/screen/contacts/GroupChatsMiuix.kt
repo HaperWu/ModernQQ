@@ -1,6 +1,5 @@
 package io.github.haperwu.modernqq.ui.screen.contacts
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -63,18 +62,13 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
  * 群聊数量汇总 + 创建群聊按钮 + 群聊 HyperOS4 分段卡片列表，点击进入会话。
  */
 @Composable
-fun GroupChatsMiuix(groupChats: List<ChatItem>) {
+fun GroupChatsMiuix(groupChats: List<ChatItem>, onCreateGroup: () -> Unit) {
     val navigator = LocalNavigator.current
-    val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val enableBlur = LocalEnableBlur.current
     // Phase 2e：页面级 Glass 采样 backdrop；关闭模糊/无 runtime shader 时为 null → 玻璃控件纯色回退。
     val backdrop = rememberPageBackdrop(enableBlur)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
-    }
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
         Scaffold(
@@ -114,7 +108,7 @@ fun GroupChatsMiuix(groupChats: List<ChatItem>) {
                 item(key = "summary") {
                     GroupChatsSummaryMiuix(
                         count = groupChats.size,
-                        onCreateGroup = showComingSoon,
+                        onCreateGroup = onCreateGroup,
                         modifier = Modifier
                             .padding(horizontal = 12.dp)
                             .padding(top = 12.dp, bottom = 6.dp),
