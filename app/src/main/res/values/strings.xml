@@ -364,6 +364,7 @@
     <string name="tags_members_empty">该分组暂无好友</string>
     <string name="official_accounts_title">公众号</string>
     <string name="official_accounts_empty">暂无公众号</string>
+    <string name="official_account_open_failed">打不开这个公众号主页</string>
     <string name="voice_duration">%d″</string>
 
     <!-- ========== 聊天详情 v2：表情面板 / 加号面板 ========== -->
