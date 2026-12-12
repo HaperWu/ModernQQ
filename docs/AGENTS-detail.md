@@ -85,6 +85,8 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.mobileqq/com.tencent.mobile
 
 - **优先官方组件，非非常必要不要自绘**（用户明确要求）。弹窗/Sheet/Loading 用 Material3 或 Miuix 官方实现；M3E 自定义弹窗统一使用 `ExpressiveAlertDialog`（自绘遮罩 + 进出动画 + 预测性返回）。
 - **两套 UI 必须同步**：新页面/新交互都要有 `*Material.kt` 与 `*Miuix.kt` 并保持行为一致（视觉各随其风格）。
+  - **例外：实时模糊与悬浮底栏是 Miuix 专属，M3E 未完全等价**（用户确认 2026-12-12）。`BottomBarMaterial` 用纯色 `ShortNavigationBar`（`containerColor = surfaceContainer`）；`BottomBarMiuix` 才用 `BlurredBar(blurBackdrop)` + 胶囊 `textureBlur(blurRadius = 25f)` + 居中/靠左/靠右摆位。对应开关（`settings_floating_bottom_bar` / `settings_floating_bottom_bar_blur` / `settings_floating_navigation_bar_style` / `settings_floating_navigation_bar_position`）只出现在 `ColorPaletteScreenMiuix.kt`。**不要为了「对齐」给 M3E 硬加 blur 或悬浮胶囊**，也不要因 M3E 没有就把 Miuix 侧删掉。
+  - 同理，`LocalShowNavigationBar`（「显示底栏」开关）也只服务 Miuix，M3E 恒显示底栏（见 `MainActivity.kt` 的 `showNavigationBar` 注释）。
 - **LazyColumn/滚动**：
   - 聊天列表进入时滚到底部，并用 `requestScrollToItem` 在 measure 前定位（避免闪顶部）；
   - 滚动位置用 `rememberSaveable(chat.id)` 保存，且**必须校验 `savedAnchorChatId == chat.id`**，防止跨会话串锚点（曾导致私信跳顶端 bug）；

@@ -1,3 +1,14 @@
+### 15:35 记录：实时模糊 / 悬浮底栏是 Miuix 专属，M3E 不等价
+
+- 用户确认（`User said (m18509): "实时模糊、悬浮底栏是 Miuix 专属，M3E 未完全等价。"`）。
+- 代码核对结果：
+  - `ui/component/bottombar/BottomBar.kt:111` 的 `BottomBar()` 里，`UiMode.Material -> BottomBarMaterial(navigationBadge)` 根本不传 `blurBackdrop`；`BottomBarMaterial.kt:31` 用的是纯色 `ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer)`。
+  - `BottomBarMiuix.kt:85` 才是 `BlurredBar(blurBackdrop)` + 胶囊 `Modifier.textureBlur(backdrop = barBlur, blurRadius = 25f)` + `FloatingNavigationBar` 的居中/靠左/靠右三种摆位（`settings_floating_navigation_bar_style` 的 Original/Glass/iOS-like）。
+  - 四个开关 `settings_floating_bottom_bar`、`settings_floating_bottom_bar_blur`、`settings_floating_navigation_bar_style`、`settings_floating_navigation_bar_position` 只在 `ColorPaletteScreenMiuix.kt:510/519/484/497` 出现，Material 设置页没有（`grep` 确认 Material 侧 0 命中）。
+  - 同类先例：`LocalShowNavigationBar`（「显示底栏」）也只服务 Miuix，`MainActivity.kt:194` 是 `LocalShowNavigationBar.current || uiMode == UiMode.Material`。
+- 落地：写入 `DECISIONS.md` 决策 9 + `docs/AGENTS-detail.md` 第 5 节「两套 UI 必须同步」的例外条目。约束是**双向的**：不给 M3E 硬造假玻璃，也不因此删掉 Miuix 的模糊。
+- 注意：这不是「功能缺失待补」，是设计边界。以后有人提「两套 UI 必须完全同步」时，以本条与决策 9 为准。
+
 ### 15:15 发版 v0.8.0（versionCode 14）
 
 - 版本：`versionCode 14` / `versionName "0.8.0"`，`module.prop` 同步 `version=0.8.0` / `versionCode=14`。

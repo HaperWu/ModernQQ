@@ -255,3 +255,7 @@
 - **真实 MarketFace 贴纸发送的剩余边缘场景**、**APNG / 魔法表情发送**
 - **TIM 原生输入法状态下的宿主兼容问题**（QQ 侧未复现，先不动）
 - 每日小修不 bump 版本号（只有用户明确要求发版时才升 `versionName` / `versionCode`）
+
+## 设计边界（不是待办）
+
+- 实时模糊（`textureBlur`）与悬浮底栏（`FloatingNavigationBar`）是 **Miuix 专属**，M3E 侧只渲染纯色 `ShortNavigationBar`，不追等价（`DECISIONS.md` 决策 9）。「显示底栏」开关同理只服务 Miuix。不要在「两套 UI 同步」的名义下给 M3E 加仿制品，也不要反过来删 Miuix 的能力。
