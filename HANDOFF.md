@@ -1,3 +1,10 @@
+### 04:12 发版 v0.9.2（versionCode 18）
+
+- 相对 v0.9.1 的实质变更只有一条：`8380beb fix(voice): 适配 QQ 9.2.55 播放入口改名(z/v/u)与设备 helper 初始化(H)，修复语音无声`（另有两条验收/验证文档提交）。
+- 版本号：`app/build.gradle.kts:84-85` → `versionCode = 18` / `versionName = "0.9.2"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.2` / `versionCode=18`。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，4,626,065 B，sha256 `b391b827205b90a49be59e296c2de98c8565e696a032f71c50bbbc720fedaaf9`。
+- 装机：`adb -s 3B157N001GB00000 install -r` → `Success`；`dumpsys package io.github.haperwu.modernqq` → `versionCode=18 versionName=0.9.2`；冷启后 `loadRecentChats: 12 conversations, avatars=10`，`FATAL EXCEPTION` = 0。
+
 ### 04:10 语音功能验收（结论：核心链路通过，两项缺样本未覆盖）
 
 验收方式：`screencap` 取图 → 按行统计蓝底像素（`b>190 && r<120 && g<160`）定位气泡带 → 换算设备坐标点击 → `logcat -d --pid=$(pidof com.tencent.mobileqq)` 取证。
