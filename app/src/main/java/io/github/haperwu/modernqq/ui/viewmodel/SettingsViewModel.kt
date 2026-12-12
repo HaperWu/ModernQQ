@@ -54,6 +54,7 @@ class SettingsViewModel(
                     navigationBarMode = repo.navigationBarMode,
                     floatingNavigationBarStyle = repo.floatingNavigationBarStyle,
                     floatingNavigationBarPosition = repo.floatingNavigationBarPosition,
+                    navigationRailStyle = repo.navigationRailStyle,
                     pageScale = repo.pageScale,
                 )
             }
@@ -208,6 +209,12 @@ class SettingsViewModel(
         val value = style.coerceIn(0, 2)
         repo.floatingNavigationBarStyle = value
         _uiState.update { it.copy(floatingNavigationBarStyle = value) }
+    }
+
+    fun setNavigationRailStyle(style: Int) {
+        val value = style.coerceIn(0, 1)
+        repo.navigationRailStyle = value
+        _uiState.update { it.copy(navigationRailStyle = value) }
     }
 
     fun setFloatingNavigationBarPosition(position: Int) {

@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -63,6 +65,7 @@ import io.github.haperwu.modernqq.ui.component.bottombar.BottomBar
 import io.github.haperwu.modernqq.ui.component.bottombar.LauncherFloatingBottomBar
 import io.github.haperwu.modernqq.ui.component.bottombar.MainPagerState
 import io.github.haperwu.modernqq.ui.component.bottombar.NavigationBadgeState
+import io.github.haperwu.modernqq.ui.component.bottombar.NavigationRailGlass
 import io.github.haperwu.modernqq.ui.component.bottombar.SideRail
 import io.github.haperwu.modernqq.ui.component.bottombar.rememberMainPagerState
 import io.github.haperwu.modernqq.ui.component.bottombar.useNavigationRail
@@ -93,6 +96,7 @@ import io.github.haperwu.modernqq.ui.theme.LocalEnableFloatingBottomBar
 import io.github.haperwu.modernqq.ui.theme.LocalEnableFloatingBottomBarBlur
 import io.github.haperwu.modernqq.ui.theme.LocalEnableLauncherFloatingToolbar
 import io.github.haperwu.modernqq.ui.theme.LocalEnableNavigationBadge
+import io.github.haperwu.modernqq.ui.theme.LocalNavigationRailStyle
 import io.github.haperwu.modernqq.ui.theme.LocalShowNavigationBar
 import io.github.haperwu.modernqq.ui.theme.ModernQQTheme
 import io.github.haperwu.modernqq.ui.util.rememberBlurBackdrop
@@ -101,6 +105,7 @@ import io.github.haperwu.modernqq.ui.viewmodel.MainActivityViewModel
 import io.github.haperwu.modernqq.ui.viewmodel.MainPagerConfig
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -326,15 +331,51 @@ fun MainScreen(
                     }
                 }
 
-                UiMode.Miuix -> Scaffold { _ ->
-                    Row {
-                        SideRail(navigationBadge)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .consumeWindowInsets(startInsets)
-                        ) {
-                            pagerContent(navBarBottomPadding)
+                UiMode.Miuix -> {
+                    // 宽屏侧栏风格：Original（默认，rail 独占一列）/ Glass（悬浮玻璃侧栏，覆盖页面）。
+                    val glassSidebar = LocalNavigationRailStyle.current == 1
+                    if (glassSidebar) {
+                        // 玻璃侧栏要采样「页面内容」，所以页面铺满整宽并录制进 backdrop；
+                        // 展开时用 padding 把内容推到侧栏右侧（对齐 example 的 overlayStart）。
+                        val railBackdrop = rememberBlurBackdrop(enableBlur && uiMode == UiMode.Miuix)
+                        val contentModifier = if (railBackdrop != null) {
+                            Modifier.layerBackdrop(railBackdrop)
+                        } else {
+                            Modifier
+                        }
+                        val railState = rememberGlassNavigationRailState(initialExpanded = true)
+                        val railStart = (
+                            top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults.Margin +
+                                top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults.ExpandedWidth
+                            ) * railState.progress
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = railStart)
+                                    .then(contentModifier)
+                            ) {
+                                pagerContent(navBarBottomPadding)
+                            }
+                            NavigationRailGlass(
+                                navigationBadge = navigationBadge,
+                                backdrop = railBackdrop,
+                                modifier = Modifier.align(Alignment.CenterStart),
+                                state = railState,
+                            )
+                        }
+                    } else {
+                        Scaffold { _ ->
+                            Row {
+                                SideRail(navigationBadge)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .consumeWindowInsets(startInsets)
+                                ) {
+                                    pagerContent(navBarBottomPadding)
+                                }
+                            }
                         }
                     }
                 }

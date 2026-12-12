@@ -64,6 +64,7 @@ fun ColorPaletteScreen() {
         onSetNavigationBarMode = viewModel::setNavigationBarMode,
         onSetFloatingNavigationBarStyle = viewModel::setFloatingNavigationBarStyle,
         onSetFloatingNavigationBarPosition = viewModel::setFloatingNavigationBarPosition,
+        onSetNavigationRailStyle = viewModel::setNavigationRailStyle,
         onSetEnablePredictiveBack = { enabled ->
             viewModel.setEnablePredictiveBack(enabled)
             ModernQQApplication.setEnableOnBackInvokedCallback(context.applicationInfo, enabled)

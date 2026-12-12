@@ -212,6 +212,7 @@ fun ModernQQRoot(
             LocalNavigationBarMode provides uiState.navigationBarMode,
             LocalFloatingNavigationBarStyle provides uiState.floatingNavigationBarStyle,
             LocalFloatingNavigationBarPosition provides uiState.floatingNavigationBarPosition,
+            io.github.haperwu.modernqq.ui.theme.LocalNavigationRailStyle provides uiState.navigationRailStyle,
             LocalUiMode provides uiMode,
             io.github.haperwu.modernqq.ui.theme.LocalMonetContext provides monetContext,
             androidx.activity.compose.LocalActivityResultRegistryOwner provides

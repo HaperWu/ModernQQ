@@ -68,6 +68,7 @@ import io.github.haperwu.modernqq.ui.theme.ColorSpecVersion
 import io.github.haperwu.modernqq.ui.theme.effectiveFor
 import io.github.haperwu.modernqq.ui.theme.effectiveStyle
 import io.github.haperwu.modernqq.R
+import io.github.haperwu.modernqq.ui.util.shouldShowSplitPane
 import io.github.haperwu.modernqq.ui.component.bottombar.useNavigationRail
 import io.github.haperwu.modernqq.ui.component.miuix.ScaleDialog
 import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
@@ -124,6 +125,8 @@ fun ColorPaletteScreenMiuix(
     )
     val listState = rememberLazyListState()
     val uiState = state.uiState
+    // 宽屏才显示「侧栏风格」行（对齐 miuix example：手机不出现该行）。
+    val wideScreen = shouldShowSplitPane()
     val currentColorMode = state.currentColorMode
     val isDark = currentColorMode.isDark || currentColorMode.isSystem && isSystemInDarkTheme()
 
@@ -412,6 +415,9 @@ fun ColorPaletteScreenMiuix(
                                 add(MiuixLayoutSettingRow.TopAppBarStyle)
                             }
                             add(MiuixLayoutSettingRow.ShowNavigationBar)
+                            if (uiState.showNavigationBar && wideScreen) {
+                                add(MiuixLayoutSettingRow.SidebarStyle)
+                            }
                             if (uiState.showNavigationBar) {
                                 add(MiuixLayoutSettingRow.NavigationBadge)
                                 if (!uiState.enableFloatingBottomBar) {
@@ -465,6 +471,18 @@ fun ColorPaletteScreenMiuix(
                                         onCheckedChange = {
                                             actions.onSetShowNavigationBar(it)
                                         }
+                                    )
+
+                                    MiuixLayoutSettingRow.SidebarStyle -> ColorPaletteDropdownPreference(
+                                        title = stringResource(R.string.settings_sidebar_style),
+                                        items = listOf(
+                                            stringResource(R.string.settings_floating_navigation_bar_style_original),
+                                            stringResource(R.string.settings_floating_navigation_bar_style_glass),
+                                        ),
+                                        selectedIndex = uiState.navigationRailStyle.coerceIn(0, 1),
+                                        startAction = null,
+                                        backdrop = backdrop,
+                                        onSelectedIndexChange = actions.onSetNavigationRailStyle,
                                     )
 
                                     MiuixLayoutSettingRow.NavigationBarMode -> ColorPaletteDropdownPreference(
@@ -928,4 +946,6 @@ private enum class MiuixLayoutSettingRow {
     FloatingNavigationBarStyle,
     /** 悬浮底栏位置 居中/靠左/靠右（悬浮底栏且 Original 风格时显示）。 */
     FloatingNavigationBarPosition,
+    /** 宽屏侧栏风格 Original / Glass（仅宽屏、显示底栏时显示）。 */
+    SidebarStyle,
 }
