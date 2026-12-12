@@ -38,7 +38,6 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Download
@@ -51,7 +50,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  *
  * 全屏黑底工具页（无 Scaffold / 无页面 backdrop），结构与 Material 版一致：
  * 悬浮顶栏（返回 / 「视频」/ 下载）+ 中央播放暂停 + 底部进度条。
- * 控件全部换成 Miuix：`IconButton` + `MiuixIcons` + `Slider` + `TextButton`；
+ * 控件全部换成 Miuix：`IconButton` + `MiuixIcons` + `Slider`；全屏切换用共享自绘图标；
  * Miuix 图标集没有全屏图标，全屏切换用文字按钮（全屏 / 退出全屏）。
  */
 @Composable
@@ -262,15 +261,27 @@ private fun VideoProgressBarMiuix(
                 style = MiuixTheme.textStyles.footnote1,
             )
             Spacer(Modifier.weight(1f))
-            TextButton(
-                text = stringResource(
-                    if (fullscreen) R.string.chat_video_exit_fullscreen else R.string.chat_video_fullscreen,
-                ),
+            // Miuix 图标集没有 Fullscreen/FullscreenExit，用共享的自绘图标（VideoIcons.kt），
+            // 与 Material 侧保持同一套视觉，不再退化成文字按钮。
+            IconButton(
                 onClick = onToggleFullscreen,
-                minWidth = 64.dp,
-                minHeight = 34.dp,
-                cornerRadius = 17.dp,
-            )
+                modifier = Modifier.size(40.dp),
+                backgroundColor = Color.White.copy(alpha = 0.12f),
+                cornerRadius = 20.dp,
+            ) {
+                MiuixIcon(
+                    imageVector = if (fullscreen) FullscreenExitIcon else FullscreenIcon,
+                    contentDescription = stringResource(
+                        if (fullscreen) {
+                            R.string.chat_video_exit_fullscreen
+                        } else {
+                            R.string.chat_video_fullscreen
+                        },
+                    ),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
     }
 }

@@ -27,8 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -264,11 +262,8 @@ private fun VideoProgressBarMaterial(
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(
-                    imageVector = if (fullscreen) {
-                        Icons.Filled.FullscreenExit
-                    } else {
-                        Icons.Filled.Fullscreen
-                    },
+                    // 与 Miuix 侧共用同一份自绘图标（VideoIcons.kt），两套 UI 视觉一致。
+                    imageVector = if (fullscreen) FullscreenExitIcon else FullscreenIcon,
                     contentDescription = stringResource(R.string.chat_video_fullscreen),
                     tint = Color.White,
                     modifier = Modifier.size(26.dp),
