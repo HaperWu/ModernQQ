@@ -857,7 +857,7 @@ private fun ChatTopBarTitleMaterial(chat: ChatItem, modifier: Modifier = Modifie
  * 聊天页顶栏「头像 + 标题」居中 overlay（Material 版，与 Miuix 的 ChatTopBarTitleWithAvatarMiuix 同策略）：
  * 铺满顶栏宽度，用 Box 的 contentAlignment=Center 把整组水平居中。
  * 放在 TopAppBar 之后叠放，不参与 TopAppBar 的 title 槽测量，因此不受返回键/更多键宽度影响。
- * 水平留白按两侧按钮宽度（各 48dp）预留，避免长标题压到按钮上。
+ * 水平留白按两侧按钮宽度预留（56dp = 48dp 按钮 + 少量间隙），避免长标题/头像压到按钮上。
  */
 @Composable
 private fun ChatTopBarTitleOverlayMaterial(chat: ChatItem, showAvatar: Boolean) {
@@ -872,7 +872,7 @@ private fun ChatTopBarTitleOverlayMaterial(chat: ChatItem, showAvatar: Boolean) 
             .fillMaxWidth()
             .padding(top = statusBarTop)
             .height(64.dp)
-            .padding(horizontal = 48.dp),
+            .padding(horizontal = 56.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(

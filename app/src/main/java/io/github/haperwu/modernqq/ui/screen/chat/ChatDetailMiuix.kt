@@ -3026,6 +3026,9 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
     val barHeight = 64.dp
     val gapPx = with(density) { 8.dp.roundToPx() }
     val avatarSizePx = with(density) { 44.dp.roundToPx() }
+    // 两侧各留出「顶栏按钮宽度 + 一点间隙」：Miuix Glass 顶栏按钮 44dp，
+    // 先前只按 avatar*2 预留，长标题时整组会往左顶到返回键上（把返回键盖住）。
+    val sideReservePx = with(density) { 56.dp.roundToPx() }
     Layout(
         contents = listOf(
             {
@@ -3075,16 +3078,17 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
             ): androidx.compose.ui.layout.MeasureResult {
                 val avatar = measurables[0].first()
                     .measure(Constraints.fixed(avatarSizePx, avatarSizePx))
-                val maxTitleWidth =
-                    (constraints.maxWidth - avatarSizePx * 2 - gapPx * 2).coerceAtLeast(0)
+                val innerWidth =
+                    (constraints.maxWidth - sideReservePx * 2).coerceAtLeast(0)
+                val maxTitleWidth = (innerWidth - avatarSizePx - gapPx).coerceAtLeast(0)
                 val title = measurables[1].first()
                     .measure(Constraints(maxWidth = maxTitleWidth))
                 val heightPx = constraints.maxHeight
                 return layout(constraints.maxWidth, heightPx) {
-                    // 「头像 + 标题」整组居中：整组中心 = 顶栏中心。
-                    // 早先只把标题居中、头像挂在其左侧，导致整组视觉重心偏左（约半个头像宽）。
+                    // 「头像 + 标题」整组居中：在「返回键与右侧按钮之间」的可用区域内居中，
+                    // 而不是按整条顶栏居中 —— 否则长标题会把头像推到返回键上盖住它。
                     val groupWidth = avatarSizePx + gapPx + title.width
-                    val groupLeft = ((constraints.maxWidth - groupWidth) / 2).coerceAtLeast(0)
+                    val groupLeft = sideReservePx + ((innerWidth - groupWidth) / 2).coerceAtLeast(0)
                     avatar.placeRelative(groupLeft, (heightPx - avatarSizePx) / 2)
                     title.placeRelative(
                         groupLeft + avatarSizePx + gapPx,
