@@ -328,3 +328,11 @@
   `enterVideoPreview` 传 null 锚点不弹页、传 decorView 抛 `InvocationTargetException`。
 - 现状：播放页顶栏加了「用系统播放器打开」逃生口；`MEDIA_INFO_VIDEO_RENDERING_START` 会关掉转圈。
 - 真正要解决需要让视频离开「叠在 QQ 窗口上的 ComposeView」：见 `HANDOFF.md` 20:33 的方案 A/B/C。
+
+## 视频播放（部分缓解）
+
+- 已可用：播放页顶栏「用系统播放器打开」→ `openLocalFile` → 系统播放器（真机验证通过；
+  点击前要等控件出现约 0.9s）。
+- 仍未解决：应用内播放页只有声音、画面全黑（`TextureView` 有帧但不显示；
+  `enterVideoPreview` 实为 `enterToGallery(…, vp2.c, …)`，参数凑不齐）。
+- 下一步：模块自带 `PlayerActivity` + QQ FileProvider URI 授权播放；或凑齐 `enterToGallery` 参数。

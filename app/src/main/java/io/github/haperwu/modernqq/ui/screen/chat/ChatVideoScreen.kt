@@ -112,9 +112,12 @@ fun ChatVideoScreen(
     // SurfaceView 会被窗口盖住、TextureView 合成不出来，只有声音）。这个入口保证「能看到画面」。
     val onOpenExternal: () -> Unit = {
         val path = source
+        android.util.Log.i("ModernQQ", "videoOpenExternal: tap path=${path.take(120)} isFile=${File(path).isFile}")
         val ok = runCatching {
             if (!File(path).isFile) return@runCatching false
-            AppDataSources.messageSource?.openLocalFile(path) == true
+            val opened = AppDataSources.messageSource?.openLocalFile(path) == true
+            android.util.Log.i("ModernQQ", "videoOpenExternal: openLocalFile ok=$opened")
+            opened
         }.getOrDefault(false)
         if (!ok) {
             Toast.makeText(context, R.string.chat_video_open_external_failed, Toast.LENGTH_SHORT).show()

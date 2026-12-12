@@ -1,3 +1,31 @@
+### 20:44 视频页：确认「用系统播放器打开」可用；应用内出画面仍未解决
+
+**已验证可用（这是目前唯一能看到画面的路径）**：
+- 播放页顶栏「用系统播放器打开」按钮（Material `Icons.Filled.PlayArrow` / Miuix `MiuixIcons.Share`，两套都在），
+  点下去 → `fileOpen: ok name=7d28a1110f51…mp4 mime=video/mp4 authority=FileProvider7Helper` →
+  `videoOpenExternal: openLocalFile ok=true` → 起 `com.heytap.yoli/com.oplus.video.ui.SysVideoPlayActivity`，
+  系统播放器正常播放（真机确认）。
+- 注意：**点这个按钮要等悬浮控件完全出现**（单击画面后约需 0.9s；控件 3s 后自动隐藏，
+  在 0.2s 内连点会被 `AnimatedVisibility` 动画吞掉，日志里连 `tap` 都不会出现）。
+
+**仍未解决**：应用内播放页依旧只有声音、画面全黑。本轮新增的排除项：
+- `RichMediaBrowserApiImpl.enterVideoPreview` 的实际实现是
+  `enterToGallery(AIOMsgItem, List<AIOMsgItem>, View, vp2.c, ArrayList, Context, Bundle)`
+  （`classes7.dex`，`9f5c94: invoke-direct/range {v0…v7}`），需要 7 个实参且包含内部类型 `vp2.c`；
+  我们只传 `null` 锚点时它会静默不弹页，传 `decorView` 则抛 `InvocationTargetException` —— 这条路要凑齐内部参数才可能通。
+- `TextureView` 那条：`onSurfaceTextureUpdated` 会回调（有帧），但屏幕上没有任何画面，
+  说明问题在「覆盖层窗口的合成」而不是解码。
+
+**当前可交付状态**：视频默认仍进我们的播放页（黑屏，但能听、能拖进度、能全屏），
+顶栏提供「用系统播放器打开」作为逃生口；`MEDIA_INFO_VIDEO_RENDERING_START` 会关掉转圈。
+`FATAL EXCEPTION` = 0，两套 UI 都已装机确认按钮存在。
+
+**下一步建议**（按可行性排序）：
+1. 在模块 APK 里加一个自己的 `PlayerActivity`，用 QQ 的 FileProvider URI + `FLAG_GRANT_READ_URI_PERMISSION` 打开文件，
+   在自己的窗口里播（跨 uid 读文件必须走这个授权，不能直接读 QQ 私有目录）；
+2. 或者凑齐 `enterToGallery` 的 7 个参数交给宿主画册页；
+3. 兜底：把「用系统播放器打开」提到视频气泡的长按菜单里，减少一次进黑屏页的操作。
+
 ### 20:33 ⚠️ 视频「只有声音、画面全黑」——调查过程与当前状态
 
 **现象**：`User said (m21158): "视频只可播放音频 画面是黑的"`。我们自己的播放页
