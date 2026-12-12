@@ -10,8 +10,7 @@ import io.github.haperwu.modernqq.data.repository.LiveChats
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
-import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
-import io.github.haperwu.modernqq.ui.navigation3.Route
+import io.github.haperwu.modernqq.ui.util.rememberCreateGroupEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -41,13 +40,8 @@ fun GroupChatsScreen() {
         sampleGroupChats
     }
 
-    // 建群：宿主形态优先拉 QQ 原生建群页（内核自研链路缺服务端 createFlag 配置，会回 code=2），
-    // 拉不起来（独立 App / 宿主 API 缺失）再回退到我们自己的选人页。
-    val navigator = LocalNavigator.current
-    val onCreateGroup: () -> Unit = {
-        val launched = AppDataSources.hostPageSource?.openNativeCreateGroup() == true
-        if (!launched) navigator.push(Route.CreateGroup)
-    }
+    // 建群入口与消息页加号菜单共用同一份逻辑（原生页优先，失败回退自研选人页）。
+    val onCreateGroup = rememberCreateGroupEntry()
 
     when (LocalUiMode.current) {
         UiMode.Material -> GroupChatsMaterial(groupChats = groupChats, onCreateGroup = onCreateGroup)

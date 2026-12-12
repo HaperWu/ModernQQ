@@ -1,3 +1,39 @@
+### 02:28 建群入口统一抽公共逻辑（消息页加号菜单 = 群聊页摘要卡）
+
+**需求**（`User said (m22009): "建群入口统一：做完 #11 后抽公共逻辑，消息页与摘要卡行为一致"`）：
+上一轮把「群聊页汇总卡的创建群聊」接上原生页后，消息页加号菜单里还是**另一份**同样的判断代码，
+以后只改一处就会分叉。
+
+**改动**：
+- 新增 `app/src/main/java/io/github/haperwu/modernqq/ui/util/CreateGroupEntry.kt`
+  ```kotlin
+  @Composable
+  fun rememberCreateGroupEntry(): () -> Unit {
+      val navigator = LocalNavigator.current
+      return remember(navigator) {
+          {
+              val launched = AppDataSources.hostPageSource?.openNativeCreateGroup() == true
+              if (!launched) navigator.push(Route.CreateGroup)
+          }
+      }
+  }
+  ```
+  注释里写明为什么先走原生（内核自研链路缺服务端 `createFlag`，会回 `code=2`）。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/contacts/GroupChatsScreen.kt`：删掉本地 lambda 与
+  `LocalNavigator`/`Route` import，改 `val onCreateGroup = rememberCreateGroupEntry()`。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatPager.kt`：`val createGroupEntry = rememberCreateGroupEntry()`，
+  `ChatActions(onCreateGroup = createGroupEntry, …)`。
+
+**真机验证**（四个组合都过了）：
+| 形态 | 入口 | 结果 |
+|---|---|---|
+| 宿主 QQ | 消息页 `+` → 创建群聊 | `openNativeCreateGroup: launched via=SplashActivity`，`topResumedActivity=…QPublicFragmentActivity`，QQ 原生「创建群聊」页 |
+| 宿主 QQ | 联系人 → 群聊 → 创建群聊 | 同上（原生页） |
+| 独立 App | 消息页 `+` → 创建群聊 | 自研「创建群聊 / 确认(0)」选人页 |
+| 独立 App | 联系人 → 群聊 → 创建群聊 | 同上（选人页） |
+
+两轮 `FATAL EXCEPTION` = 0。
+
 ### 02:20 群聊页「创建群聊」接宿主原生页，失败回退自研选人页
 
 **需求**（`User said (m21957): "群聊摘要卡建群：接 openNativeCreateGroup，失败回退自研选人页。"`）：

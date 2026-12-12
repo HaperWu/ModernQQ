@@ -15,6 +15,7 @@ import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.component.SearchStatus
 import io.github.haperwu.modernqq.ui.navigation3.Navigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
+import io.github.haperwu.modernqq.ui.util.rememberCreateGroupEntry
 
 /**
  * 消息页入口：持有 [ChatViewModel]，按 [LocalUiMode] 分发到 Material / Miuix 两套列表形式。
@@ -45,6 +46,7 @@ fun ChatPager(
         }
     }
 
+    val createGroupEntry = rememberCreateGroupEntry()
     val actions = ChatActions(
         onRefresh = viewModel::onRefresh,
         onSearchTextChange = viewModel::updateSearchText,
@@ -60,13 +62,8 @@ fun ChatPager(
             }
             if (!handled) navigator.push(Route.ChatDetail(chatId))
         },
-        // 宿主形态优先拉 QQ 原生建群页（内核 createGroupV2 缺服务端 createFlag 配置，会回 code=2）；
-        // 独立 App 形态（无 hostPageSource）仍走自研选人页。
-        onCreateGroup = {
-            val launched = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
-                ?.openNativeCreateGroup() == true
-            if (!launched) navigator.push(Route.CreateGroup)
-        },
+        // 建群入口与「群聊」页汇总卡共用同一份逻辑（原生页优先，失败回退自研选人页）。
+        onCreateGroup = createGroupEntry,
         onAddFriend = { navigator.push(Route.AddFriend) },
         onScan = { navigator.push(Route.ScanQr) },
         onSetPinned = { chat, pinned -> viewModel.setPinned(chat, pinned, onChatActionFailure) },
