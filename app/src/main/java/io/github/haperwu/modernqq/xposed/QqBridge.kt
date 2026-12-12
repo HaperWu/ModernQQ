@@ -17453,6 +17453,22 @@ internal object QqBridge {
     }
 
     /**
+     * 重新读一次自己的资料并推给界面（`LiveProfile`）。
+     *
+     * 场景：点「编辑资料」进的是 QQ 原生资料页，改完昵称/头像回来，
+     * 我们这边还显示旧值 —— 回到「我的」页时调一次这里就同步了。
+     */
+    fun refreshSelfProfile(): Boolean = runCatching {
+        val profile = loadSelfProfile() ?: return@runCatching false
+        io.github.haperwu.modernqq.data.repository.LiveProfile.update(profile)
+        Log.i(TAG, "refreshSelfProfile: ${profile.name} / ${profile.timId}")
+        true
+    }.getOrElse { t ->
+        Log.w(TAG, "refreshSelfProfile failed: ${t.javaClass.simpleName} ${t.message}")
+        false
+    }
+
+    /**
      * 打开 QQ 自己的「钱包」页。
      *
      * QQ 9.2.55 里钱包是 `QPublicFragmentActivity` + `com.tencent.mobileqq.qwallet.home.QWalletHomeFragment`，
@@ -24620,6 +24636,8 @@ internal class QqSelfAvatarSource : io.github.haperwu.modernqq.data.source.SelfA
 /** 宿主侧「跳原生页面」实现（编辑资料 / 钱包）。 */
 internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPageSource {
     override fun openNativeEditProfile(): Boolean = QqBridge.openNativeEditProfile()
+
+    override fun refreshSelfProfile(): Boolean = QqBridge.refreshSelfProfile()
 
     override fun openNativeWallet(): Boolean = QqBridge.openNativeWallet()
 

@@ -73,7 +73,17 @@ fun ProfileMaterial(
     navigator: Navigator,
     bottomInnerPadding: Dp,
 ) {
-    val profile = ChatRepository.profile
+    // 资料随 LiveProfile 刷新：从 QQ 原生资料页改完昵称/头像回来，这里会跟着变。
+    val liveProfile by io.github.haperwu.modernqq.data.repository.LiveProfile.flow.collectAsState()
+    val profile = liveProfile ?: ChatRepository.profile
+    // 每次回到「我的」页重新拉一次（宿主里才有真实资料；独立 App 会失败返回 false）。
+    LaunchedEffect(Unit) {
+        val hostSource = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
+        android.util.Log.i(
+            "ModernQQ",
+            "profileRefresh: source=${hostSource != null} ok=${hostSource?.refreshSelfProfile()}",
+        )
+    }
 
     val context = LocalContext.current
     // 自选头像：SelfAvatar.flow 一变就跟着换（换头像后无需重启）。

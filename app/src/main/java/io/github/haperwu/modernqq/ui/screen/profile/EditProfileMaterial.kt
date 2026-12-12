@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -60,6 +61,7 @@ import io.github.haperwu.modernqq.ui.component.material.SegmentedTextField
 import io.github.haperwu.modernqq.ui.component.material.TonalCard
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
+import io.github.haperwu.modernqq.data.repository.EditProfileExtras
 
 /**
  * 「编辑资料」页（Material 3 Expressive 风格）。
@@ -79,8 +81,18 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
         stringResource(R.string.gender_female),
         stringResource(R.string.gender_secret),
     )
-    val birthdayValue = stringResource(R.string.edit_profile_birthday_value)
-    val regionValue = stringResource(R.string.edit_profile_region_value)
+
+    // 生日 / 地区：宿主没有读写接口，先做本地字段（EditProfileExtras，prefs 持久化）。
+    val extras by io.github.haperwu.modernqq.data.repository.EditProfileExtras.flow
+        .collectAsStateWithLifecycle()
+    val unsetLabel = stringResource(R.string.edit_profile_unset)
+    val birthdayText = extras.birthday.ifBlank { unsetLabel }
+    val regionText = extras.region.ifBlank { unsetLabel }
+    var showBirthdayPicker by remember { mutableStateOf(false) }
+    var showRegionPicker by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        io.github.haperwu.modernqq.data.repository.EditProfileExtras.ensureLoaded(context)
+    }
 
     var nickname by remember { mutableStateOf(profile.name) }
     var signature by remember { mutableStateOf(profile.signature) }
@@ -220,15 +232,15 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
                     {
                         EditProfileInfoRowMaterial(
                             title = stringResource(R.string.edit_profile_birthday),
-                            value = birthdayValue,
-                            onClick = showComingSoon,
+                            value = birthdayText,
+                            onClick = { showBirthdayPicker = true },
                         )
                     },
                     {
                         EditProfileInfoRowMaterial(
                             title = stringResource(R.string.edit_profile_region),
-                            value = regionValue,
-                            onClick = showComingSoon,
+                            value = regionText,
+                            onClick = { showRegionPicker = true },
                         )
                     },
                 )
@@ -241,6 +253,27 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
             )
         }
     }
+
+    // 生日 / 地区选择器：选完写本地（EditProfileExtras），上面两行随 flow 立即刷新。
+    EditProfileBirthdayPicker(
+        show = showBirthdayPicker,
+        onDismiss = { showBirthdayPicker = false },
+        onPick = { value ->
+            EditProfileExtras.saveBirthday(context, value)
+            showBirthdayPicker = false
+            Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
+        },
+    )
+    EditProfileRegionPicker(
+        show = showRegionPicker,
+        current = extras.region,
+        onDismiss = { showRegionPicker = false },
+        onPick = { value ->
+            EditProfileExtras.saveRegion(context, value)
+            showRegionPicker = false
+            Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
+        },
+    )
 }
 
 @Composable

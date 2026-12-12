@@ -1,3 +1,34 @@
+### 02:47 编辑资料：生日 / 地区接本地选择器 + 回到「我的」页重拉资料
+
+**需求**（`User said (m22047): "编辑资料生日/地区：接原生编辑或本地选择器，保存后刷新资料页。"`）
+
+**先说清现状（重要）**：宿主 QQ 里「我的 → 编辑资料」走的是 `openNativeEditProfile()`，
+打开的是 **QQ 原生资料页**（能看到真实的 头像/签名/昵称/性别/生日 2008-1-1/个性标签/教育经历），
+我们自己的 `EditProfileScreen` 只是「原生打不开」时的兜底。所以：
+- 宿主里改生日/地区，本来就该用原生页（那边是账号真数据）；
+- 我们自己的编辑资料页只在**独立 App**（或原生失败）时出现，这里才需要本地选择器。
+
+**改动**：
+- 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/EditProfileExtras.kt`
+  （`object EditProfileExtras`，prefs `modernqq_edit_profile`，键 `birthday` / `region`，`flow: StateFlow<Snapshot>`，
+  `ensureLoaded/saveBirthday/saveRegion`）。类注释写明「宿主没有读写接口，先做本机生效」。
+- `EditProfileMaterial.kt` / `EditProfileMiuix.kt`：两行不再是死值 `2000年1月1日` / `中国 · 北京`，
+  改成读 `EditProfileExtras.flow`，空值显示「未设置」，点行打开选择器；保存后写 prefs 并 Toast。
+- 选择器在 `ui/screen/profile/EditProfilePickers.kt`：生日用 M3 `DatePickerDialog`（两套 UI 共用，`yyyy年M月d日`），
+  地区用省级单选列表（Material `AlertDialog` / Miuix `GlassDialog`）。
+- 新文案 `app/src/main/res/values/strings_profile_pages.xml`：`edit_profile_unset`「未设置」。
+- 「保存后刷新资料页」：`HostPageSource` 加 `refreshSelfProfile(): Boolean = false`，
+  `QqBridge.refreshSelfProfile()` 重读 `loadSelfProfile()` 并推给 `LiveProfile`；
+  `ProfileMaterial` / `ProfileMiuix` 改成 `LiveProfile.flow.collectAsState()` 优先，并在进入页面时调一次刷新。
+
+**验证**：
+- 独立 App：编辑资料页两行显示「未设置 >」；点生日 → 日期选择器 → 选 1 日 → 完成 → 行变 `2026年12月1日`；
+  点地区 → 列表 → 选「北京」→ 行变 `北京`；`am force-stop` 后重进仍是这两个值（prefs 持久化）；`FATAL EXCEPTION` = 0。
+- 宿主：`我的` 页正常渲染；`profileRefresh` 这条日志**没有在 logcat 里出现**（同一进程里 `loadRecentChats` 等日志正常），
+  所以「回到我的页自动重拉资料」这条**尚未验证生效**，先记在这里，别当已完成。
+
+**待办**：查清 `ProfileMiuix/ProfileMaterial` 顶部的 `LaunchedEffect(Unit)` 为何没打日志（是否页面在别的分支渲染）。
+
 ### 02:28 建群入口统一抽公共逻辑（消息页加号菜单 = 群聊页摘要卡）
 
 **需求**（`User said (m22009): "建群入口统一：做完 #11 后抽公共逻辑，消息页与摘要卡行为一致"`）：

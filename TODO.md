@@ -359,3 +359,10 @@
 - 未做：**头像仍是占位图** —— 原生名片头像用的是 `thirdqq.qlogo.cn/g?b=oidb&k=<不透明串>&kti=<token>&s=140`，
   `k/kti` 只有 QQ 自己能签发；试过 `q1.qlogo.cn`（https/http）与完全不带 `avatar` 字段三种写法，QQ 都不取。
   若要彻底解决，需要先从宿主拿到该用户真实的 faceUrl（待调研：内核 `Buddy`/`Card` 是否暴露该字段）。
+
+## 编辑资料（生日 / 地区）
+
+- 已做：独立 App 下用本地选择器 + prefs 持久化（`data/repository/EditProfileExtras.kt`，键 `birthday`/`region`）。
+  宿主里「编辑资料」进的是 QQ 原生页，改的是账号真数据，本地字段只是兜底页在用。
+- 未做/待查：`ProfileMaterial`/`ProfileMiuix` 里那个 `LaunchedEffect(Unit) { refreshSelfProfile() }` 没打出日志，
+  需要确认页面是否走了别的渲染分支；确认后再算「保存后刷新资料页」完成。

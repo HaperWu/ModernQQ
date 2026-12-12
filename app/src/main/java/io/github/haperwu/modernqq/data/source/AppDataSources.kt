@@ -384,6 +384,9 @@ interface HostPageSource {
     /** 宿主原生「编辑资料」页（`FriendProfileMoreInfoActivity`）。@return true = 已拉起。 */
     fun openNativeEditProfile(): Boolean = false
 
+    /** 从原生资料编辑页返回后重新拉一次自己的资料（昵称/头像等），刷新「我的」页。 */
+    fun refreshSelfProfile(): Boolean = false
+
     /** 宿主「QQ 钱包」页（`QPublicFragmentActivity` + `QWalletHomeFragment`）。@return true = 已拉起。 */
     fun openNativeWallet(): Boolean = false
 
