@@ -1,3 +1,45 @@
+### 20:33 ⚠️ 视频「只有声音、画面全黑」——调查过程与当前状态
+
+**现象**：`User said (m21158): "视频只可播放音频 画面是黑的"`。我们自己的播放页
+（`ChatVideoScreen` + `ChatVideoMaterial/Miuix`）能出声、进度条会走，但画面区域全黑。
+
+**已排除 / 已试过的方案（都真机跑过）**：
+1. **`holder.setFormat(PixelFormat.OPAQUE)`**（之前为修「打洞透出聊天页」加的）——
+   怀疑它让 SurfaceFlinger 把洞填成不透明黑，已删除；删掉后仍然黑。
+2. **`TextureView` + `MediaPlayer`**（替换 VideoView）——
+   `onSurfaceTextureAvailable` 与 `onSurfaceTextureUpdated` 都回调（日志 `first frame drawn`），
+   解码器 `c2.qti.avc.decoder 720x1584 AvrFps 121` 确实在出帧，**但屏幕上依旧没有画面**；
+   而且整页（含黑底）在 `screencap` 里变成透明/残缺。
+3. **把播放页包进独立全屏 `Dialog` 窗口** —— 页面变成「全黑 + 转圈」，视频仍然不可见。
+4. **交给宿主原生播放**：`IRichMediaBrowserApi.enterVideoPreview(AppRuntime, Context, View, AIOMsgItem, long, boolean, boolean, Bundle, List)`
+   - `AIOMsgItem` 实现类是 `com.tencent.mobileqq.aio.msg.ShortVideoMsgItem`（`VideoMsgItem` 不存在），
+     构造 `ShortVideoMsgItem(MsgRecord)` 能成功；
+   - 锚点 View 传 **null** → 方法正常返回，但**不弹播放页**（只有声音从后台出来）；
+   - 锚点 View 传 `activity.window.decorView` → `InvocationTargetException`（内部异常 message 为 null）。
+
+**当前结论（写下来避免重复踩）**：本模块的 UI 是叠在 QQ 窗口上的**一层 ComposeView**，
+视频类 `SurfaceView`/`TextureView` 在这种「宿主窗口 + 覆盖层」结构里合成不出来 ——
+解码在跑、帧在出，就是不显示。继续在覆盖层里换播放控件是死路。
+
+**本轮实际落地的改动**：
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatVideoScreen.kt`：
+  - 删掉 `holder.setFormat(PixelFormat.OPAQUE)`（保留 `setBackgroundColor(BLACK)`），并写明注释为什么不能加；
+  - `setOnInfoListener` 里捕获 `MEDIA_INFO_VIDEO_RENDERING_START`，日志 `videoPlayback: first frame rendered`，
+    同时把 `buffering` 置 false（不再无限转圈）；
+  - 新增 `onOpenExternal`：把本地视频文件交给系统播放器（`AppDataSources.messageSource.openLocalFile`），
+    失败 Toast「没有本地文件，无法用系统播放器打开」。
+- 两套 UI 顶栏各加一个「用系统播放器打开」按钮（Material `Icons.Filled.PlayArrow`、Miuix `MiuixIcons.Share`），
+  与原有的「保存视频」并排。
+- 新文案：`chat_video_open_external`「用系统播放器打开」、`chat_video_open_external_failed`。
+- 编译通过、装机 `Success`、`FATAL EXCEPTION` = 0。
+
+**下一步（未做，需要决策）**：
+- 方案 A：**把视频播放移到模块自己的 Activity**（独立窗口，不受覆盖层影响）——这是架构上的正解，
+  但模块目前没有 Activity，需要新增 + 从 `UiHost` 拉起；
+- 方案 B：用 `enterVideoPreview` 但找到 QQ 传的锚点 View 到底要什么类型（`dexdump` 里
+  `RichMediaBrowserApiImpl.enterVideoPreview` 对 View 有判空与类型使用，需要逐条读指令）；
+- 方案 C：直接调用 QQ 的短视频播放 Activity（`ShortVideoPlayerActivity` 之类），以 `Intent` 起在宿主进程里。
+
 ### 19:44 聊天页顶栏：头像不再压住返回键（长标题场景）
 
 **问题**：聊天页顶栏「头像 + 名字」整组居中是把**整条顶栏宽度**当画布的：
