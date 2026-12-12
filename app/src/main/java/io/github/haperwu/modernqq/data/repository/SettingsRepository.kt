@@ -38,6 +38,8 @@ interface SettingsRepository {
     var floatingNavigationBarStyle: Int
     /** 悬浮底栏位置（仅 Original 风格）：0=居中，1=靠左，2=靠右。 */
     var floatingNavigationBarPosition: Int
+    /** 宽屏侧栏风格：0=Original（NavigationRail 独占一列），1=Glass（悬浮玻璃侧栏，覆盖在页面之上）。 */
+    var navigationRailStyle: Int
     var navigationRailExpanded: Boolean
     var pageScale: Float
 }

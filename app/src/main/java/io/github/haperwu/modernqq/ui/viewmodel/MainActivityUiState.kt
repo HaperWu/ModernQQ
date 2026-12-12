@@ -19,6 +19,7 @@ data class MainActivityUiState(
     val navigationBarMode: Int,
     val floatingNavigationBarStyle: Int,
     val floatingNavigationBarPosition: Int,
+    val navigationRailStyle: Int,
     val enableSwipeDismiss: Boolean,
     val pagerInterceptionMode: Int,
     val uiMode: UiMode,

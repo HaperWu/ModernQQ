@@ -1,3 +1,18 @@
+### 17:10 宽屏补上「侧边栏风格」（Sidebar Style：Original / Glass）
+
+- 需求（`User said (m19537): "宽屏 Sidebar Style 未实现。"`）。此前 `docs/AGENTS-detail.md:230`、`docs/CHANGELOG-legacy.md:900`、`README.md:107`、`TODO.md` 都记着同一个缺口：宽屏只有一种 rail，设置页没有样式行。
+- 对齐上游 `miuix` example（`example/shared/src/commonMain/kotlin/SettingsPage.kt`）：`Layout` 分组里 `Show NavigationRail` 之后是 **`Sidebar Style`（条件 `showNavigationBar && isWideScreen`）**，选项 `Original / Glass`；渲染侧 `useGlassSidebar = hasNavigationRail && navigationRailStyle == 1`，玻璃侧栏**不占列宽、覆盖在页面之上**，靠 `overlayStart` 把页面内容推开。
+- 本仓库落地（Original 保持原样）：
+  - 数据层：`SettingsRepository.navigationRailStyle` + `SettingsRepositoryImpl`（prefs key `navigation_rail_style`，`coerceIn(0, 1)`，已加进 `UI_SETTINGS_KEYS`）；`SettingsUiState.navigationRailStyle`、`SettingsViewModel.setNavigationRailStyle`、`MainActivityUiState.navigationRailStyle`（供 `ModernQQRoot` 注入 CompositionLocal）。
+  - 设置页：`ColorPaletteScreenMiuix.kt` 的 `MiuixLayoutSettingRow` 新增 `SidebarStyle`，`buildList` 里 `if (uiState.showNavigationBar && wideScreen) add(SidebarStyle)`（顺序对齐上游：显示底栏 → 侧边栏风格 → 导航栏角标），渲染成 `ColorPaletteDropdownPreference`；`wideScreen` 用 `shouldShowSplitPane()`。
+  - 注入：`Theme.kt` 新增 `LocalNavigationRailStyle`，`ModernQQRoot.kt` 用 `uiState.navigationRailStyle` provide。
+  - 渲染：新增 `ui/component/bottombar/NavigationRailGlass.kt`（`GlassNavigationRail` + `GlassNavigationItem(badge = navigationBadgeFor(...))`，展开态与 Original 共用 `navigationRailExpanded` 持久化）；`MainActivity.kt` 的宽屏分支在这两种风格间分叉 —— Original 仍是 `Row { SideRail; Box(weight(1f)) }`，Glass 是「页面铺满 + `padding(start = (Margin + ExpandedWidth) * progress)` + `NavigationRailGlass` 覆盖」。
+- 真机验证（`wm density 150` 触发 `shouldShowSplitPane()`，验证后 `wm density reset`）：
+  - 设置页 `我的 → 设置 → 主题设置` 出现「侧边栏风格」，默认 `Original`；切 `Glass` 后返回首页 → 左侧玻璃侧栏 + 内容右移，点「联系人」正常切页；
+  - 折叠态是顶部横向胶囊（miuix 原生行为），展开态才是左侧栏，所以 Glass 默认 `initialExpanded = true`；
+  - 手机宽度下该行隐藏、底栏照常，`FATAL EXCEPTION` = 0。
+- 已知限制：玻璃侧栏展开时是**整列高度**（miuix 当前实现），不是逐项高度的浮动胶囊；模糊效果跟随「模糊」开关（关掉时回退纯色，不崩）。
+
 ### 16:40 图片/视频详情页补齐 Miuix 版本（并把视频页的两个真 bug 修掉）
 
 - 需求（`User said (m18565): "图片/视频详情页仍是单一 M3E 风格，Miuix 风格详情页未补齐。"`）。

@@ -1,3 +1,4 @@
+- [x] 宽屏「侧边栏风格」（Sidebar Style：Original / Glass）—— 设置页新增行 + `NavigationRailGlass`，宽屏真机验证通过（`wm density 150`）。
 - [ ] 红包：单聊（`recv_type=1`）分支与「红包是否真的发到当前会话」未验证；本机只能在群里看到「拼手气+个数」形态（2026-12-06 16:05）
 - [ ] 分享屏幕：`ScreenShareCtrl.n(long, AVActivity)` 未在对端接通的真实通话里验证过；本机只能拨号、无人接听（2026-12-06 15:52）
 - [x] 位置消息改成原生 Ark 格式（2026-12-11 23:30）：`sendLocationMessage` 现在构造 `app=com.tencent.map` / `view=LocationShare` 的 Ark（结构照抄原生样本），不再用 `ShareLocationElement`；解析侧识别同一结构渲染成「📍 地点 / 地址」并保留坐标供点击开图。真机发到群 `1136847965` 已成功

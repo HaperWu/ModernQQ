@@ -34,6 +34,7 @@ data class ColorPaletteScreenActions(
     val onSetNavigationBarMode: (Int) -> Unit,
     val onSetFloatingNavigationBarStyle: (Int) -> Unit,
     val onSetFloatingNavigationBarPosition: (Int) -> Unit,
+    val onSetNavigationRailStyle: (Int) -> Unit,
     val onSetEnablePredictiveBack: (Boolean) -> Unit,
     val onSetEnableSwipeDismiss: (Boolean) -> Unit,
     val onSetPagerInterceptionMode: (Int) -> Unit,

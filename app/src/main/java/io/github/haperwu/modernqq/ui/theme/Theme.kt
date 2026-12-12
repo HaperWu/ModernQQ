@@ -164,6 +164,9 @@ val LocalShowNavigationBar = staticCompositionLocalOf { true }
 /** 底部导航栏显示模式：0=图标+文本，1=仅图标，2=选中项显示文本。 */
 val LocalNavigationBarMode = staticCompositionLocalOf { 0 }
 
+/** 宽屏侧栏风格：0=Original（NavigationRail 独占一列），1=Glass（悬浮玻璃侧栏，覆盖在页面之上）。 */
+val LocalNavigationRailStyle = staticCompositionLocalOf { 0 }
+
 /** 悬浮底栏风格：0=Original（miuix FloatingNavigationBar），1=Glass，2=iOS-like。 */
 val LocalFloatingNavigationBarStyle = staticCompositionLocalOf { 1 }
 

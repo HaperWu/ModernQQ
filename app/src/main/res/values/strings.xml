@@ -110,6 +110,8 @@
     <string name="settings_floating_bottom_bar_blur">悬浮底栏模糊</string>
     <string name="settings_floating_bottom_bar_blur_summary">为悬浮底栏启用实时模糊与折射效果</string>
     <!-- 底栏分组：导航栏模式 / 悬浮底栏风格 / 位置（对齐 miuix example 设置页） -->
+    <!-- 宽屏侧栏风格（仅宽屏显示，对齐 miuix example 的 Sidebar Style） -->
+    <string name="settings_sidebar_style">侧边栏风格</string>
     <string name="settings_navigation_bar_mode">导航栏模式</string>
     <string name="settings_navigation_bar_mode_icon_text">图标+文本</string>
     <string name="settings_navigation_bar_mode_icon_only">仅图标</string>
