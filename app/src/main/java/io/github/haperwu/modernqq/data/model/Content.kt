@@ -104,7 +104,20 @@ data class FriendRequest(
     val timeMillis: Long = 0L,
     /** true=对方申请加我（收到）；false=我主动申请对方（发出）。 */
     val isIncoming: Boolean = true,
-)
+) {
+    /**
+     * 列表稳定键。
+     *
+     * 宿主的 `id` 就是 uid，而**同一个人可能同时有「收到」和「发出」两条申请**，
+     * 只用 `id` 当 LazyColumn key 会撞键（曾出现 `Key "incoming:u_xxx" was already used` 崩溃），
+     * 按请求匹配行也会一次改到两条。所以方向必须进键里。
+     */
+    val listKey: String
+        get() {
+            val who = uid.ifBlank { uin.ifBlank { id } }.lowercase()
+            return "${if (isIncoming) "in" else "out"}:$who"
+        }
+}
 
 /** ===================== 联系人页子页面：群聊 / 标签 / 公众号 ===================== */
 

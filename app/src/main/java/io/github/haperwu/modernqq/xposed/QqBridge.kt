@@ -15730,10 +15730,9 @@ internal object QqBridge {
                 .sortedWith(
                     compareBy({ it.state != FriendRequestState.PENDING }, { -it.timeMillis }),
                 )
-                .distinctBy { req ->
-                    val who = req.uid.ifBlank { req.uin.ifBlank { req.id } }.lowercase()
-                    "${req.isIncoming}:$who"
-                }
+                // 去重键与 UI 的 FriendRequest.listKey 保持一致（方向 + 用户），
+                // 这样「同一个人的收到/发出两条申请」既不会被误删，也不会撞 LazyColumn key。
+                .distinctBy { it.listKey }
             val incoming = merged.count { it.isIncoming }
             Log.i(
                 TAG,
