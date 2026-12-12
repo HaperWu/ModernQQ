@@ -1,3 +1,11 @@
+### 03:40 发版 v0.9.1（versionCode 17）
+
+- `app/build.gradle.kts` → `versionCode = 17` / `versionName = "0.9.1"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步。
+- 产物 `app/build/outputs/apk/release/app-release.apk` 4,624,229 B，sha256 `abb36e02bf29bc524512717ad829ae8b1a53174d0d20c1ee29a4844afd1e2a49`；`aapt2 dump badging` → `versionCode='17' versionName='0.9.1'`。
+- 装机 `Success`，`dumpsys package` 显示 `versionCode=17 versionName=0.9.1`，冷启 `FATAL EXCEPTION` = 0。
+- 提交 `8643980 release: v0.9.1 (versionCode 17)`，tag `17-0.9.1`；两仓库 release 均上传 `ModernQQ-v0.9.1.apk`（4624229 B）：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+- 本版内容：「+1」同步骨架（幂等键/冲突策略/失败回退/可替换 transport）+ `PlusOneMarks.unmark`。
+
 ### 03:35 「+1」加上服务器同步骨架（幂等键 / 冲突策略 / 失败回退）
 
 - 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/PlusOneSync.kt`：
