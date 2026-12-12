@@ -1,3 +1,30 @@
+### 19:44 聊天页顶栏：头像不再压住返回键（长标题场景）
+
+**问题**：聊天页顶栏「头像 + 名字」整组居中是把**整条顶栏宽度**当画布的：
+`ChatTopBarTitleWithAvatarMiuix` 里 `maxTitleWidth = maxWidth - avatar*2 - gap*2`，
+`groupLeft = (maxWidth - groupWidth)/2` —— 完全没算返回键（44dp）和右侧更多键（44dp）。
+标题一长（比如这个 20 位的群号 1234566764646464646），整组就往左顶出去，把返回键盖住了。
+
+**修复**：
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatDetailMiuix.kt`
+  - 新增 `sideReservePx = with(density) { 56.dp.roundToPx() }`（44dp 按钮 + 间隙）；
+  - `innerWidth = maxWidth - sideReservePx * 2`，`maxTitleWidth = innerWidth - avatar - gap`；
+  - 整组在 **innerWidth 内**居中：`groupLeft = sideReservePx + (innerWidth - groupWidth)/2`。
+  这样头像左边界永远 ≥ 56dp，不会压到返回键。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatDetailMaterial.kt`
+  - 同策略的 overlay 原来 `padding(horizontal = 48.dp)`，而 M3 顶栏按钮占满 48dp 会贴脸，
+    改成 `56.dp`，与 Miuix 侧数值统一。
+
+**真机验证**（1080x2376）：
+- Miuix + 长标题群（`tim_2_1136847965`，20 位群号）：返回箭头完整可见，头像在其右侧，
+  标题在更多键前省略成「123456676464646…」；
+- Miuix + 短标题单聊（Haper）：返回、头像、名字、更多四段互不重叠，整组仍居中；
+- Material + 同一个长标题群：返回箭头与头像之间有明显间隙，标题同样省略；
+- 两轮 `FATAL EXCEPTION` = 0。
+
+**提醒**：这个 bug 是当初「把头像+标题整组居中」时引入的（只算组宽、没算两侧按钮占位）。
+以后改这类顶栏 overlay，务必用「可用区（扣除两侧按钮）内居中」而不是「整栏居中」。
+
 ### 19:30 视频页全屏切换改成图标（两套 UI 共用一份自绘 ImageVector）
 
 **起因**：Miuix 图标集（`top.yukonga.miuix.kmp.icon.extended`，实测 156 个）**没有** `Fullscreen` /

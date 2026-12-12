@@ -316,3 +316,8 @@
 
 - 已做：全屏切换改用自绘图标（`ui/screen/chat/VideoIcons.kt`，Material/Miuix 共用），Miuix 不再用文字按钮。
 - 未做：Miuix 若日后提供官方 `Fullscreen` 图标，可替换自绘版本。
+
+## 聊天页顶栏
+
+- 已修：长标题时「头像+名字」整组外扩压住返回键（Miuix `sideReservePx=56dp` 内区居中；Material padding 48→56dp）。
+- 约定：顶栏 overlay 一律在「扣除两侧按钮后的可用区」内居中，不要按整栏居中。
