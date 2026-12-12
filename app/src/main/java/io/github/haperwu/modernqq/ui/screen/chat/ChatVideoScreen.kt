@@ -108,8 +108,8 @@ fun ChatVideoScreen(
         controlsVisible = true
     }
     val onToggleControls: () -> Unit = { controlsVisible = !controlsVisible }
-    // 本机文件 → 丢给系统播放器（我们在 Compose 覆盖层里放 VideoView/TextureView 都出不了画面：
-    // SurfaceView 会被窗口盖住、TextureView 合成不出来，只有声音）。这个入口保证「能看到画面」。
+    // 「用其他应用打开」：把这条视频交给系统里能播它的应用（相册/播放器/编辑器）。
+    // 内置播放页自己就能播（见 VideoSurface），这个入口是"想用别的应用看/剪辑"时的出口。
     val onOpenExternal: () -> Unit = {
         val path = source
         android.util.Log.i("ModernQQ", "videoOpenExternal: tap path=${path.take(120)} isFile=${File(path).isFile}")
@@ -243,9 +243,10 @@ internal fun VideoSurface(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 android.widget.VideoView(ctx).apply {
-                    // 注意：**不要**给 holder 设 PixelFormat.OPAQUE。
-                    // OPAQUE 会让 SurfaceFlinger 把「洞」填成不透明黑，于是只有声音、画面全黑。
-                    // 洞的透明问题改由「首帧之前不做可见合成 + 页面黑底」来兜（见下）。
+                    // SurfaceView 会在窗口上打一个透明洞，首帧出来之前透出的是底下的 QQ 聊天页。
+                    // 强制 OPAQUE 把洞填黑，避免「页面还黑着却露出聊天页」。
+                    // （早前把这段当成"画面全黑的根因"删过一次 —— 那个"黑屏"其实是视频自己的内容。）
+                    holder.setFormat(android.graphics.PixelFormat.OPAQUE)
                     setBackgroundColor(android.graphics.Color.BLACK)
                     // setVideoPath 内部走 setVideoURI(Uri.parse(path))，无 scheme 的绝对路径
                     // 会被当 content URI 解析 → "No content provider" 播放失败。
