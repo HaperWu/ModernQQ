@@ -170,6 +170,8 @@ fun ChatVideoScreen(
  */
 internal class VideoPlaybackState {
     var videoView by mutableStateOf<android.widget.VideoView?>(null)
+    /** TextureView 渲染器里的 MediaPlayer（与 [videoView] 互斥）。 */
+    var texturePlayer by mutableStateOf<android.media.MediaPlayer?>(null)
     var isPlaying by mutableStateOf(true)
     var buffering by mutableStateOf(true)
     var position by mutableLongStateOf(0L)
@@ -177,7 +179,20 @@ internal class VideoPlaybackState {
     var dragging by mutableStateOf(false)
 
     fun togglePlay() {
-        val view = videoView ?: return
+        val player = texturePlayer
+        if (player != null) {
+            runCatching {
+                if (player.isPlaying) player.pause() else player.start()
+            }
+            isPlaying = runCatching { player.isPlaying }.getOrDefault(!isPlaying)
+            return
+        }
+        val view = videoView
+        if (view == null) {
+            // 非 VideoView 渲染器（如 bitmap）：只翻转状态，由渲染器自己跟随 isPlaying 暂停/继续。
+            isPlaying = !isPlaying
+            return
+        }
         if (view.isPlaying) {
             view.pause()
             isPlaying = false
@@ -189,6 +204,8 @@ internal class VideoPlaybackState {
 
     fun seekTo(ms: Long) {
         videoView?.seekTo(ms.toInt())
+        texturePlayer?.seekTo(ms.toInt())
+        position = ms
     }
 }
 
@@ -198,25 +215,43 @@ internal fun rememberVideoPlaybackState(source: String): VideoPlaybackState {
     DisposableEffect(source) {
         onDispose { state.videoView?.stopPlayback() }
     }
-    LaunchedEffect(state.videoView) {
+    LaunchedEffect(state) {
         while (true) {
-            val view = state.videoView ?: run {
-                delay(300)
-                return@LaunchedEffect
+            val view = state.videoView
+            val player = state.texturePlayer
+            when {
+                view != null -> {
+                    if (!state.dragging) {
+                        state.position = view.currentPosition.toLong()
+                        if (view.duration > 0) state.duration = view.duration.toLong()
+                    }
+                    state.isPlaying = view.isPlaying
+                    state.buffering = state.duration <= 0L && !view.isPlaying
+                }
+                player != null -> {
+                    if (!state.dragging) {
+                        state.position = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
+                        if (state.duration <= 0L) {
+                            state.duration = runCatching { player.duration.toLong() }.getOrDefault(0L)
+                        }
+                    }
+                    state.isPlaying = runCatching { player.isPlaying }.getOrDefault(state.isPlaying)
+                }
+                // bitmap 渲染器自己维护 position/isPlaying，这里什么都不做。
+                else -> Unit
             }
-            if (!state.dragging) {
-                state.position = view.currentPosition.toLong()
-                if (view.duration > 0) state.duration = view.duration.toLong()
-            }
-            state.isPlaying = view.isPlaying
-            state.buffering = state.duration <= 0L && !view.isPlaying
             delay(250)
         }
     }
     return state
 }
 
-/** 视频画面（两套 UI 共用）：按宽高比居中摆放，非全屏时带 14.dp 圆角。 */
+/**
+ * 视频画面（两套 UI 共用）：按宽高比居中摆放，具体渲染交给 [VideoRenderer]。
+ *
+ * 注意：**不要**给 SurfaceView 的祖先加 clip()。SurfaceView 不支持裁剪/变换，
+ * 父级一旦带 clip(RoundedCornerShape)，这一层会整块变黑（有声音没画面）。
+ */
 @Composable
 internal fun VideoSurface(
     source: String,
@@ -234,57 +269,13 @@ internal fun VideoSurface(
             .fillMaxHeight()
             .aspectRatio(ratio)
     }
-    // 注意：**不要**给 SurfaceView 的祖先加 clip()。SurfaceView 不支持裁剪/变换，
-    // 一旦父级带 clip(RoundedCornerShape)，这一层会整块变成黑色（有声音没画面）。
-    Box(
+    VideoRenderer(
+        source = source,
+        ratio = ratio,
+        fullscreen = fullscreen,
+        playback = state,
         modifier = modifier.then(videoModifier),
-    ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                android.widget.VideoView(ctx).apply {
-                    // SurfaceView 会在窗口上打一个透明洞，首帧出来之前透出的是底下的 QQ 聊天页。
-                    // 强制 OPAQUE 把洞填黑，避免「页面还黑着却露出聊天页」。
-                    // （早前把这段当成"画面全黑的根因"删过一次 —— 那个"黑屏"其实是视频自己的内容。）
-                    holder.setFormat(android.graphics.PixelFormat.OPAQUE)
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    // setVideoPath 内部走 setVideoURI(Uri.parse(path))，无 scheme 的绝对路径
-                    // 会被当 content URI 解析 → "No content provider" 播放失败。
-                    val local = java.io.File(source)
-                    if (local.isFile) {
-                        setVideoURI(android.net.Uri.fromFile(local))
-                    } else {
-                        setVideoPath(source)
-                    }
-                    postDelayed({
-                        // 排查用：SurfaceView 的尺寸/位置（screencap 拍不到它，只能靠这行日志确认摆放正确）
-                        val loc = IntArray(2)
-                        getLocationOnScreen(loc)
-                        android.util.Log.i(
-                            "ModernQQ",
-                            "videoPlayback: surface ${width}x${height} at=${loc[0]},${loc[1]}",
-                        )
-                    }, 1500)
-                    setOnPreparedListener { mp ->
-                        state.duration = mp.duration.toLong()
-                        start()
-                    }
-                    setOnInfoListener { _, what, _ ->
-                        if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                            android.util.Log.i("ModernQQ", "videoPlayback: first frame rendered")
-                            state.buffering = false
-                        }
-                        false
-                    }
-                    setOnCompletionListener { state.isPlaying = false }
-                    setOnErrorListener { _, _, _ ->
-                        state.buffering = false
-                        true
-                    }
-                }.also { state.videoView = it }
-            },
-        )
-    }
+    )
 }
 
 /** 保存视频：本地文件复制到相册；在线地址交给系统 DownloadManager 下载。 */

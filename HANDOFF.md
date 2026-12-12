@@ -1,3 +1,32 @@
+### 21:52 视频画面：五种渲染实现逐个上机对比，定案 TextureView
+
+用户要求「把那次全部尝试试一遍」。为了能**客观**判断「有没有画面」，先造了洋红样本（`MODERNQQ-TEST`，
+见上一条），再把渲染方式做成可切换的五种实现（`app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/VideoRenderers.kt`），
+用 `adb shell settings put global modernqq_video_renderer <mode>` 切换（改完重进播放页生效，不用重编译）。
+
+**实测结果**（同一台机、同一条洋红视频，`screencap` 里画面区的洋红像素占比作为判据）：
+
+| mode | 实现 | 洋红占比 | 结论 |
+|---|---|---|---|
+| `videoview`（旧默认） | VideoView(SurfaceView) + `PixelFormat.OPAQUE` | 0.000 | 只有声音，画面黑 |
+| `videoview_z` | VideoView + `setZOrderMediaOverlay(true)` | 0.000 | 同上 |
+| `surface_on_top` | VideoView + `setZOrderOnTop(true)` + TRANSLUCENT | **0.834** | 有画面，但 surface 在窗口之上，**我们的控件被盖住** |
+| `texture` | TextureView + `MediaPlayer.setSurface(SurfaceTexture)` | **0.834** | 有画面，控件正常叠在上面 → **选它** |
+| `bitmap` | `MediaMetadataRetriever` 逐帧 Bitmap 交给 Compose | **0.834** | 有画面，但 10fps + 单帧解码开销，作兜底 |
+
+**定案**：默认 `texture`（硬件解码、30fps、控件在上）。理由：
+- `SurfaceView` 这条路在这套「叠在宿主窗口上的 Compose 覆盖层」里出不了画面（两种 z-order 都试过），
+  只有把 surface 顶到窗口之上去（`surface_on_top`）才有画面，但那样返回键/进度条会被盖住，不可接受；
+- `TextureView` 是普通 View、参与 Compose 层级，画面与控件都对；
+- `bitmap` 保底可用，但要逐帧软解，仅作诊断/兜底。
+
+**顺带修好的**：`VideoPlaybackState` 原来只认 `VideoView`，`texture` 模式下进度条不动。
+现在加了 `texturePlayer` 字段，轮询循环按「VideoView / MediaPlayer / bitmap 自管」三分支取值，
+`togglePlay`/`seekTo` 也跟着支持 —— 真机确认 `0:02 / 0:06` 正常走动。
+
+**保留**：`modernqq_video_renderer` 这个全局开关（排查/回退用）、洋红测试样本（群里 21:28 那条）、
+`screencap` 只能作为「有没有画面」的判据而不能反过来证明黑屏。
+
 ### 21:35 视频画面：定位到 SurfaceView 的裁剪与摆放，并留下可辨的测试样本
 
 **用户反馈**（m21602）：「视频还是只可播放音频 画面是黑的」。

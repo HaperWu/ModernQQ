@@ -346,3 +346,9 @@
 - 已备样本：群 `tim_2_1136847965` 里的洋红测试视频「MODERNQQ-TEST」（6s），
   用来客观判断"有没有画面"（黑 vs 洋红），不要再拿聊天录屏当样本。
 - 待确认：用户肉眼是否已见画面。
+
+## 视频画面（已定案）
+
+- 结论：`SurfaceView`（VideoView）在这套覆盖层里出不了画面；`TextureView + MediaPlayer` 可以，已设为默认。
+- 五种实现的对比表见 `HANDOFF.md` `### 21:52`；开关 `adb shell settings put global modernqq_video_renderer <videoview|videoview_z|surface_on_top|texture|bitmap>`。
+- 待办：`bitmap` 兜底实现目前 10fps，若以后要当真兜底需换 `MediaCodec`。
