@@ -264,3 +264,8 @@
 ## 设计边界（不是待办）
 
 - 实时模糊（`textureBlur`）与悬浮底栏（`FloatingNavigationBar`）是 **Miuix 专属**，M3E 侧只渲染纯色 `ShortNavigationBar`，不追等价（`DECISIONS.md` 决策 9）。「显示底栏」开关同理只服务 Miuix。不要在「两套 UI 同步」的名义下给 M3E 加仿制品，也不要反过来删 Miuix 的能力。
+
+## 进行中
+
+- 举报入口（`openNativeReport`）已接宿主「违规场景」页并通过真机验证；**单聊**目前复用群举报工具方法，选项文案仍写成「该群聊…」。要改成单人版需要自己实现 `kotlin.jvm.functions.Function1` 回调，绕开 `TroopJuBaoUtils` 里写死的 `Bundle{chattype=1}` 并手工构造 `com.tencent.mobileqq.dt.api.b`（混淆字段），或改用 `NTJuBaoUtil.b(...)` 的其它场景号。
+- 验证该功能时**不要点「下一步」**，避免产生真实举报提交。

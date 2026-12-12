@@ -17736,6 +17736,66 @@ internal object QqBridge {
     private var searchApiDiagDone = false
 
 
+    /**
+     * 打开宿主原生的「举报 / 投诉」页。
+     *
+     * 链路（dex 实证，`classes18.dex`）：
+     * `com.tencent.mobileqq.troop.troopsetting.modules.jubao.TroopJuBaoUtils.a(QBaseActivity, int chatType, String chatUin, boolean fromAIO)`
+     * → `QRoute.api(IChatSettingForTroopApi).getReportMsgIfNull("", uin, uin, scene, Bundle{chatuin, chattype}, callback)`
+     * → 回调里拼 `com.tencent.mobileqq.dt.api.b` 后 `QRoute.api(IDTAPI).jumpReport(context, b)`。
+     * 直接拼 `dt.api.b` 的混淆字段太脆，所以整段复用宿主自己的工具方法。
+     *
+     * `chatType`：QQ 的 `ChatType` 里群 = 1，单聊 = 0（1002 是临时会话，只有它走 20014 场景）。
+     */
+    fun openNativeReport(chatId: String): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get() ?: return false
+        val cl = hostClassLoader() ?: return false
+        val parts = chatId.split("_")
+        if (parts.size < 3 || parts[0] != "tim") {
+            Log.w(TAG, "openNativeReport: unsupported chatId=$chatId")
+            return false
+        }
+        val isGroup = parts[1] == "2" || parts[1] == "3"
+        val peerUin: Long = chatPeerUins[chatId]?.takeIf { it > 0L }
+            ?: if (isGroup) parts[2].toLongOrNull() ?: 0L else {
+                val uid = chatId.substringAfter("_u_", "")
+                uinForUid(uid)
+            }
+        if (peerUin <= 0L) {
+            Log.w(TAG, "openNativeReport: unresolved uin chat=$chatId group=$isGroup")
+            return false
+        }
+        return runCatching {
+            val qBaseActivity = Class.forName("com.tencent.mobileqq.app.QBaseActivity", false, cl)
+            if (!qBaseActivity.isInstance(activity)) {
+                Log.w(TAG, "openNativeReport: activity is not QBaseActivity=${activity.javaClass.name}")
+                return false
+            }
+            val utils = Class.forName(
+                "com.tencent.mobileqq.troop.troopsetting.modules.jubao.TroopJuBaoUtils",
+                false,
+                cl,
+            )
+            val method = utils.getMethod(
+                "a",
+                qBaseActivity,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+            )
+            val chatType = if (isGroup) 1 else 0
+            method.invoke(null, activity, chatType, peerUin.toString(), true)
+            Log.i(TAG, "openNativeReport: invoked chat=$chatId group=$isGroup uin=$peerUin chatType=$chatType")
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeReport: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
     fun openNativeAddContact(keyword: String = ""): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
@@ -24412,6 +24472,8 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeAssociatedAccounts(): Boolean = QqBridge.openNativeAssociatedAccounts()
 
     override fun openNativeAddContact(keyword: String): Boolean = QqBridge.openNativeAddContact(keyword)
+
+    override fun openNativeReport(chatId: String): Boolean = QqBridge.openNativeReport(chatId)
 
     override fun setFriendGroup(uid: String, groupName: String): Boolean =
         QqBridge.setFriendGroup(uid, groupName)

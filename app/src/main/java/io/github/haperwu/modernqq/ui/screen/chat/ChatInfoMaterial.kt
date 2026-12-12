@@ -120,6 +120,17 @@ internal fun ChatInfoMaterial(
             Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
         }
     }
+    // 举报走宿主原生链路（IDTAPI.jumpReport）；宿主不可用或链路失败时给明确文案。
+    val reportFailedMessage = stringResource(R.string.chat_info_report_failed)
+    val onReport: () -> Unit = remember(context, chat.id) {
+        {
+            val opened = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
+                ?.openNativeReport(chat.id) == true
+            if (!opened) {
+                Toast.makeText(context, reportFailedMessage, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val hostOnlyMessage = stringResource(R.string.chat_info_host_only)
     val clearSuccessMessage = stringResource(R.string.chat_info_clear_success)
     val clearFailedMessage = stringResource(R.string.chat_info_clear_failed)
@@ -405,7 +416,7 @@ internal fun ChatInfoMaterial(
                     }
                     item {
                         SegmentedListItem(
-                            onClick = comingSoon,
+                            onClick = onReport,
                             leadingContent = { Icon(Icons.Filled.Report, contentDescription = null) },
                             headlineContent = { Text(stringResource(R.string.chat_info_report)) },
                         )

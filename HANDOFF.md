@@ -1,3 +1,20 @@
+### 17:50 「投诉」入口接入宿主原生举报页（只到选择场景，不自动提交）
+
+- `User said (m20008): "将 ChatInfoMaterial/Miuix 的举报入口接入宿主举报页或举报接口，传入 chat.id，失败使用明确错误文案。"`；补充约束 `User said (m20187): "别真投诉"` —— 实现只拉起宿主举报页，绝不代用户提交。
+- 链路（dex 实证，`/tmp/qqapk/dex`）：`com.tencent.mobileqq.troop.troopsetting.modules.jubao.TroopJuBaoUtils.a(QBaseActivity activity, int chatType, String chatUin, boolean fromAIO)`（`classes18.dex`）
+  → `QRoute.api(IChatSettingForTroopApi).getReportMsgIfNull("", uin, uin, scene, Bundle{chatuin, chattype}, Function1)`（接口在 `classes3.dex`，实现 `ChatSettingForTroopApiImpl` 直接转发 `com.tencent.biz.webviewplugin.NTJuBaoUtil.b(...)`）
+  → 回调 `TroopJuBaoUtils$doReportInTroopSetting$1`（`classes20.dex`）拼 `com.tencent.mobileqq.dt.api.b`（`classes26.dex`）后 `QRoute.api(IDTAPI).jumpReport(context, b)` → `com.tencent.mobileqq.dt.report.c.b(...)`。
+  scene：`chatType == 1002`（临时会话）→ `20014`，否则 `fromAIO ? 22000 : 22003`。直接拼 `dt.api.b` 的混淆字段太脆，因此整段复用宿主工具方法。
+- 改动：
+  - `app/src/main/java/io/github/haperwu/modernqq/data/source/AppDataSources.kt` 的 `HostPageSource` 新增 `fun openNativeReport(chatId: String): Boolean = false`。
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 新增 `openNativeReport(chatId)`：从 `tim_<type>_<peer>` 判群/单聊（type 2/3 = 群），`peerUin` 先取 `chatPeerUins[chatId]`，单聊回落 `uinForUid(chatId.substringAfter("_u_"))`；`activity` 必须是 `com.tencent.mobileqq.app.QBaseActivity` 实例（否则打日志返回 false）；反射 `TroopJuBaoUtils.a`，群传 `chatType=1`、单聊传 `0`，`fromAIO=true`。日志 `openNativeReport: invoked chat=… group=… uin=… chatType=…`。
+  - `QqHostPageSource` 加 `override fun openNativeReport(chatId) = QqBridge.openNativeReport(chatId)`。
+  - `ChatInfoMaterial.kt` / `ChatInfoMiuix.kt`：`onClick = comingSoon` → `onClick = onReport`，`onReport` 里 `AppDataSources.hostPageSource?.openNativeReport(chat.id) == true`，失败 Toast 新文案 `chat_info_report_failed`「打不开举报页，请稍后重试」。
+  - `strings.xml` 新增 `<string name="chat_info_report_failed">打不开举报页，请稍后重试</string>`。
+- 真机验证（只到页面出现，未提交）：群 `tim_2_1136847965` → 日志 `openNativeReport: invoked chat=tim_2_1136847965 group=true uin=1136847965 chatType=1`，弹出 QQ 原生「违规场景」页（该群聊发布了违规言论 / 资料信息存在违规 / 其他违规行为 + 下一步）；单聊 `tim_1_u_ZMgijubPO7KsigerDPkUUg` → `openNativeReport: invoked chat=tim_1_u_… group=false uin=569146273 chatType=0`，同样弹出该页。`FATAL EXCEPTION` = 0。
+- 已知限制：单聊走的是同一个群举报工具方法，宿主页面选项文案仍是「该群聊…」（`TroopJuBaoUtils` 内部把 `Bundle` 的 `chattype` 固定成 1，且 `dt.api.b` 的混淆字段无法手工拼出单聊形态）。要改成单人版文案，需要自己实现 `Function1` 回调并复用 `NTJuBaoUtil.b(...)`，属后续任务。
+- 安全约束：本轮与后续验证一律不点「下一步」，不产生任何真实举报提交。
+
 ### 17:22 发版 v0.8.1（versionCode 15）
 
 - 内容：宽屏「侧边栏风格」Original / Glass（`NavigationRailGlass` + 设置项）。
