@@ -1,3 +1,10 @@
+## 「+1」同步（进行中）
+
+- 已完成：`data/repository/PlusOneSync.kt` 的同步骨架（幂等键 MD5(chatId|msgId|action)、`PlusOneOutbox` 队列、`resolveConflict` 时间戳优先且 Unmark 兜底胜出、`PushOutcome` 四态 + Unavailable/Failed 保留队列）；`PlusOneMarks.unmark`；`ChatDetailScreen` 接入 `record` + ON_RESUME `flush`。
+- 未接：真实 `PlusOneTransport`（QQ 未开放写服务端的 +1/表情回应接口，`sendPlusOne` 只是本地重发/转发）；接上后只需实现 `push/pull` 并赋值给 `PlusOneSync.transport`。
+- 未验证：`Unmark` 撤销路径、`pullAndMerge` 冲突合并（需要真实 transport 才能跑）。
+- UI 缺口：没有「取消 +1」入口，撤销路径目前只有代码没有入口。
+
 - [x] 宽屏「侧边栏风格」（Sidebar Style：Original / Glass）—— 设置页新增行 + `NavigationRailGlass`，宽屏真机验证通过（`wm density 150`）。
 - [ ] 红包：单聊（`recv_type=1`）分支与「红包是否真的发到当前会话」未验证；本机只能在群里看到「拼手气+个数」形态（2026-12-06 16:05）
 - [ ] 分享屏幕：`ScreenShareCtrl.n(long, AVActivity)` 未在对端接通的真实通话里验证过；本机只能拨号、无人接听（2026-12-06 15:52）

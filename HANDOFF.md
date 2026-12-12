@@ -1,3 +1,22 @@
+### 03:35 「+1」加上服务器同步骨架（幂等键 / 冲突策略 / 失败回退）
+
+- 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/PlusOneSync.kt`：
+  - `PlusOneAction { Mark, Unmark }`、`PlusOneOp(chatId, msgId, action, updatedAtMs, key)`；
+  - **幂等键** `PlusOneOp.keyOf(chatId, msgId, action)` = `"$chatId|$msgId|$action"` 的 MD5（16 进制），重试/重放/重复点击都收敛到同一条；
+  - `PlusOneOutbox`（prefs `modernqq_plus_one_outbox`，JSON 数组，上限 500，同 key 只留最新）；
+  - `interface PlusOneTransport { kind; push(ops); pull(sinceMs) }` + `NoopPlusOneTransport`（一律 `Unavailable("no-server-transport")`）；
+  - `PushOutcome { Ok | Partial(rejected) | Unavailable | Failed }`：Ok/Partial 才 ack（Partial 里被明确拒绝的直接丢弃并记日志），Unavailable/Failed 保留队列等下次；
+  - `resolveConflict(current, incoming)`：`updatedAtMs` 大者胜，相同则 **Unmark 胜**；
+  - `PlusOneSync.record(...)` 本地立即生效 + 入队；`flush()` 推送；`pullAndMerge(sinceMs)` 拉取并合并。
+- `PlusOneMarks` 补 `unmark(chatId, msgId): Boolean`（撤销标记，空会话自动清 key）。
+- `ChatDetailScreen.kt`：+1 成功分支由 `PlusOneMarks.mark` 改为 `PlusOneSync.record(chat.id, msgId)`；ON_RESUME 里补 `PlusOneSync.flush()`。
+- **现实约束（写进代码注释）**：QQ 没有开放「往服务器写 +1/表情回应」的接口，`sendPlusOne` 只是本地重发/转发，服务器上并没有标记。所以这轮是**可替换的同步骨架**，接服务端时只需实现 `PlusOneTransport` 并赋给 `PlusOneSync.transport`。
+- 真机（群 `tim_2_1136847965`，Material）：长按 `666` → `+1` → `plusOne: repeat text ok … msg=7792668632421384921`；`shared_prefs/modernqq_plus_one_outbox.xml` 出现
+  `{"chatId":"tim_2_1136847965","msgId":7792668632421384921,"action":"Mark","updatedAtMs":1797103743272,"key":"04bcefa447bcbd418d09df41abf66cbb"}`；
+  退出再深链进入会话 → `plusOneSync: unavailable(no-server-transport) pending=1`（**失败回退：本地照常、队列保留**）；
+  再次长按同一条点 `+1` → 只走「已 +1」分支，**没有**第二次 `sendPlusOne`，outbox 仍是 1 条（幂等生效）。
+- 未验证：`Unmark` 路径（UI 没暴露撤销入口）、`pullAndMerge` 与冲突消解（没有真实 transport）。
+
 ### 03:12 单聊举报闭环：不提交，改开对方资料页
 
 **背景**：群聊举报走 `TroopJuBaoUtils.a(activity, 1, uin, true)` → scene 22000，只弹「违规场景」选择页；

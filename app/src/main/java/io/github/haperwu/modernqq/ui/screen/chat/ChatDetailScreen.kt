@@ -467,6 +467,12 @@ private fun ChatDetailContent(
                 showChatTopBarAvatar = runCatching {
                     SettingsRepositoryImpl().showChatTopBarAvatar
                 }.getOrDefault(true)
+                // 回到聊天页时补推 outbox 里没同步成功的 +1（不可用时会在 PlusOneSync 里保留）。
+                scope.launch {
+                    runCatching {
+                        io.github.haperwu.modernqq.data.repository.PlusOneSync.flush()
+                    }
+                }
             }
         }
         plusOneSettingsLifecycle.lifecycle.addObserver(observer)
@@ -499,8 +505,9 @@ private fun ChatDetailContent(
                     plusOneInFlight = plusOneInFlight - msgId
                     if (ok) {
                         runCatching {
-                            io.github.haperwu.modernqq.data.repository.PlusOneMarks
-                                .mark(chat.id, msgId)
+                            // 本地立即生效；同时进 outbox 等推送（服务端抽象见 PlusOneSync）。
+                            io.github.haperwu.modernqq.data.repository.PlusOneSync
+                                .record(chat.id, msgId)
                         }
                         plusOneMessageIds = plusOneMessageIds + msgId
                         showToast(plusOneDoneLabel)

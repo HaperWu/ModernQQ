@@ -73,6 +73,24 @@ object PlusOneMarks {
         }
     }
 
+    /** 撤销一条 +1；本来就没有则返回 false。 */
+    fun unmark(chatId: String, msgId: Long): Boolean {
+        if (chatId.isBlank() || msgId <= 0L) return false
+        ensureLoaded()
+        val snapshot = synchronized(cache) {
+            val set = cache[chatId] ?: return false
+            if (!set.remove(msgId)) return false
+            set.toList()
+        }
+        runCatching {
+            prefs().edit {
+                if (snapshot.isEmpty()) remove(chatId)
+                else putStringSet(chatId, snapshot.map { it.toString() }.toSet())
+            }
+        }
+        return true
+    }
+
     /** 清空某会话的标记（会话被删除/清空时调用）。 */
     fun clear(chatId: String) {
         if (chatId.isBlank()) return
