@@ -198,6 +198,7 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.AddCircle
 import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.File
@@ -2459,6 +2460,97 @@ private fun LocationCardBubbleMiuix(message: ChatMessage) {
 }
 
 /**
+ * 「推荐联系人 / 名片」气泡（Miuix）：与 M3E 版同结构（头像 + 姓名 + 副标题 + 箭头），
+ * 用 Miuix 的圆角块与 `MiuixTheme.textStyles` 呈现。点击优先进我们自己的资料页。
+ */
+@Composable
+private fun ContactCardBubbleMiuix(
+    message: ChatMessage,
+    container: Color,
+    content: Color,
+    position: ChatBubblePosition,
+) {
+    val context = LocalContext.current
+    val navigator = LocalNavigator.current
+    val uin = message.contactCardUin
+    val fallbackName = stringResource(R.string.chat_contact_card_subtitle)
+    val name = message.arkTitle.ifBlank { message.arkSource }.ifBlank {
+        if (uin != 0L) uin.toString() else fallbackName
+    }
+    val subtitle = message.arkTag.ifBlank { fallbackName }
+    val failedText = stringResource(R.string.chat_contact_card_open_failed)
+    var avatarPath by remember(message.arkJumpUrl, uin) { mutableStateOf<String?>(null) }
+    LaunchedEffect(uin, name) {
+        if (uin == 0L) return@LaunchedEffect
+        avatarPath = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                AppDataSources.contactSource?.avatarPathForUin(uin.toString())
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .widthIn(max = 260.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(container)
+            .clickable {
+                when {
+                    uin != 0L -> navigator.push(
+                        Route.ContactDetail(
+                            contactId = "",
+                            chatId = message.chatId,
+                            uid = "",
+                            uin = uin.toString(),
+                        ),
+                    )
+                    message.arkJumpUrl.isNotBlank() ->
+                        io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, message.arkJumpUrl)
+                    else -> android.widget.Toast
+                        .makeText(context, failedText, android.widget.Toast.LENGTH_SHORT)
+                        .show()
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChatAvatar(
+                name = name,
+                seed = (uin xor (uin ushr 32)).toInt() and 0x7fffffff,
+                size = 44.dp,
+                avatarPath = avatarPath,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MiuixTheme.textStyles.title4,
+                    color = content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = content.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = MiuixIcons.ChevronForward,
+                contentDescription = null,
+                tint = content.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
  * ARK 卡片气泡（Miuix）：结构同 M3E（预览图 + 来源/标签 + 标题 + 描述 + 页脚箭头），
  * 用 Miuix Card/MiuixText 呈现；所有 ARK 字段为空时退回普通文本气泡。
  */
@@ -2470,6 +2562,11 @@ private fun ArkCardBubbleMiuix(
     position: ChatBubblePosition,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
+    // 「推荐联系人 / 名片」：单独画成头像+姓名+副标题的卡片，点击进我们自己的资料页。
+    if (message.isContactCard) {
+        ContactCardBubbleMiuix(message, container, content, position)
+        return
+    }
     if (message.arkApp == "com.tencent.map") {
         LocationCardBubbleMiuix(message)
         return

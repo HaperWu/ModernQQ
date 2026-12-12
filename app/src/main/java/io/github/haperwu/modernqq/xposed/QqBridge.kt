@@ -8681,6 +8681,23 @@ internal object QqBridge {
      * [chatId] 用于判断群上下文（群角色/群名片/目标成员）；[uid]/[uin] 二选一可用。
      * 返回：联系人展示信息 + 好友关系 + 我在该群的角色 + 目标群成员信息。失败返回 null。
      */
+    /**
+     * 按 QQ 号取头像本地路径（名片卡片用）：先 uidByUin 再走 [userAvatarPath]。
+     * 取不到会顺手发起一次头像下载，下次进页面就能拿到。阻塞，IO 线程调用。
+     */
+    fun avatarPathForUin(uin: String): String? {
+        if (!isHost) return null
+        val value = uin.trim().filter { it.isDigit() }.toLongOrNull() ?: return null
+        if (value == 0L) return null
+        return runCatching {
+            ensureServices()
+            val uid = uidByUin(value).orEmpty()
+            userAvatarPath(uid, value)
+        }.onFailure {
+            Log.w(TAG, "avatarPathForUin failed uin=$value: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrNull()
+    }
+
     fun loadUserProfile(chatId: String, uid: String, uin: String): UserProfile? {
         if (!isHost) return null
         if (!ensureServices()) return null
@@ -24730,6 +24747,8 @@ internal class QqContactSource : ContactSource {
 
     override fun loadUserProfile(chatId: String, uid: String, uin: String): UserProfile? =
         QqBridge.loadUserProfile(chatId, uid, uin)
+
+    override fun avatarPathForUin(uin: String): String? = QqBridge.avatarPathForUin(uin)
 }
 
 /** 宿主里的真实收藏表情数据源。 */

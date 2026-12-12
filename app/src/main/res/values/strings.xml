@@ -428,6 +428,8 @@
     <string name="chat_system_raw_title">系统消息原文</string>
     <string name="chat_system_raw_hint">点击查看原文</string>
     <string name="chat_system_raw_close">关闭</string>
+    <string name="chat_contact_card_subtitle">个人名片</string>
+    <string name="chat_contact_card_open_failed">打不开这个名片的资料页</string>
     <!-- ========== 群文件页 ========== -->
     <string name="group_files_title">群文件</string>
     <string name="group_files_all_files">全部文件</string>
