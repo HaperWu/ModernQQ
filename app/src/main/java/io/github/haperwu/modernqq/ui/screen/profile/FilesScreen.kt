@@ -30,6 +30,34 @@ fun FilesScreen() {
     }
 }
 
+/** 文件行「更多」菜单动作（两套 UI 共用语义，图标各自映射）。 */
+internal enum class FileMenuAction {
+    Open,
+    Forward,
+    Locate,
+    CopyName,
+}
+
+/** 一条「更多」菜单项：文案资源 + 动作。 */
+internal data class FileMenuEntry(
+    val labelRes: Int,
+    val action: FileMenuAction,
+)
+
+/**
+ * 文件行「更多」菜单项。
+ *
+ * 转发 / 查看来源聊天依赖消息定位信息（chatId + msgId），缺失时只保留打开与复制文件名。
+ */
+internal fun fileMenuEntries(file: FileItem): List<FileMenuEntry> = buildList {
+    add(FileMenuEntry(R.string.files_menu_open, FileMenuAction.Open))
+    if (file.chatId.isNotBlank() && file.msgId > 0L) {
+        add(FileMenuEntry(R.string.files_menu_forward, FileMenuAction.Forward))
+        add(FileMenuEntry(R.string.files_menu_locate, FileMenuAction.Locate))
+    }
+    add(FileMenuEntry(R.string.files_menu_copy_name, FileMenuAction.CopyName))
+}
+
 /** 文件时间分组：今天 / 昨天 / 更早。 */
 internal enum class FileSection(val labelRes: Int) {
     TODAY(R.string.files_today),

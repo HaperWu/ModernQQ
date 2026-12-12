@@ -19,6 +19,7 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+- [x] 「我的文件」行右侧 ⋮ 真菜单（2026-12-12 15:05）：四项「打开 / 转发 / 查看来源聊天 / 复制文件名」，Material 用 `OffsetAnchoredExpressiveMenu`、Miuix 用 `GlassMenuState`+`GlassMenuHost`；`Forward`/`Locate` 仅在条目带 `chatId`+`msgId` 时出现（60 天前老条目没有来源信息）；两套 UI 真机均验证通过
 - [x] 用户资料页：备注合并成一个可点框（2026-12-06 12:47）
 - [x] 用户资料页「分组」写入：改用内核真实 categoryId（`setBuddyCategory`）已实测生效；「特别关心」(9999) 是虚拟组，写不进，已在选择器里隐藏（2026-12-06 13:16）
 

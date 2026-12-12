@@ -24,7 +24,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Forward
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -42,12 +48,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.FileItem
@@ -58,11 +67,15 @@ import kotlinx.coroutines.withContext
 import io.github.haperwu.modernqq.data.repository.ContentRepository
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
+import io.github.haperwu.modernqq.ui.component.material.OffsetAnchoredExpressiveMenu
 import io.github.haperwu.modernqq.ui.component.material.SegmentedColumn
 import io.github.haperwu.modernqq.ui.component.material.SegmentedListItem
 import io.github.haperwu.modernqq.ui.component.material.TonalCard
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
+import io.github.haperwu.modernqq.ui.component.material.trackPressPosition
+import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 
 /**
  * 「我的文件」页（Material 3 Expressive 风格）。
@@ -71,6 +84,7 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
 @Composable
 internal fun FilesMaterial(onBack: () -> Unit) {
     val context = LocalContext.current
+    val navigator = LocalNavigator.current
     // 宿主形态下**不要把示例数据当初始值**，否则真数据回来之前会闪一下假文件列表。
     // 示例数据只在独立 App 形态（没有任何数据源）时使用。
     val liveSource = AppDataSources.myFilesSource
@@ -112,6 +126,23 @@ internal fun FilesMaterial(onBack: () -> Unit) {
                         Toast.makeText(context, failedToast, Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
+        }
+    }
+    // 「更多」菜单动作：打开复用 openFile；转发 / 查看来源聊天走已有路由；复制文件名写剪贴板。
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val onMenuAction: (FileItem, FileMenuAction) -> Unit = { file, action ->
+        when (action) {
+            FileMenuAction.Open -> openFile(file)
+            FileMenuAction.Forward -> navigator.push(
+                Route.Forward(srcChatId = file.chatId, msgIds = listOf(file.msgId), preview = file.name),
+            )
+            FileMenuAction.Locate -> navigator.push(
+                Route.ChatDetail(chatId = file.chatId, jumpToMsgId = file.msgId),
+            )
+            FileMenuAction.CopyName -> {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(file.name))
+                Toast.makeText(context, context.getString(R.string.files_menu_name_copied), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -167,7 +198,7 @@ internal fun FilesMaterial(onBack: () -> Unit) {
                                     FileRowMaterial(
                                         file = file,
                                         onClick = { openFile(file) },
-                                        onMoreClick = { openFile(file) },
+                                        onMenuAction = { action -> onMenuAction(file, action) },
                                     )
                                 }
                             }
@@ -298,8 +329,12 @@ private fun StorageLegendMaterial(
 private fun FileRowMaterial(
     file: FileItem,
     onClick: () -> Unit,
-    onMoreClick: () -> Unit,
+    onMenuAction: (FileMenuAction) -> Unit,
 ) {
+    // 每行自带菜单：锚点 = 本次点击「⋮」的位置，菜单从按钮处展开。
+    var menuExpanded by remember { mutableStateOf(false) }
+    var menuAnchor by remember { mutableStateOf(IntOffset.Zero) }
+    val entries = remember(file.id) { fileMenuEntries(file) }
     SegmentedListItem(
         onClick = onClick,
         headlineContent = {
@@ -318,15 +353,48 @@ private fun FileRowMaterial(
         },
         leadingContent = { FileKindBadgeMaterial(kind = file.kind) },
         trailingContent = {
-            IconButton(onClick = onMoreClick) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.more),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Box(modifier = Modifier.trackPressPosition { menuAnchor = it.round() }) {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.more),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OffsetAnchoredExpressiveMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    anchorOffset = menuAnchor,
+                ) {
+                    entries.forEach { entry ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(entry.labelRes)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = fileMenuIconMaterial(entry.action),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                                )
+                            },
+                            onClick = {
+                                // 与项目惯例一致：先关菜单，再执行业务动作。
+                                menuExpanded = false
+                                onMenuAction(entry.action)
+                            },
+                        )
+                    }
+                }
             }
         },
     )
+}
+
+/** 「更多」菜单动作对应的 Material 图标。 */
+private fun fileMenuIconMaterial(action: FileMenuAction): ImageVector = when (action) {
+    FileMenuAction.Open -> Icons.Rounded.OpenInNew
+    FileMenuAction.Forward -> Icons.Rounded.Forward
+    FileMenuAction.Locate -> Icons.Rounded.Chat
+    FileMenuAction.CopyName -> Icons.Rounded.ContentCopy
 }
 
 @Composable
