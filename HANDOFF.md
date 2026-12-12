@@ -18,6 +18,23 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 14:12 真凶：`Tencent/` 目录属主被别的模块占了，QQ 建不了下载目录
+
+- 现象：任何文件都下载不下来（json/zip/jpg 全失败），`2006045 / errCode[6]`，关掉本模块用纯原生 QQ 也一样。
+- 真正原因（内核日志）：
+  `NTKernel: file_msg_down_mgr.cc(953)::CheckFileExist CreateDir Fail path=/storage/emulated/0/Android/data/com.tencent.mobileqq/Tencent/QQfile_recv/...`
+  `NTKernel: rm_utils.cc(845)::GetSaveDir CreateDir Fail. error:-5 path=.../Tencent/QQfile_recv/nt_qq`
+  即 QQ **无法创建下载目录**，于是「取下载地址」之后的落盘步骤直接失败（`step_err_code_:5 detail_err_code_:1005023`，`srv_err_code_:0`——根本没到服务端）。
+- 属主错乱实测：
+  `ls -ld .../Tencent/QQfile_recv` → `drwx--S--- u0_a350`，而 `com.tencent.mobileqq` 是 **u0_a347**；`pm list packages -U` 显示 **u0_a350 = io.github.jhl337.qqhook**（另一个 QQ 模块）——它在 QQ 的外部数据目录下建过目录，导致 QQ 之后再也写不进去。
+- 修复（root）：
+  `su -c 'chown -R 10347:3452 /storage/emulated/0/Android/data/com.tencent.mobileqq/Tencent'`
+  修完后立刻见效：`file_msg_down_mgr.cc(1421)::OnCompelte Download OnCompelte Suc biz_name=[C2CFile]`，
+  `MapAdKiller-20261127-2037.json` 落到 `Tencent/QQfile_recv/`，QQ 弹「即将离开QQ 打开其他应用」→ 允许后由系统应用打开。
+- 新增诊断（本模块）：`ModernQQModule.probeFileDirWritable()` 在 `onPackageReady` 里检查 `Tencent/QQfile_recv` 是否可写，日志
+  `fileDirProbe: <path> exists=true writable=true|false`；不可写时额外 `Log.w` 给出上面那条 chown 命令（含从 `/data/data/<pkg>` 读到的 uid:gid）。
+- 教训：Kotlin 块注释**可嵌套**，注释里写 `Tencent/*` 会开一个嵌套注释，编译报 `Syntax error: Missing '}'` + `Unclosed comment`，要避免。
+
 ### 14:00 定案：文件下载 2006045 在「关掉模块的原生 QQ」里同样复现
 
 - 判别实验（关键）：把 `io.github.haperwu.modernqq` 在 LSPosed 里置 `enabled=0`，重启，走**完全原生**的 QQ 界面点 HaHa 发来的 `MapAdKiller-20261127-2037.json`：
