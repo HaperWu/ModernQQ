@@ -18,6 +18,15 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 13:15 文件预览的坑：`enterOnlineFileBrowser` 打开的是「在线文件」变体页
+
+- 现象：`IRichMediaBrowserApi.enterOnlineFileBrowser(...)` 打开 `FileBrowserActivityV2` 后，页面只有「转离线查看 / 拒绝接收」，点「转离线查看」→ QQ 自己 Toast「操作失败，请退出页面后重试」。
+- 控制实验（决定性）：把本模块在 LSPosed 里 `enabled=0` 后重启，走**原生界面点同一条 `Zygisk - Sui-v13.5.4.3.zip`** → `FileBrowserActivityV2` 直接列出 zip 目录（`共28项 / META-INF / lib / CHANGELOG.md`），说明**文件本身有效**，原生走的是「流式预览」而不是「转离线」。
+- 因此 `2006045` 与「转离线失败」都是**在线文件下载通道**的问题；`enterOnlineFileBrowser` 这个名字对应的就是「在线文件」变体，不是气泡点击用的那条。
+- 反证记录：把 `NTFileManageBridger.J` 的 `Activity` 参数从 null 改成真实 Activity 后重试，日志仍是 `addDownloadTaskContext … cSize:1` → `takeOutDownloadTaskContext … cSize:0` → `errCode:2006045`，说明不是「无 UI 模式」的锅。
+- 当前构建行为：点文件气泡 → 先尝试 bridger 下载（失败）→ 再打开预览页（zip 会停在「转离线查看」）。图片/已有本地缓存的文件仍走系统应用打开，正常。
+- 下一步二选一：① 复刻 `enterFileBrowser(AppRuntime, Context, AIOMsgItem)`（需要构造 AIOMsgItem，QQ 气泡点击的真正入口）；② 直接拼 `file_browser_extra_params` Bundle + `IFileBrowserService.putFileModel/browserFile`，把「在线文件」标记去掉走流式预览。
+
 ### 12:20 点文件改为打开 QQ 原生「在线文件预览」（复刻原生行为）
 
 - 逆向定位到 QQ 自己的入口：`com.tencent.qqnt.aio.adapter.api.IRichMediaBrowserApi`

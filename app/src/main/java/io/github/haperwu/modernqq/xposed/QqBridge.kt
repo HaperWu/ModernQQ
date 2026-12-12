@@ -6433,9 +6433,7 @@ internal object QqBridge {
             Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId native preview")
             return true
         }
-        val requested = requestFileDownloadEntity(chatId, msgId, elementId) ||
-            requestNtFileDownload(chatId, msgId, elementId) ||
-            requestFileDownloadForFileInfo(chatId, msgId, elementId)
+        val requested = requestFileDownloadForFileInfo(chatId, msgId, elementId)
         if (!requested) return false
         Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId file download requested")
         // 3) 等待下载完成回调写入缓存（200ms/次，最多 90s）。
@@ -6665,7 +6663,7 @@ internal object QqBridge {
             method.invoke(
                 bridger,
                 elementId,
-                null,          // activity = null → 无 UI 直接下载
+                lastResumedActivity.get(),   // 传 Activity：走 QQ 自己的判重/收费/弹窗 + 下载完整流程
                 callback,
                 null,          // bi$b = null → chatType 取 MsgRecord.chatType
                 record,
@@ -6768,10 +6766,12 @@ internal object QqBridge {
     private val downloadedNtFileRequested = java.util.Collections.synchronizedSet(HashSet<Long>())
 
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean {
+        // 先交给 QQ 自己的预览页：它会按需拉取文件（zip 能看目录、文档能在线预览）。
+        // 注意**不要**在这之前调 NTFileManageBridger/自造实体：那会在 filemanager 里留下
+        // 一条「下载失败」的实体，让预览页退化成「转离线查看」并直接报错。
+        requestNtFileDownload(chatId, msgId, elementId)
         if (openNativeFilePreview(chatId, msgId, elementId)) return true
-        val ok = requestFileDownloadEntity(chatId, msgId, elementId) ||
-            requestNtFileDownload(chatId, msgId, elementId) ||
-            requestRichMediaElementDownload(chatId, msgId, elementId)
+        val ok = requestRichMediaElementDownload(chatId, msgId, elementId)
         Log.i(TAG, "fileDownload: start msg=$msgId elem=$elementId ok=$ok")
         return ok
     }
