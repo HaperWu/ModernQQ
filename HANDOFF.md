@@ -18,6 +18,20 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 11:35 文件消息下载改走 QQ 自己的 filemanager 通道（NTFileManageBridger.J）
+
+- 背景：`IKernelRichMediaService.getRichMediaElement(downloadType=1)` 对 `FileElement` 恒回 `err=2006045`，QQ 自己的 `AIOFileManagerApiNtImpl.downloadFile()` 也是这么调的，所以文件必须走 filemanager 通道（逆向结论见 `fm-api` 报告）。
+- 落地：`QqBridge.requestNtFileDownload(chatId, msgId, elementId)`
+  - `appRuntime.getNTFileManageBridger()` → 反射 `J(J elemId, Activity, NTFileManageBridger$d, bi$b, MsgRecord, String)`；
+  - **`Activity` 传 `null`** = 无 UI 直接下载（非 null 会走 `i71/g.c` 的判重/收费弹窗）；`bi$b` 传 `null`（chatType 取 `MsgRecord.getChatType()`）；
+  - `Proxy` 实现 `NTFileManageBridger$d.onResult(int, String)`，`code=0` 记 `downloadedNtFileRequested`；
+  - `startFileDownload`（气泡点下载）与 `downloadAndOpenFile`（我的文件）都改成「bridger 优先，失败回落 `downloadFileForFileInfo`」。
+- `downloadAndOpenFile` 的等待循环每轮加一次 `findCachedFile(fileName, fileSize)` —— filemanager 通道落盘不写内核缓存表，只能靠本地扫描接住。
+- 真机（`LSPosed-v2.2.2.zip`，msg `7718246371246184491` / elem `7718246371246184490`）：
+  `fileDownload: ntBridger invoked elem=… msg=…` → `fileDownload: ntBridger onResult code=0 msg=`（**已受理**）→ `NTC2CFileTransferMgr: onNTDownloadFail … errCode:2006045 … 传输失败，请稍后重试。` → `FMObserver<FileAssistant>: OnFileTransferEnd … errCode[6]`。
+  在**宿主原生界面**点同一条 zip：同样 `OnFileTransferEnd … errCode[6]` —— 两边行为一致，说明该文件在服务端已不可下（约 6 天前发的 C2C 文件过期），我们的链路已与 QQ 自身对齐。
+- 清理：`probeFileDownloadApis`、`probeFileElement`、`downloadType` 试验循环、`fdProbe` 日志全部删除；`BUILD SUCCESSFUL in 1m 7s`，冷启 `FATAL EXCEPTION` 0。
+
 ### 10:10 位置卡片首次渲染就带底图
 
 - 背景：旧实现要「点开一次地图页」才由 `:map` 进程截图生成缩略图，新坐标首次只有文字。

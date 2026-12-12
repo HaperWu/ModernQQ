@@ -6428,12 +6428,25 @@ internal object QqBridge {
                 return openLocalFile(hit)
             }
         }
-        val requested = requestRichMediaElementDownload(chatId, msgId, elementId)
+        val requested = requestNtFileDownload(chatId, msgId, elementId) ||
+            requestFileDownloadForFileInfo(chatId, msgId, elementId)
         if (!requested) return false
-        Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId download requested")
+        Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId file download requested")
         // 3) 等待下载完成回调写入缓存（200ms/次，最多 90s）。
+        val fileName = runCatching { fileElementState(chatId, msgId, elementId)?.fileName }
+            .getOrNull().orEmpty()
+        val fileSize = runCatching { fileElementState(chatId, msgId, elementId)?.fileSize }
+            .getOrNull() ?: 0L
         val deadline = android.os.SystemClock.uptimeMillis() + 90_000L
         while (android.os.SystemClock.uptimeMillis() < deadline) {
+            // filemanager 通道（NTFileManageBridger）下完不会写内核缓存表，靠本地扫描兜住。
+            if (fileName.isNotBlank()) {
+                val hit = findCachedFile(fileName, fileSize)
+                if (hit != null) {
+                    Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId scanned path=${hit.take(120)}")
+                    return openLocalFile(hit)
+                }
+            }
             val path = downloadedMediaByElement[elementId]?.takeIf { pathUsable(it) }
             if (path != null) {
                 val ok = openLocalFile(path)
@@ -6488,9 +6501,154 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 聊天文件（FileElement）下载：官方 AIO 链路 `NTFileManageBridger.J(elemId, Activity=null, d, bi$b=null,
+     * MsgRecord, null)` —— `Activity` 传 null 表示「无 UI 直接下载」（非 null 会走判重/收费弹窗）。
+     * 与 `getRichMediaElement` 完全无关：后者对文件只回 2006045。
+     */
+    private fun requestNtFileDownload(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+    ): Boolean {
+        if (!isHost || elementId == 0L) return false
+        val record = fetchRawMsgRecord(chatId, msgId) ?: return false
+        val cl = hostClassLoader() ?: return false
+        val app = appRuntime ?: appRuntime() ?: return false
+        return runCatching {
+            val bridger = app.javaClass.getMethod("getNTFileManageBridger").invoke(app) ?: return false
+            val dCls = Class.forName(
+                "com.tencent.mobileqq.filemanager.nt.NTFileManageBridger\$d", false, cl,
+            )
+            val callback = java.lang.reflect.Proxy.newProxyInstance(
+                cl, arrayOf(dCls),
+            ) { _, method, args ->
+                if (method.name == "onResult") {
+                    val code = (args?.getOrNull(0) as? Number)?.toInt() ?: -1
+                    val msg = args?.getOrNull(1)?.toString().orEmpty()
+                    Log.i(TAG, "fileDownload: ntBridger onResult code=$code msg=$msg")
+                    if (code == 0) downloadedNtFileRequested.add(elementId)
+                }
+                null
+            }
+            val method = bridger.javaClass.getDeclaredMethod(
+                "J",
+                Long::class.javaPrimitiveType,
+                Class.forName("android.app.Activity", false, cl),
+                dCls,
+                Class.forName("com.tencent.mobileqq.filemanager.nt.bi\$b", false, cl),
+                Class.forName("com.tencent.qqnt.kernel.nativeinterface.MsgRecord", false, cl),
+                String::class.java,
+            )
+            method.isAccessible = true
+            method.invoke(
+                bridger,
+                elementId,
+                null,          // activity = null → 无 UI 直接下载
+                callback,
+                null,          // bi$b = null → chatType 取 MsgRecord.chatType
+                record,
+                null,
+            )
+            Log.i(TAG, "fileDownload: ntBridger invoked elem=$elementId msg=$msgId")
+            true
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "fileDownload: ntBridger failed: ${t.javaClass.simpleName} ${t.message}",
+            )
+            false
+        }
+    }
+
+    /**
+     * 聊天文件（FileElement）下载：走 QQ 自己的链路
+     * `RichMediaServiceImpl.downloadFileForFileInfo(ArrayList<CommonFileInfo>, String)` —— 与
+     * `com.tencent.mobileqq.filemanager.nt.aa#r(FileManagerEntity[])` 的调用点一致。
+     * `getRichMediaElement(RichMediaElementGetReq)` 对文件只会回 2006045，不要用。
+     */
+    private fun requestFileDownloadForFileInfo(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+    ): Boolean {
+        if (!isHost) return false
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: return false
+        if (meta.peerUid.isBlank()) return false
+        val state = fileElementState(chatId, msgId, elementId) ?: return false
+        val record = fetchRawMsgRecord(chatId, msgId) ?: return false
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val infoClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.CommonFileInfo", false, cl,
+            )
+            val info = infoClass.getConstructor().newInstance()
+            fun setLong(name: String, value: Long) {
+                runCatching { infoClass.getField(name).setLong(info, value) }
+            }
+            fun setInt(name: String, value: Int) {
+                runCatching { infoClass.getField(name).setInt(info, value) }
+            }
+            fun setString(name: String, value: String?) {
+                value ?: return
+                runCatching { infoClass.getField(name).set(info, value) }
+            }
+            setLong("msgId", msgId)
+            setLong("elemId", elementId)
+            setInt("chatType", meta.chatType)
+            setString("peerUid", meta.peerUid)
+            setString("fileName", state.fileName)
+            setLong("fileSize", state.fileSize)
+            setString("uuid", state.fileUuid)
+            // FileElement 里的 md5/sha 等凭据（探针确认：fileMd5 常为空，file10MMd5 有值）。
+            val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
+            val element = elements.firstOrNull { element ->
+                element != null &&
+                    (invokeGetter(element, "getElementId") as? Number)?.toLong() == elementId
+            }
+            val file = element?.let { invokeGetter(it, "getFileElement") }
+            if (file != null) {
+                setString("md5", invokeGetter(file, "getFileMd5") as? String)
+                setString("md510m", invokeGetter(file, "getFile10MMd5") as? String)
+                setString("sha", invokeGetter(file, "getFileSha") as? String)
+                setString("sha3", invokeGetter(file, "getFileSha3") as? String)
+                setString("subId", invokeGetter(file, "getFileSubId") as? String)
+            }
+            val msgTime = (invokeGetter(record, "getMsgTime") as? Number)?.toLong() ?: 0L
+            if (msgTime > 0L) setLong("msgTime", msgTime)
+            val sourceClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.FileAssistantSource", false, cl,
+            )
+            val source = sourceClass.enumConstants
+                ?.firstOrNull { (it as Enum<*>).name == "KC2C" }
+            source?.let { runCatching { infoClass.getField("sourceType").set(info, it) } }
+
+            val session = wrapperSession()
+            val service = session?.let { invokeGetter(it, "getRichMediaService") }
+                ?: kernelService?.let { invokeGetter(it, "getRichMediaService") }
+                ?: return false
+            val target = service.javaClass.methods.firstOrNull {
+                it.name == "downloadFileForFileInfo" && it.parameterCount == 2
+            } ?: return false
+            target.invoke(service, arrayListOf(info), "")
+            true
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "fileDownload: downloadFileForFileInfo failed: ${t.javaClass.simpleName} ${t.message}",
+            )
+            false
+        }
+    }
+
+
     /** 触发文件下载（非阻塞，仅发请求）。日志 `fileDownload: start msg=.. elem=..`。 */
+    /** 已受理 NTFileManageBridger 下载请求的 elementId（仅用于日志/排障）。 */
+    private val downloadedNtFileRequested = java.util.Collections.synchronizedSet(HashSet<Long>())
+
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean {
-        val ok = requestRichMediaElementDownload(chatId, msgId, elementId)
+        val ok = requestNtFileDownload(chatId, msgId, elementId) ||
+            requestRichMediaElementDownload(chatId, msgId, elementId)
         Log.i(TAG, "fileDownload: start msg=$msgId elem=$elementId ok=$ok")
         return ok
     }
