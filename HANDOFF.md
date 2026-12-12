@@ -1,3 +1,11 @@
+### 11:15 收到的文件下载不下来：定位到 richmedia 拒绝 + 修掉假进度
+
+- 现象（`User said (m12042): "我在568146273发了文件下载不下来"`）：与 568146273（`tim_1_u_ZMgijubPO7KsigerDPkUUg`）的会话里点对方发来的 `LSPosed-v2.2.2.zip`（msg `7718246371246184491`、elem `7718246371246184490`），气泡出现进度条但一直不动。
+- 已修（本次提交）：`QqBridge.findPartialDownloadFile()` 原来在「文件名/uuid 都不匹配」时会退化成「取近 10 分钟内最近修改的最大文件」，结果把 `files/mmkv/common_mmkv_configurations` 当成下载中的临时文件，UI 上表现成 8% 假进度。现在只认文件名含 fileName 或 fileUuid 的文件，匹配不到就返回 null（UI 显示不确定状态）。
+- 根因（未解决）：`RichMediaElementGetReq{msgId, peerUid=u_ZMgij…, chatType=1, elementId, downloadType=1}` → `IKernelMsgService.getRichMediaElement` 立刻回调 `err=2006045`（`downType=1/2/3` 都一样）。`FileElement` 探针：`getExpireTime=1798253269`（未过期）、`getFileSize=5942906`、`getFileUuid=a17bec21…`、`getFile10MMd5=9e0a0a76…`、`getFileMd5=` 空、`getFilePath=` 空、`getTransferStatus=5`、`getIsInApplicationDataPath=true`，**没有下载 URL 字段**。
+- 对照：同一会话在宿主原生界面点同一个 zip，原生 QQ 直接打开了 zip 内容预览（`action.sh`/`customize.sh`/`daemon`），说明服务端文件有效；`QQfile_recv` 与 `data/data/com.tencent.mobileqq` 里都找不到落盘副本 → 原生走的是 QQ filemanager/传输通道，不是 richmedia。
+- 待办方向：文件下载要走 QQ 的 filemanager（`IKernelFileAssistantService` / `FileBridge*` / `downloadFileForFileUuid` 等），richmedia 只适用图片/语音/视频。必要时改为「跳到宿主原生会话让 QQ 自己下」或抓 FileManagerApiImpl 的下载调用。
+
 ### 10:55 「我的文件」里的文件可以点开了
 
 - 需求：`我的文件` 列表点文件以前只弹「该功能将在后续版本实现」，现在要真能打开。

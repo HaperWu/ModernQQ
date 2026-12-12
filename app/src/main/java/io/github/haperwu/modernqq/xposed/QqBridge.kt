@@ -6455,6 +6455,7 @@ internal object QqBridge {
         chatId: String,
         msgId: Long,
         elementId: Long,
+        downloadType: Int = 1,
     ): Boolean {
         if (!isHost || msgId == 0L || elementId == 0L) return false
         val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: return false
@@ -6698,7 +6699,8 @@ internal object QqBridge {
      * 扫 QQ 私有目录找下载中的临时/部分文件（本进程即 QQ 进程，可直接读私有数据）：
      * 目录：cacheDir/filesDir/getExternalFilesDir/getExternalCacheDir + Tencent/TIMfile_recv[.tmp]；
      * 有界扫描：递归深度 ≤3、目录项 >2000 跳过、只看近 10 分钟修改且 size>0 的文件；
-     * 优先文件名包含 fileName/fileUuid（忽略大小写），否则返回最近修改的最大文件作为候选。
+     * 只认文件名包含 fileName/fileUuid（忽略大小写）的文件：早前「否则取最近修改的最大文件」会把
+     * mmkv 配置之类的无关文件当成下载中文件，UI 上表现为假进度（2026-12-12 修）。
      */
     private fun findPartialDownloadFile(fileName: String, fileUuid: String): java.io.File? {
         val context = timApplicationContext() ?: hostContext() ?: return null
@@ -6720,7 +6722,6 @@ internal object QqBridge {
         val recentThreshold = System.currentTimeMillis() - 10 * 60 * 1000L
         val needles = listOf(fileName, fileUuid).filter { it.isNotBlank() }
         var bestMatch: java.io.File? = null
-        var bestOther: java.io.File? = null
         fun consider(file: java.io.File) {
             if (!file.isFile) return
             val len = runCatching { file.length() }.getOrDefault(0L)
@@ -6734,18 +6735,6 @@ internal object QqBridge {
                     runCatching { current.lastModified() }.getOrDefault(0L)
                 ) {
                     bestMatch = file
-                }
-            } else {
-                val current = bestOther
-                val newer = current == null ||
-                    runCatching { file.lastModified() }.getOrDefault(0L) >
-                    runCatching { current.lastModified() }.getOrDefault(0L)
-                if (newer || (current != null &&
-                        runCatching { file.lastModified() }.getOrDefault(0L) ==
-                        runCatching { current.lastModified() }.getOrDefault(0L) &&
-                        len > runCatching { current.length() }.getOrDefault(0L))
-                ) {
-                    bestOther = file
                 }
             }
         }
@@ -6763,7 +6752,7 @@ internal object QqBridge {
             }
         }
         roots.distinctBy { it.absolutePath }.forEach { root -> walk(root, 0) }
-        return bestMatch ?: bestOther
+        return bestMatch
     }
 
     /** 宿主 QQ Application（mqq.app.MobileQQ.sMobileQQ）：扫私有目录/创建播放器用。 */
