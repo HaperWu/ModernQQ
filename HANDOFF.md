@@ -1,3 +1,25 @@
+### 18:08 「我的文件」接宿主事件刷新（不再是一次 LaunchedEffect）
+
+- 问题：`FilesMaterial` / `FilesMiuix` 原来各有一个 `LaunchedEffect(Unit)`，只在首次进入读一次
+  `loadStorage()` / `loadFiles()`，之后宿主来了新消息（可能带新文件）页面完全不动。
+- 方案（数据层 + 页面层分工，避免推送一来就全量扫描）：
+  - 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/LiveFiles.kt`：
+    `Snapshot(files, storage, loadedAt)` + `state: StateFlow<Snapshot?>` + `version: StateFlow<Int>`；
+    `invalidate()` 只把 `version` +1（零 IO），`publish(snapshot)` 由页面算完回填，`peek()` 取当前快照。
+  - 宿主侧：`QqBridge.liveRefreshLoop()`（推送去抖循环里 `LiveChats.refresh()` 之后）调 `LiveFiles.invalidate()`，
+    日志行追加 `filesDirty=true`。
+  - 页面侧：`FilesScreen.kt` 新增 `rememberMyFilesUiState()`，两套 UI 改成 `val myFiles = rememberMyFilesUiState()`
+    再取 `storage/files/loading`；触发条件 = 首次进入 + `LiveFiles.version` 变化 + `ON_RESUME`，
+    800ms 去抖 + 两次扫描最小间隔 2000ms，且只在 `RESUMED` 时才真读数据（后台不白跑）。
+  - 首次有无缓存也分流：有宿主数据源且 `LiveFiles.peek()` 有值就直接用它当初始值，不再闪示例数据。
+- 真机验证（`3B157N001GB00000`，QQ 9.2.55）：
+  - 初次进入：`18:04:55 myFiles: count=12 chats=11 elapsedMs=114`；
+  - 宿主推送：`18:04:56 push: live chats refreshed n=11 … filesDirty=true`（更早一轮实测在 2s 节流窗口外时
+    紧跟着出现第二次 `myFiles: count=12`，即版本号变化确实触发了重算）；
+  - 离开再回页面：`18:06:17 myFiles: count=12`（ON_RESUME 路径生效）；
+  - Miuix 与 Material 两种风格都打开过页面、列表与存储卡片正常，`FATAL EXCEPTION` = 0。
+- 已知取舍：活跃群聊持续推送时，页面最多每 2s 重扫一次（`loadMyFiles` ≈ 90–115ms / 11 个会话）。
+
 ### 17:57 ⚠️ 事故记录：单聊举报 scene=22001 会直接提交（已回滚）
 
 - 背景：`User said (m20243): "修改举报继续修单聊文案"` —— 想把单聊里「该群聊发布了违规言论」的措辞改成单人版。

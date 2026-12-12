@@ -2930,11 +2930,16 @@ internal object QqBridge {
                 }
                 val started = perfUptime()
                 val chats = runCatching { LiveChats.refresh() }.getOrNull()
+                // 会话数据变了 => 「我的文件」可能也变了（新消息里可能带文件）。
+                // 这里只打脏标记（零 IO），真正重算由页面在自己可见时做。
+                runCatching {
+                    io.github.haperwu.modernqq.data.repository.LiveFiles.invalidate()
+                }
                 Log.i(
                     TAG,
                     "push: live chats refreshed n=${chats?.size ?: -1} " +
                         "refreshMs=${perfUptime() - started} coalesced n=$coalesced " +
-                        "debounceMs=$LIVE_REFRESH_DEBOUNCE_MS",
+                        "debounceMs=$LIVE_REFRESH_DEBOUNCE_MS filesDirty=true",
                 )
                 val again = synchronized(liveRefreshLock) { liveRefreshScheduledCount > 0 }
                 if (!again) break
