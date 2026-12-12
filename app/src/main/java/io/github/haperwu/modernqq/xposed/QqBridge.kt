@@ -8367,11 +8367,14 @@ internal object QqBridge {
                 source.content.isNotBlank() &&
                 source.content !in placeholderContents
             if (canRepeatAsText) {
-                val ok = sendTextMessage(chatId, source.content)
+                var ok = sendTextMessage(chatId, source.content)
                 if (ok) {
                     Log.i(TAG, "plusOne: repeat text ok chat=$chatId msg=$msgId len=${source.content.length}")
                 } else {
-                    Log.w(TAG, "plusOne failed: repeat text chat=$chatId msg=$msgId")
+                    // 兜底：文本重发失败（元素构造/发送通道异常）时，用「转发到当前会话」把原消息再来一次，
+                    // 与下面非文本走的是同一条转发链路，避免点了 +1 完全没反应。
+                    ok = forwardMessages(chatId, listOf(msgId), listOf(chatId))
+                    Log.i(TAG, "plusOne: text fallback via forward chat=$chatId msg=$msgId ok=$ok")
                 }
                 ok
             } else {

@@ -1,3 +1,35 @@
+### 19:00 「+1」标记改为按会话持久化 + 非文本复读的失败提示
+
+**问题**：气泡旁那个小「+1」原先只存在 `ChatDetailScreen` 的 `remember` 里，离开聊天页再进来标记就没了，
+同一条消息还会被再点一次；非文本消息（图片/视频/语音/文件/红包/聊天记录）复读走「转发到当前会话」，
+但失败时只弹一句笼统的「+1 失败」，用户不知道是哪种失败。
+
+**改动**：
+- 新增 `app/src/main/java/io/github/haperwu/modernqq/data/repository/PlusOneMarks.kt`：
+  prefs `modernqq_plus_one`，按 `chatId -> Set<msgId>` 存，内存 `cache` 兜住热路径；
+  每个会话最多留 200 条（`MAX_PER_CHAT`，超了丢最旧）；提供 `marks / mark / clear`。
+  只记「本机自己点过的」，不读服务器表情回应状态。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatDetailScreen.kt`：
+  `plusOneMessageIds` 初值改成 `PlusOneMarks.marks(chat.id)`；成功（或兜底转发成功）后
+  `PlusOneMarks.mark(chat.id, msgId)`，再点亮标记。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 的 `sendPlusOne`：
+  **文本**重发失败时补一条兜底 —— 走 `forwardMessages(chatId, [msgId], [chatId])`（转发到当前会话），
+  日志 `plusOne: text fallback via forward … ok=…`；非文本原本就是这条转发链路。
+- `app/src/main/res/values/strings.xml` 新增 `chat_plus_one_forward_failed`
+  「+1 失败：这条消息无法转发到当前会话」；`ChatDetailScreen` 里按消息类型选文案
+  （文本 → `chat_plus_one_failed`，非文本 → 新文案）。
+
+**真机验证**（`3B157N001GB00000`，群 `tim_2_1136847965`）：
+- 长按视频消息 → 菜单「+1」→ `forwardMessages: msgs=1 dst=1 code=0 msg=success` +
+  `plusOne: repeat via forward … type=VIDEO ok=true`，气泡左侧出现「+1」标记；
+- 退出聊天页再进（深链重进）→ 标记仍在；`su -c 'cat /data/data/com.tencent.mobileqq/shared_prefs/modernqq_plus_one.xml'`
+  确认落盘，形如 `<set name="tim_2_1136847965"><string>7792541138979594220</string></set>`；
+- `install -r` 后冷启（进程重启）→ 两个「+1」标记依旧显示，`FATAL EXCEPTION` = 0。
+
+**已知边界**：
+- 标记只代表「本机点过」，换设备/清数据即丢；不做服务器同步。
+- 「已经 +1 过了」的判断依赖这份本地记录，所以对「别人也点过 +1」的消息仍显示为未点过。
+
 ### 18:47 设置写回模块 App：显式组件广播（四条通道试错记录）
 
 需求：宿主（QQ 进程）里改的设置要写回模块 App 自己的偏好，跨进程重启都保持。
