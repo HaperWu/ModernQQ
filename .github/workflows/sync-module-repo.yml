@@ -1,0 +1,165 @@
+name: Sync release to Xposed Module Repository
+
+# 源码仓库一发版，就把 APK 同步到 LSPosed 模块仓库（Xposed-Modules-Repo/<应用ID>）。
+# 模块站点的条目读的是 org 仓库的 release，不是本仓库的 release —— 不同步的话站点永远停在旧版本。
+#
+# ⚠️ 关键点：在模块仓库里建 release 时，必须用一个「不合规」的 tag 名（这里用 v<version>）。
+#
+# 原因在 bot 源码 src/index.ts 最后一段：
+#     const newTagName = `${versionCode}-${versionName.replace(" ", "_")}`
+#     if (tagName === newTagName) return          // ← 这一行
+#     await createEmptyCommit(newTagName)         // 造 orphan commit（空树、无 parent、committer date=当前）
+#     await setReleaseTag(newTagName)             // 把 release 的 tag 改名过去
+#
+# 如果直接用合规 tag（比如 14-0.7.3）建 release，bot 判定「名字已经对了」直接 return，
+# 于是 tag 留在原来那个 commit 上，所有 release 的 created_at 挤成同一个值。
+# GitHub 的 release 列表在 created_at 全并列时会退化成 **tag 字符串降序**，
+# 于是 '9-0.5.0' 排在 '13-0.7.2' 前面，站点 latestRelease 就错成了 0.5.0。
+# 用一个 v<version> 之类的名字建 release，bot 才会真正执行改名 + 造 orphan commit，
+# 每个 release 的 created_at 才会各不相同且递增，排序和 latestRelease 才正确。
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要同步的源仓库 release tag，例如 14-0.7.3"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync APK + release to module repo
+        env:
+          GH_TOKEN: ${{ secrets.MODULES_REPO_TOKEN }}
+          SOURCE_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          API="https://api.github.com"
+          TAG="${RELEASE_TAG:-${DISPATCH_TAG:-}}"
+          [ -n "$TAG" ] || { echo "::error::缺少 tag"; exit 1; }
+          export TAG SOURCE_REPO
+
+          echo "== 1. 读 module.prop，确定应用 ID / 版本 =="
+          MP=$(curl -sL "https://raw.githubusercontent.com/$SOURCE_REPO/$TAG/app/src/main/resources/META-INF/xposed/module.prop")
+          APP_ID=$(printf '%s' "$MP" | sed -n 's/^id=//p' | tr -d '\r')
+          VER=$(printf '%s' "$MP" | sed -n 's/^version=//p' | tr -d '\r')
+          VC=$(printf '%s' "$MP" | sed -n 's/^versionCode=//p' | tr -d '\r')
+          [ -n "$APP_ID" ] || { echo "::error::module.prop 里没有 id"; exit 1; }
+          [ -n "$VER" ] || { echo "::error::module.prop 里没有 version"; exit 1; }
+          [ -n "$VC" ] || { echo "::error::module.prop 里没有 versionCode"; exit 1; }
+          TARGET="Xposed-Modules-Repo/$APP_ID"
+          # bot 最终会把这个 release 改名成 <versionCode>-<versionName>
+          BOT_TAG="$VC-$VER"
+          # 但我们用一个不合规的名字来建，否则 bot 直接 return 不造 orphan commit
+          CREATE_TAG="v$VER"
+          export APP_ID VER VC TARGET BOT_TAG CREATE_TAG
+          echo "   APP_ID=$APP_ID  version=$VER  versionCode=$VC"
+          echo "   target=$TARGET  bot_tag=$BOT_TAG  create_tag=$CREATE_TAG"
+
+          echo "== 2. 取源 release 的正式 APK =="
+          REL=$(curl -s -H "Authorization: token $GH_TOKEN" "$API/repos/$SOURCE_REPO/releases/tags/$TAG")
+          ASSET_NAME=$(printf '%s' "$REL" | python3 -c "import sys,json;d=json.load(sys.stdin);a=[x for x in d.get('assets',[]) if x['name'].endswith('-release.apk')] or [x for x in d.get('assets',[]) if x['name'].endswith('.apk')];print(a[0]['name'] if a else '')")
+          [ -n "$ASSET_NAME" ] || { echo "::error::release 里没有 apk 资产"; exit 1; }
+          export ASSET_NAME
+          curl -sL -H "Authorization: token $GH_TOKEN" -o "/tmp/$ASSET_NAME" \
+            "https://github.com/$SOURCE_REPO/releases/download/$TAG/$ASSET_NAME"
+          SHA=$(sha256sum "/tmp/$ASSET_NAME" | cut -d' ' -f1)
+          export SHA
+          echo "   $ASSET_NAME  sha256=$SHA"
+
+          echo "== 3. 在模块仓库里找同版本 release =="
+          RID=$(curl -s -H "Authorization: token $GH_TOKEN" "$API/repos/$TARGET/releases?per_page=100" | python3 -c "
+          import sys,json,os
+          asset=os.environ['ASSET_NAME']; ver=os.environ['VER']
+          vc=os.environ['VC']; bot_tag=os.environ['BOT_TAG']; tag=os.environ['TAG']
+          rid=''
+          for r in json.load(sys.stdin):
+              names=[a['name'] for a in r.get('assets',[])]
+              title=(r.get('name') or '')
+              if (r.get('tag_name') in (bot_tag, tag)
+                      or asset in names
+                      or title.endswith(ver)
+                      or (' '+ver) in title):
+                  rid=str(r['id']); break
+          print(rid)")
+
+          BODY=$(printf '%s' "$REL" | python3 -c "
+          import sys,json,os
+          d=json.load(sys.stdin); ver=os.environ['VER']; vc=os.environ['VC']
+          sha=os.environ['SHA']; asset=os.environ['ASSET_NAME']
+          src=(d.get('body') or '').strip()
+          extra=('\n\n---\n\n### 安装\n1. 下载本页的 \`%s\`\n2. \`adb install -r %s\`\n\n'
+                 '### 校验\n- APK SHA-256: \`%s\`\n- versionCode %s / versionName %s\n\n'
+                 '模块仓库: https://github.com/Xposed-Modules-Repo/%s\n'
+                 '源码: https://github.com/%s\n') % (asset, asset, sha, vc, ver, os.environ['APP_ID'], os.environ['SOURCE_REPO'])
+          print(json.dumps({'tag_name': os.environ['CREATE_TAG'],
+                            'name': 'ModernQQ v%s' % ver,
+                            'body': src+extra, 'draft': False, 'prerelease': False}))" | tr -d '\n')
+
+          if [ -n "$RID" ]; then
+            echo "   已存在 release id=$RID → 替换同名资产并更新说明"
+            curl -s -H "Authorization: token $GH_TOKEN" "$API/repos/$TARGET/releases/$RID/assets" \
+              | python3 -c "
+          import sys,json,os
+          for a in json.load(sys.stdin):
+              if a['name']==os.environ['ASSET_NAME']: print(a['id'])" \
+              | while read -r AID; do [ -n "$AID" ] && curl -s -X DELETE -H "Authorization: token $GH_TOKEN" "$API/repos/$TARGET/releases/assets/$AID"; done
+            # PATCH 绝对不能带 tag_name —— bot 已经把它改成了 {versionCode}-{versionName}，改回去会破坏绑定
+            BODY_PATCH=$(printf '%s' "$BODY" | python3 -c "import sys,json;d=json.load(sys.stdin);d.pop('tag_name',None);print(json.dumps(d))")
+            curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "$BODY_PATCH" \
+              "$API/repos/$TARGET/releases/$RID" >/dev/null
+          else
+            echo "   新建 release（tag=$CREATE_TAG，交给 bot 改名成 $BOT_TAG 并造 orphan commit）"
+            RID=$(curl -s -X POST -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "$BODY" \
+              "$API/repos/$TARGET/releases" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('id',''))")
+          fi
+          [ -n "$RID" ] || { echo "::error::创建 release 失败"; exit 1; }
+
+          echo "== 4. 上传资产 =="
+          curl -s -X POST -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+            --data-binary "@/tmp/$ASSET_NAME" \
+            "https://uploads.github.com/repos/$TARGET/releases/$RID/assets?name=$ASSET_NAME" \
+            | python3 -c "import sys,json;d=json.load(sys.stdin);print('   asset:',d.get('name'),d.get('size'),d.get('message',''))"
+
+          echo "== 5. 同步模块仓库 README 的版本行 =="
+          python3 - <<'PY' || true
+          import base64, json, os, re, urllib.request
+          api = "https://api.github.com"
+          tok = os.environ["GH_TOKEN"]
+          target = os.environ["TARGET"]
+          ver = os.environ["VER"]
+          vc = os.environ["VC"]
+          asset = os.environ["ASSET_NAME"]
+
+          req = urllib.request.Request(f"{api}/repos/{target}/contents/README.md?ref=main")
+          req.add_header("Authorization", f"Bearer {tok}")
+          d = json.load(urllib.request.urlopen(req))
+          text = base64.b64decode(d["content"]).decode()
+
+          new = re.sub(r"\| 版本 \|[^|]*（versionCode \d+）\|", f"| 版本 | {ver}（versionCode {vc}） |", text)
+          new = re.sub(r"- \*\*Latest release\*\*:.*", f"- **Latest release**: v{ver} (versionCode {vc})", new)
+          new = re.sub(r"ModernQQ-v[0-9.]+\.apk", asset, new)
+          if new == text:
+              print("   README 无需改动")
+              raise SystemExit
+          payload = json.dumps({
+              "message": f"docs: 同步版本到 {ver}",
+              "content": base64.b64encode(new.encode()).decode(),
+              "branch": "main",
+              "sha": d["sha"],
+          }).encode()
+          r = urllib.request.Request(f"{api}/repos/{target}/contents/README.md", data=payload, method="PUT")
+          r.add_header("Authorization", f"Bearer {tok}")
+          r.add_header("Content-Type", "application/json")
+          json.load(urllib.request.urlopen(r))
+          print("   README 已更新")
+          PY
+
+          echo "== 完成：bot 会把 tag 改成 $BOT_TAG 并造 orphan commit，站点随后重建（通常几分钟，官方说法 ≤3 个工作日）=="
