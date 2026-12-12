@@ -4,6 +4,8 @@
 - 版本号：`app/build.gradle.kts:84-85` → `versionCode = 18` / `versionName = "0.9.2"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.2` / `versionCode=18`。
 - 产物：`app/build/outputs/apk/release/app-release.apk`，4,626,065 B，sha256 `b391b827205b90a49be59e296c2de98c8565e696a032f71c50bbbc720fedaaf9`。
 - 装机：`adb -s 3B157N001GB00000 install -r` → `Success`；`dumpsys package io.github.haperwu.modernqq` → `versionCode=18 versionName=0.9.2`；冷启后 `loadRecentChats: 12 conversations, avatars=10`，`FATAL EXCEPTION` = 0。
+- 提交 `c31772e release: v0.9.2 (versionCode 18)`，tag `18-0.9.2`；两仓库 release 均有 `ModernQQ-v0.9.2.apk`（4,626,065 B）。
+- **仓库名坑（重复踩过）**：模块仓库是 `Xposed-Modules-Repo/io.github.haperwu.modernqq`（haperwu，不是 hapwerwu / hapweru）；`git remote` 里只有 `HaperWu/ModernQQ`，模块仓库只能用 `gh release ... --repo` 显式指定，拼错直接 `HTTP 404`。
 
 ### 04:10 语音功能验收（结论：核心链路通过，两项缺样本未覆盖）
 
