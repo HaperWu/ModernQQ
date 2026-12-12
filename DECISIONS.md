@@ -64,3 +64,10 @@
 - 选择：`2-0.1.1`。先建的 `v0.1.0` tag 用 `PATCH /releases/<id>` 改名，再用 `DELETE /git/refs/tags/v0.1.0` 删旧 ref（`git push :refs/tags/...` 在本机到 github 的网络下会超时，别用）。
 - 原因：一个仓库（`HaperWu/ModernQQ`）同时服务「源码读者」和「Xposed 生态」，tag 格式必须迁就后者；版本发布只保留当前版本（0.1.0 的 release 已删，避免有人下到有头像 bug 的包）。
 - 影响文件：两个仓库的 Release；`app/build.gradle.kts:84-85`
+
+## 决策 9：实时模糊 / 悬浮底栏只做 Miuix 一侧，M3E 不追等价
+- 背景：Miuix 的底栏体系带 `Backdrop` + `textureBlur`（真·实时采样模糊）与悬浮胶囊摆位；Material3 Expressive 没有等价的官方模糊 API，自绘 `RenderEffect` 只能模糊自身内容、拿不到底下的页面层，硬做出来视觉是"假玻璃"，且要额外挂一层离屏绘制，代价与收益不成正比。
+- 选择：模糊与悬浮底栏明确标为 **Miuix 专属**。`BottomBar`（`ui/component/bottombar/BottomBar.kt:111`）在 `UiMode.Material` 分支只渲染纯色 `ShortNavigationBar`，不接收 `blurBackdrop`；四个相关开关（`settings_floating_bottom_bar`、`settings_floating_bottom_bar_blur`、`settings_floating_navigation_bar_style`、`settings_floating_navigation_bar_position`）只在 `ColorPaletteScreenMiuix.kt` 出现。
+- 原因：用户 2026-12-12 明确「实时模糊、悬浮底栏是 Miuix 专属，M3E 未完全等价」。把这条写死，避免以后有人为了"两套 UI 必须同步"去给 M3E 造一个视觉不一致的仿制品；也避免反过来把 Miuix 的模糊删掉。
+- 做法约束：新增页面/交互仍然两套都要有（`*Material.kt` + `*Miuix.kt`），但**视觉能力不对等的地方以各自平台能给的最佳效果为准**，不强行拉平。同类既有先例：`LocalShowNavigationBar`（「显示底栏」）也只服务 Miuix，M3E 恒显示底栏。
+- 影响文件：`ui/component/bottombar/BottomBar.kt`、`BottomBarMaterial.kt`、`BottomBarMiuix.kt`、`ui/screen/colorpalette/ColorPaletteScreenMiuix.kt`、`ui/MainActivity.kt`、`docs/AGENTS-detail.md`（第 5 节 UI 规范例外条目）
