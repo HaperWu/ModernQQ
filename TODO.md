@@ -1,3 +1,9 @@
+## 语音（进行中）
+
+- 已修：QQ 9.2.55 的两个入口变更 —— 播放方法 `A(String,int)` → `z(String,int)`（fallback `v`/`u`，封装在 `QqBridge.invokePlay`）；设备 helper 初始化 `L()` 不存在导致 `audioplayer.e` 为 null → 新增 `ensureVoiceDevice()`（实测 `H()` 生效）。
+- 已验：播放 / 暂停 / 继续 / 拖动 seek 全部 ok（`voicePlay ok=true via=z`、`voicePause positionMs=520`、`voiceResume ok=true`、`voiceSeek positionMs=1361`），FATAL 0。
+- 未验：语音**录制/发送**（`createPttElement` 那条链路）、听筒/扬声器切换的实际听感、`VOICE_PROBE` 探针未删。
+
 ## 「+1」同步（进行中）
 
 - 已完成：`data/repository/PlusOneSync.kt` 的同步骨架（幂等键 MD5(chatId|msgId|action)、`PlusOneOutbox` 队列、`resolveConflict` 时间戳优先且 Unmark 兜底胜出、`PushOutcome` 四态 + Unavailable/Failed 保留队列）；`PlusOneMarks.unmark`；`ChatDetailScreen` 接入 `record` + ON_RESUME `flush`。

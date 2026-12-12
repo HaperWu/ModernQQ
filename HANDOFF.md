@@ -1,3 +1,28 @@
+### 03:57 修复语音播放（QQ 9.2.55 改了两个入口）
+
+- 现象：点语音条无声，`logcat` 只有 `voiceRoute: toggle ...`，紧接着
+  `voicePlay: play method A(String,int) not found`。
+- 两个真因（都在 `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`）：
+  1. **播放入口改名**：QQ 9.2.55 的 `AudioPlayerBase` 里已经没有 `A(String,int)`，实测替代是
+     `z(String,int)`（带起点偏移），另有 `v(String,int)`、`u(String)` 两个候选。现在抽成
+     `invokePlay(player, path, offsetMs): Pair<Boolean, String>`，按 `z → v → u` 顺序尝试，
+     返回命中的方法名并打进日志。
+  2. **设备 helper 没被创建**：`CommonAudioPlayer.L()`（老的音频设备初始化入口）在这个版本不存在
+     （`NoSuchMethodException`），导致播放器内部字段 `qqaudio.audioplayer.e` 为 null，
+     之后任何播放方法都抛 `NullPointerException: ... e.g() on a null object reference`。
+     新增 `ensureVoiceDevice(player)`：依次试 `I()/H()/f()/i()/s()/E()` 这些无参方法，
+     每次试完检查 helper 字段 —— 实测 **`H()` 能把它建起来**（日志 `voiceDevice: helper ready via H()`）。
+- `resumeVoice()` 与 `seekVoice()` 原来也各自找 `A(String,int)`（同样失效），一并改成走 `invokePlay`。
+- 真机（单聊 `tim_1_u_ZMgijubPO7KsigerDPkUUg` 里 01:49 那条 2" 语音）：
+  - 播放：`voicePlay try z(2) -> true` / `ok=true via=z`，随后 `MediaFocusControl requestAudioFocus ... qqaudio.audioplayer.g`，
+    2s 后 `abandonAudioFocus` —— **真的出声了**（`SoLoadCore: System.loadLibrary lib = codecsilk suc`）；
+  - 暂停：`voicePause: positionMs=520 decoder=false ok=true`（解码器拿不到，走 stop 兜底并记住位置）；
+  - 继续：`voiceResume: positionMs=520 ok=true`（从 520ms 重播）；
+  - 拖动进度条 seek：`voiceSeek: positionMs=1361 ok=true`；
+  - `FATAL EXCEPTION` = 0。
+- 遗留：`VOICE_PROBE = false` 的 `dumpVoicePlayerMethods()` 保留（下次 QQ 改签名时打开即可打印方法表）；
+  **语音录制/发送**这条路本轮没动也没验。
+
 ### 03:40 发版 v0.9.1（versionCode 17）
 
 - `app/build.gradle.kts` → `versionCode = 17` / `versionName = "0.9.1"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步。

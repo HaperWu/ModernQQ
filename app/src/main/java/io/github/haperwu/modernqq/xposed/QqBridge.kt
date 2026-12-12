@@ -715,6 +715,9 @@ internal object QqBridge {
     @Volatile
     private var voicePlayingFlag = false
 
+    /** 临时：打印播放器方法清单。查完删。 */
+    private val VOICE_PROBE = false
+
     /** 语音播放路由：false=听筒（默认），true=扬声器；用户切换后对所有语音生效。 */
     @Volatile
     private var voiceSpeakerEnabled = false
@@ -5461,6 +5464,66 @@ internal object QqBridge {
      * - 播放器基类 ctor 里有 `new Handler()`（无 Looper 参数），所以必须在主线程创建；从 IO 线程调用时
      *   投递到 mainHandler 创建并最多等 3s。
      */
+    /** 临时探针：把播放器（含父类）的方法签名打出来，用于定位 QQ 版本变更后的播放入口。 */
+    private fun dumpVoicePlayerMethods(player: Any) {
+        runCatching {
+            val seen = LinkedHashSet<String>()
+            var cls: Class<*>? = player.javaClass
+            while (cls != null && cls != Any::class.java) {
+                cls.declaredMethods.forEach { m ->
+                    val sig = m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + "):" +
+                        m.returnType.simpleName + (if (java.lang.reflect.Modifier.isStatic(m.modifiers)) " static" else "")
+                    seen.add(sig)
+                }
+                cls = cls.superclass
+            }
+            seen.chunked(8).forEach { Log.i(TAG, "voiceProbe: " + it.joinToString(" | ")) }
+        }.onFailure { Log.w(TAG, "voiceProbe failed: ${it.message}") }
+    }
+
+    /**
+     * 调播放器起播：`z(String,int)` → `v(String,int)` → `u(String)` 依次尝试。
+     *
+     * QQ 9.2.55 把原来的 `A(String,int)` 拆改名了，且这些方法在 helper 为空时会 NPE，
+     * 所以调用前必须保证 [ensureVoiceDevice] 已经跑过。返回 (是否成功, 命中的方法名)。
+     */
+    private fun invokePlay(player: Any, path: String, offsetMs: Int): Pair<Boolean, String> {
+        val start = offsetMs.coerceAtLeast(0)
+        val candidates: List<Pair<java.lang.reflect.Method, Array<Any?>>> = buildList {
+            player.javaClass.methods
+                .firstOrNull {
+                    it.name == "z" && it.parameterCount == 2 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.let { add(it to arrayOf<Any?>(path, start)) }
+            player.javaClass.methods
+                .firstOrNull {
+                    it.name == "v" && it.parameterCount == 2 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.let { add(it to arrayOf<Any?>(path, start)) }
+            player.javaClass.methods
+                .firstOrNull {
+                    it.name == "u" && it.parameterCount == 1 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.let { add(it to arrayOf<Any?>(path)) }
+        }
+        if (candidates.isEmpty()) {
+            Log.w(TAG, "voicePlay: no play method found (z/v/u)")
+            if (VOICE_PROBE) dumpVoicePlayerMethods(player)
+            return false to ""
+        }
+        for ((method, args) in candidates) {
+            val result = runCatching { method.invoke(player, *args) as? Boolean ?: false }
+                .getOrElse { t ->
+                    val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+                    Log.w(TAG, "voicePlay: ${method.name} threw ${cause.javaClass.simpleName} ${cause.message}")
+                    false
+                }
+            Log.i(TAG, "voicePlay try ${method.name}(${args.size}) -> $result")
+            if (result) return true to method.name
+        }
+        return false to ""
+    }
+
     private fun voicePlayer(): Any? {
         voicePlayer?.let { return it }
         synchronized(voicePlayerLock) {
@@ -5511,6 +5574,9 @@ internal object QqBridge {
                                 "${it.javaClass.simpleName} ${it.message}",
                         )
                     }
+                // 9.2.55 里 L() 没了，播放器内部设备 helper（audioplayer.e）不会被创建，
+                // 之后任何播放方法都会 NPE；这里找一个能把它建起来的方法补上。
+                ensureVoiceDevice(player)
                 player
             }.onFailure {
                 Log.w(
@@ -5544,6 +5610,35 @@ internal object QqBridge {
         val context = appContext() ?: hostContext() ?: return@runCatching null
         context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
     }.getOrNull()
+
+    /**
+     * 确保播放器内部的设备 helper（类型 `qqaudio.audioplayer.e`）已创建。
+     *
+     * 背景：`CommonAudioPlayer` 里几乎所有播放方法都会先调 helper 的 `g()`（准备音频设备），
+     * helper 为 null 就直接 NPE —— 9.2.55 删掉了原来的 `L()` 初始化入口，必须换个方法补建。
+     * 做法：依次试几个无参 void 方法（可能就是重命名后的初始化），每次试完检查字段，建起来就停。
+     */
+    private fun ensureVoiceDevice(player: Any) {
+        if (timVoiceDeviceHelper(player) != null) return
+        val tried = ArrayList<String>(6)
+        for (name in listOf("I", "H", "f", "i", "s", "E")) {
+            val method = player.javaClass.methods.firstOrNull {
+                it.name == name && it.parameterCount == 0 &&
+                    (it.returnType == Void.TYPE || it.returnType == Boolean::class.javaPrimitiveType)
+            } ?: continue
+            tried.add(name)
+            runCatching { method.invoke(player) }
+                .onFailure {
+                    val cause = (it as? java.lang.reflect.InvocationTargetException)?.targetException ?: it
+                    Log.w(TAG, "voiceDevice: $name threw ${cause.javaClass.simpleName} ${cause.message}")
+                }
+            if (timVoiceDeviceHelper(player) != null) {
+                Log.i(TAG, "voiceDevice: helper ready via $name()")
+                return
+            }
+        }
+        Log.w(TAG, "voiceDevice: helper still null after $tried")
+    }
 
     /** QQ 播放器内部设备 helper（CommonAudioPlayer.y，类型 qqaudio.audioplayer.e）。 */
     private fun timVoiceDeviceHelper(player: Any?): Any? {
@@ -5654,7 +5749,7 @@ internal object QqBridge {
     /**
      * 用 QQ 原生播放器播放语音文件（silk/amr 由 QQAudioUtils.f 检测文件头自动选择 SilkPlayer/AmrPlayer）。
      * 先停掉当前播放；[offsetMs] 为起点偏移；阻塞，需在 IO 线程调用。
-     * @return 是否成功开始播放（AudioPlayerBase.A(String,int) 返回 true）。
+     * @return 是否成功开始播放（QQ 9.2.55 起为 `z(String,int)`，见 [invokePlay]）。
      */
     fun playVoice(path: String, offsetMs: Int = 0): Boolean {
         if (!isHost) return false
@@ -5673,14 +5768,12 @@ internal object QqBridge {
                 it.name == "F" && it.parameterCount == 1 &&
                     it.parameterTypes[0] == Float::class.javaPrimitiveType
             }?.invoke(player, 1.0f)
-            val method = player.javaClass.methods.firstOrNull {
-                it.name == "A" && it.parameterCount == 2 &&
-                    it.parameterTypes[0] == String::class.java
-            } ?: run {
-                Log.w(TAG, "voicePlay: play method A(String,int) not found")
+            val (started, picked) = invokePlay(player, path, offsetMs)
+            var ok = started
+            if (!ok) {
+                Log.w(TAG, "voicePlay: all play candidates returned false (picked=$picked)")
                 return false
             }
-            val ok = method.invoke(player, path, offsetMs.coerceAtLeast(0)) as? Boolean ?: false
             if (ok) {
                 voicePlayingFlag = true
                 lastVoicePath = path
@@ -5690,7 +5783,7 @@ internal object QqBridge {
                 voicePausedPath = null
                 lastVoiceDurationMs = 0
             }
-            Log.i(TAG, "voicePlay: path=${path.take(120)} offsetMs=$offsetMs ok=$ok")
+            Log.i(TAG, "voicePlay: path=${path.take(120)} offsetMs=$offsetMs ok=$ok via=$picked")
             if (ok) {
                 // QQ 播放器启动时会自行 setMode/setSpeakerphoneOn，150ms 后再确保一次。
                 mainHandler.postDelayed({ applyVoiceRoute("afterStart") }, 150L)
@@ -5861,19 +5954,15 @@ internal object QqBridge {
         if (voiceDecoderCall(voiceDecoder(), "start")) {
             ok = true
         } else if (path != null) {
-            // 2) 兜底：F(1.0f) + A(path, position) 重播。
+            // 2) 兜底：F(1.0f) + z(path, position) 从暂停点重播。
             ok = runCatching {
                 player.javaClass.methods.firstOrNull {
                     it.name == "F" && it.parameterCount == 1 &&
                         it.parameterTypes[0] == Float::class.javaPrimitiveType
                 }?.invoke(player, 1.0f)
-                val method = player.javaClass.methods.firstOrNull {
-                    it.name == "A" && it.parameterCount == 2 &&
-                        it.parameterTypes[0] == String::class.java
-                } ?: return@runCatching false
-                method.invoke(player, path, positionMs) as? Boolean ?: false
+                invokePlay(player, path, positionMs).first
             }.getOrElse { t ->
-                Log.w(TAG, "voiceResume A() failed: ${t.javaClass.simpleName} ${t.message}")
+                Log.w(TAG, "voiceResume play failed: ${t.javaClass.simpleName} ${t.message}")
                 false
             }
         }
@@ -5913,14 +6002,7 @@ internal object QqBridge {
                 it.name == "F" && it.parameterCount == 1 &&
                     it.parameterTypes[0] == Float::class.javaPrimitiveType
             }?.invoke(player, 1.0f)
-            val method = player.javaClass.methods.firstOrNull {
-                it.name == "A" && it.parameterCount == 2 &&
-                    it.parameterTypes[0] == String::class.java
-            } ?: run {
-                Log.w(TAG, "voiceSeek: play method A(String,int) not found")
-                return false
-            }
-            val ok = method.invoke(player, path, offset) as? Boolean ?: false
+            val ok = invokePlay(player, path, offset).first
             if (ok) {
                 voicePlayingFlag = true
                 voicePausedFlag = false
