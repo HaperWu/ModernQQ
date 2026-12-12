@@ -1,3 +1,24 @@
+### 19:30 视频页全屏切换改成图标（两套 UI 共用一份自绘 ImageVector）
+
+**起因**：Miuix 图标集（`top.yukonga.miuix.kmp.icon.extended`，实测 156 个）**没有** `Fullscreen` /
+`FullscreenExit`，所以 Miuix 侧早先只能退化成文字按钮「全屏 / 退出全屏」，和 Material 侧的图标按钮不一致。
+
+**实现**：新增 `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/VideoIcons.kt`，
+用 `ImageVector.Builder` + Material Icons 的公开路径数据自建 `FullscreenIcon` / `FullscreenExitIcon`
+（24dp 视口，四个角块；`fill` 只是占位，颜色交给 `Icon` 的 `tint`）。
+- Material（`ChatVideoMaterial.kt`）：`Icons.Filled.Fullscreen/FullscreenExit` → 共享图标，顺手删掉两个 icons import。
+- Miuix（`ChatVideoMiuix.kt`）：`TextButton(text = 全屏/退出全屏)` → `IconButton(40.dp, backgroundColor = White 0.12f, cornerRadius 20.dp)`
+  + `MiuixIcon(tint = White, 22.dp)`；`TextButton` import 随之删除，类注释同步改。
+- 文案 `chat_video_fullscreen` / `chat_video_exit_fullscreen` 保留，用作 `contentDescription`（无障碍不退化）。
+
+**真机验证**（群 `tim_2_1136847965` 的视频消息）：
+- Material：未全屏时图标是「四角朝外」，点一下进入全屏（顶栏消失）后变成「四角朝内」；
+- Miuix：同一位置的圆底图标按钮（不再是文字），点击同样在「朝外/朝内」间切换；
+- 两轮 `FATAL EXCEPTION` = 0。
+
+**已知边界**：图标是自绘矢量（路径取自 Material Icons 的公开数据），不是 Miuix 官方图标；
+若后续 Miuix 补了 `Fullscreen`，可以直接换成官方图标（只改 `VideoIcons.kt` 的用法处）。
+
 ### 19:22 名片卡片重做：头像 + 姓名 + 副标题，点击进自家资料页
 
 **起因**：名片（推荐联系人）以前和普通分享卡片共用 `ArkCardBubbleMaterial/Miuix`，

@@ -311,3 +311,8 @@
 - 已做：名片 Ark（`jumpUrl` 含 `show_pslcard`）单独渲染成头像+姓名+副标题卡片（两套 UI），
   点击用 uin 打开自家「用户资料」页；失败 Toast「打不开这个名片的资料页」。
 - 未做：别人发来的名片未实测；`uidByUin` 失败时资料页只能显示加载失败（没有宿主原生资料页兜底）。
+
+## 视频页
+
+- 已做：全屏切换改用自绘图标（`ui/screen/chat/VideoIcons.kt`，Material/Miuix 共用），Miuix 不再用文字按钮。
+- 未做：Miuix 若日后提供官方 `Fullscreen` 图标，可替换自绘版本。
