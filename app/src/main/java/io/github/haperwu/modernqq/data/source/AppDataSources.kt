@@ -324,6 +324,12 @@ interface ContactSource {
      * 返回 [UserProfile]（好友关系、群角色、群成员信息）；失败返回 null。阻塞，需在 IO 线程调用。
      */
     fun loadUserProfile(chatId: String, uid: String, uin: String): UserProfile? = null
+
+    /**
+     * 按 QQ 号取头像本地路径（名片卡片显示头像用，可能顺手触发一次下载）。
+     * 取不到返回 null。阻塞，需在 IO 线程调用。
+     */
+    fun avatarPathForUin(uin: String): String? = null
 }
 
 /** 好友/会话管理 + 群资料编辑数据源（失败返回 false/null，不抛出）。 */

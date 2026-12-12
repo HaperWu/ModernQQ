@@ -86,6 +86,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -2530,6 +2531,101 @@ private fun LocationCardBubbleMaterial(message: ChatMessage) {
 }
 
 /**
+ * 「推荐联系人 / 名片」气泡（M3E）。
+ *
+ * 结构：圆形头像 + 姓名（一行省略）+ 副标题（名片标签或「个人名片」）+ 右侧箭头。
+ * 点击优先进我们自己的资料页（只有 uin 也能查，`loadUserProfile` 内部会 uidByUin）；
+ * uin 解析不出来时退回 arkJumpUrl，再不行给明确 Toast。
+ */
+@Composable
+private fun ContactCardBubbleMaterial(
+    message: ChatMessage,
+    container: Color,
+    content: Color,
+    position: ChatBubblePosition,
+) {
+    val context = LocalContext.current
+    val navigator = LocalNavigator.current
+    val uin = message.contactCardUin
+    val fallbackName = stringResource(R.string.chat_contact_card_subtitle)
+    val name = message.arkTitle.ifBlank { message.arkSource }.ifBlank {
+        if (uin != 0L) uin.toString() else fallbackName
+    }
+    val subtitle = message.arkTag.ifBlank { fallbackName }
+    val failedText = stringResource(R.string.chat_contact_card_open_failed)
+    var avatarPath by remember(message.arkJumpUrl, uin) { mutableStateOf<String?>(null) }
+    LaunchedEffect(uin, name) {
+        if (uin == 0L) return@LaunchedEffect
+        avatarPath = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                AppDataSources.contactSource?.avatarPathForUin(uin.toString())
+            }.getOrNull()
+        }
+    }
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 260.dp)
+            .clickable {
+                when {
+                    uin != 0L -> navigator.push(
+                        Route.ContactDetail(
+                            contactId = "",
+                            chatId = message.chatId,
+                            uid = "",
+                            uin = uin.toString(),
+                        ),
+                    )
+                    message.arkJumpUrl.isNotBlank() ->
+                        io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, message.arkJumpUrl)
+                    else -> android.widget.Toast
+                        .makeText(context, failedText, android.widget.Toast.LENGTH_SHORT)
+                        .show()
+                }
+            },
+        shape = RoundedCornerShape(16.dp),
+        color = container,
+        contentColor = content,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChatAvatar(
+                name = name,
+                seed = (uin xor (uin ushr 32)).toInt() and 0x7fffffff,
+                size = 44.dp,
+                avatarPath = avatarPath,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = content.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = content.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
  * ARK 卡片气泡（小程序 / 结构化消息 / 分享卡片）：
  * 预览图 + 来源/标签行 + 标题 + 描述 + 页脚（prompt + 箭头）；点击跳转 arkJumpUrl。
  * 所有 ARK 字段都为空时退回普通文本气泡。
@@ -2546,6 +2642,12 @@ private fun ArkCardBubbleMaterial(
     val context = LocalContext.current
     if (message.arkApp == "com.tencent.map") {
         LocationCardBubbleMaterial(message)
+        return
+    }
+    // 「推荐联系人 / 名片」：QQ 的名片是 structmsg Ark，单独画成头像+姓名+副标题的卡片，
+    // 点击进我们自己的资料页（而不是把 mqqapi:// 交给宿主 JumpActivity）。
+    if (message.isContactCard) {
+        ContactCardBubbleMaterial(message, container, content, position)
         return
     }
     val hasCardContent = message.arkSource.isNotBlank() ||

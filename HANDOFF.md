@@ -1,3 +1,45 @@
+### 19:22 名片卡片重做：头像 + 姓名 + 副标题，点击进自家资料页
+
+**起因**：名片（推荐联系人）以前和普通分享卡片共用 `ArkCardBubbleMaterial/Miuix`，
+显示成「来源=分享 / 标签=推荐联系人 / 标题=名字 / 页脚=prompt」的通用 Ark 样式，
+点击只会把 `mqqapi://card/show_pslcard?...` 丢给宿主 `JumpActivity`，体验和 QQ 差很远。
+
+**模型**（`app/src/main/java/io/github/haperwu/modernqq/data/model/Message.kt`）：
+- 两个**计算属性**（历史消息零迁移）：
+  - `val isContactCard get() = arkJumpUrl.contains("show_pslcard", ignoreCase = true)`；
+  - `val contactCardUin: Long` —— 从 `arkJumpUrl` 的 `uin=` 参数解析，解析不出为 0。
+- 名片只带 uin 不带 uid，但 `loadUserProfile(chatId, uid, uin)` 内部会 `uidByUin`，所以 uin 足够开资料页。
+
+**桥接**（`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`）：
+- 新增 `fun avatarPathForUin(uin: String): String?`：`uidByUin` → 复用私有 `userAvatarPath(uid, uin)`
+  （Kernel 头像 → legacy proavatar → hash 目录 → CDN 缓存，取不到会顺手发起一次下载）。
+- `data/source/AppDataSources.kt` 的 `ContactSource` 加默认方法 `avatarPathForUin(uin: String): String? = null`，
+  `QqContactSource` 转发到桥接。
+
+**界面**（两套同步）：
+- Material：`ChatDetailMaterial.kt` 的 `ArkCardBubbleMaterial` 在 `com.tencent.map` 分支后加
+  `if (message.isContactCard) { ContactCardBubbleMaterial(...); return }`；
+  新 composable = `Surface(shape 16dp, color = 气泡色)` + `ChatAvatar(44dp, avatarPath)` +
+  姓名（`titleSmall`，单行省略）+ 副标题（`arkTag` 或「个人名片」，`labelSmall`）+ 右侧箭头
+  （`Icons.AutoMirrored.Filled.KeyboardArrowRight`，本文件没有 `Icons.Rounded.*` 的既有用法）。
+- Miuix：`ChatDetailMiuix.kt` 同结构，用 `Box(clip RoundedCornerShape(16.dp), background(container))` +
+  `MiuixTheme.textStyles.title4 / footnote2` + `MiuixIcons.ChevronForward`。
+- 点击：`uin != 0` → `navigator.push(Route.ContactDetail(contactId = "", chatId = message.chatId, uid = "", uin = uin))`；
+  否则退回 `arkJumpUrl`（`ExternalLink.open`）；都没有就 Toast 新文案
+  `chat_contact_card_open_failed`「打不开这个名片的资料页」。副标题兜底文案 `chat_contact_card_subtitle`「个人名片」。
+
+**真机验证**（群 `tim_2_1136847965`，自己给自己发一张 HaHa 的名片）：
+- 发送日志 `sendContactCard: chat=… uid=u_nG02j6ZjCZtlOdY-PlKJGQ uin=2909828061 name=HaHa`；
+- Miuix 模式：气泡是圆角卡片，头像为 HaHa 真实头像，副标题「推荐联系人」，右侧箭头；
+- 点卡片 → 进「用户资料」页，头像/昵称 HaHa/QQ 号 2909828061/签名都在，
+  日志 `userProfile: chat=… uid=… uin=2909828061 isFriend=true kernelBuddy=true name=HaHa avatar=true`；
+- 切到 Material 再发/再点：卡片与资料页同样正常；两轮 `FATAL EXCEPTION` = 0。
+
+**已知边界**：
+- 只验证了「自己发出的名片」；别人发来的名片 Ark 结构一致（同一 `jumpUrl` 形态），但**未实测**。
+- 名片没有 uid，若 `uidByUin` 查不到（非好友且无缓存），资料页会走 `loadFailed` 分支显示加载失败。
+- 头像取不到时 `ChatAvatar` 的「首字渐变」兜底仍在（不会出现空白圆圈）。
+
 ### 19:10 系统消息（灰条）解析扩展 + 原文可展开
 
 **起因**：灰条原来只覆盖 JSON / XML / 撤回 / 好友 / 群 / 本地 / feedMsg / fileReceipt 几类，

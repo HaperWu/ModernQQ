@@ -201,7 +201,33 @@ data class ChatMessage(
     val redPacketStateText: String = "",
     /** 内核 msgId（图片查看器取原图、按 msgId 回查等用；示例数据为 0）。 */
     val msgId: Long = 0L,
-)
+) {
+
+    /**
+     * 是否是「推荐联系人 / 名片」Ark 卡片。
+     *
+     * QQ 的名片卡片是普通 Ark（`com.tencent.structmsg` / view=news），唯一稳定的判别特征是
+     * 跳转地址 `mqqapi://card/show_pslcard?...&uin=<QQ号>&card_type=person`。
+     * 这里用计算属性，历史消息无需迁移。
+     */
+    val isContactCard: Boolean
+        get() = arkJumpUrl.contains("show_pslcard", ignoreCase = true)
+
+    /**
+     * 名片指向的 QQ 号（从 [arkJumpUrl] 的 `uin` 参数取）；解析不出来时为 0。
+     *
+     * 名片只带 uin，不带 uid —— 资料页可以只用 uin 打开（`loadUserProfile` 内部会 uidByUin）。
+     */
+    val contactCardUin: Long
+        get() {
+            if (!isContactCard) return 0L
+            val raw = arkJumpUrl
+                .substringAfter("uin=", "")
+                .substringBefore('&')
+                .filter { it.isDigit() }
+            return raw.toLongOrNull() ?: 0L
+        }
+}
 
 /** 聊天信息页的成员项。 */
 @Immutable

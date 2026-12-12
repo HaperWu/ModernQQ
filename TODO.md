@@ -305,3 +305,9 @@
   每条灰条都带 `systemRaw` 快照，点胶囊可看原文（两套 UI）。
 - 未做：`aioOpGrayTipElement.operateType` 各取值的文案（语义无公开定义）；
   `systemUnknown` 兜底分支无真实数据验证。
+
+## 名片卡片
+
+- 已做：名片 Ark（`jumpUrl` 含 `show_pslcard`）单独渲染成头像+姓名+副标题卡片（两套 UI），
+  点击用 uin 打开自家「用户资料」页；失败 Toast「打不开这个名片的资料页」。
+- 未做：别人发来的名片未实测；`uidByUin` 失败时资料页只能显示加载失败（没有宿主原生资料页兜底）。
