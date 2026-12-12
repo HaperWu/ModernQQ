@@ -18062,6 +18062,82 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 改自己的昵称（QQ Kernel `ProfileService.setSelfNick`）。
+     *
+     * 走内核而不是旧版 `ProfileManager`：后者 9.2.55 上已失效（见 DECISIONS 里的资料编辑记录）。
+     * 回调 `IOperateCallback.onResult(code, msg)`，code=0 为成功。
+     */
+    fun setSelfNick(nickname: String): Boolean {
+        if (!isHost) return false
+        val name = nickname.trim()
+        if (name.isEmpty()) return false
+        if (!ensureServices()) return false
+        val svc = profileService ?: return false
+        return runCatching {
+            val cl = hostClassLoader() ?: return false
+            val callbackClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback",
+                false,
+                cl,
+            )
+            @Suppress("UNCHECKED_CAST")
+            val callback = java.lang.reflect.Proxy.newProxyInstance(
+                cl,
+                arrayOf(callbackClass),
+            ) { _, method, args ->
+                if (method.name == "onResult") {
+                    val code = (args?.getOrNull(0) as? Int) ?: -1
+                    val msg = args?.getOrNull(1)?.toString().orEmpty()
+                    Log.i(TAG, "setSelfNick: onResult code=$code msg=$msg")
+                }
+                null
+            }
+            svc.javaClass
+                .getMethod("setSelfNick", String::class.java, callbackClass)
+                .invoke(svc, name, callback)
+            Log.i(TAG, "setSelfNick: invoked name=$name")
+            true
+        }.getOrElse { t ->
+            Log.w(TAG, "setSelfNick failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    /**
+     * 通过 `IProfileProtocolService.setProfileDetail(Bundle)` 提交资料字段。
+     *
+     * 键名与取值来自 QQ 自己调用点（`classes28.dex` 里同名调用前可见 `birthday`/`age`/
+     * `key_constellation` 这类整数键）。昵称/签名/性别用的是字符串键：
+     * `nickname` / `signature` / `sex`（`sex` 取 0 未知、1 男、2 女）。
+     * 该接口在部分版本上会静默丢弃未知键，所以**调用返回成功不等于服务端已更新**，
+     * 调用方仍需以回读资料页为准。
+     */
+    fun updateProfileDetail(entries: Map<String, Any>): Boolean {
+        if (!isHost) return false
+        if (entries.isEmpty()) return false
+        return runCatching {
+            val (api, protoClass) = qrouteApiClass(
+                "com.tencent.mobileqq.profilecard.api.IProfileProtocolService",
+            ) ?: return false
+            val bundle = android.os.Bundle()
+            entries.forEach { (key, value) ->
+                when (value) {
+                    is Int -> bundle.putInt(key, value)
+                    is Boolean -> bundle.putBoolean(key, value)
+                    else -> bundle.putString(key, value.toString())
+                }
+            }
+            protoClass.getMethod("setProfileDetail", android.os.Bundle::class.java)
+                .invoke(api, bundle)
+            Log.i(TAG, "updateProfileDetail: invoked keys=${entries.keys}")
+            true
+        }.getOrElse { t ->
+            Log.w(TAG, "updateProfileDetail failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
     fun setSelfAvatar(path: String): Boolean {
         Log.i(TAG, "setAvatar: host upload unavailable, skip path=$path")
         return false
@@ -24631,6 +24707,17 @@ internal object QqBridge {
 /** 宿主侧的「换头像」上传实现。 */
 internal class QqSelfAvatarSource : io.github.haperwu.modernqq.data.source.SelfAvatarSource {
     override fun setSelfAvatar(path: String): Boolean = QqBridge.setSelfAvatar(path)
+}
+
+/** 宿主侧「自己的资料写回」实现。 */
+internal class QqSelfProfileSource : io.github.haperwu.modernqq.data.source.SelfProfileSource {
+    override fun setSelfNickname(nickname: String): Boolean = QqBridge.setSelfNick(nickname)
+
+    override fun setSelfSignature(signature: String): Boolean =
+        QqBridge.updateProfileDetail(mapOf("signature" to signature))
+
+    override fun setSelfGender(gender: Int): Boolean =
+        QqBridge.updateProfileDetail(mapOf("sex" to gender))
 }
 
 /** 宿主侧「跳原生页面」实现（编辑资料 / 钱包）。 */

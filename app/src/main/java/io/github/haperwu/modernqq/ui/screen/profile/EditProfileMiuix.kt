@@ -85,6 +85,10 @@ internal fun EditProfileMiuix(onBack: () -> Unit) {
     val profile = ChatRepository.profile
     val comingSoon = stringResource(R.string.feature_coming_soon)
     val savedMessage = stringResource(R.string.edit_profile_saved)
+    val genderLabel = stringResource(R.string.edit_profile_gender)
+    val failedFormat = stringResource(R.string.edit_profile_save_failed)
+    val nicknameLabel = stringResource(R.string.edit_profile_nickname)
+    val signatureLabel = stringResource(R.string.edit_profile_signature)
     val doneLabel = stringResource(R.string.done)
     val genderItems = listOf(
         stringResource(R.string.gender_male),
@@ -156,8 +160,21 @@ internal fun EditProfileMiuix(onBack: () -> Unit) {
                         TextButton(
                             text = doneLabel,
                             onClick = {
-                                Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
-                                onBack()
+                                if (saveSelfProfile(
+                                        context = context,
+                                        profile = profile,
+                                        nickname = nickname,
+                                        signature = signature,
+                                        genderIndex = genderIndex,
+                                        nicknameLabel = nicknameLabel,
+                                        signatureLabel = signatureLabel,
+                                        genderLabel = genderLabel,
+                                        savedMessage = savedMessage,
+                                        failedFormat = failedFormat,
+                                    )
+                                ) {
+                                    onBack()
+                                }
                             },
                         )
                     },

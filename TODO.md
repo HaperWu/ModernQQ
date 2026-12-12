@@ -366,3 +366,10 @@
   宿主里「编辑资料」进的是 QQ 原生页，改的是账号真数据，本地字段只是兜底页在用。
 - 未做/待查：`ProfileMaterial`/`ProfileMiuix` 里那个 `LaunchedEffect(Unit) { refreshSelfProfile() }` 没打出日志，
   需要确认页面是否走了别的渲染分支；确认后再算「保存后刷新资料页」完成。
+
+## 编辑资料写回
+
+- 已做：`SelfProfileSource` + `QqBridge.setSelfNick`（内核）/ `updateProfileDetail`（IProfileProtocolService），
+  两套 UI 的「完成」改成只提交改动字段、失败保留草稿并提示失败字段。
+- 卡点：宿主里「编辑资料」进的是 QQ 原生页，我们的编辑页在宿主不可达 —— 入口方案待定（改默认入口 / 加次级入口）。
+- 待核实：`setProfileDetail` 的 `signature` / `sex` 键名与取值（调用点里只确认过 `birthday`/`age`/`key_constellation`）。

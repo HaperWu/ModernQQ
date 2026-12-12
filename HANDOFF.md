@@ -1,3 +1,33 @@
+### 03:05 编辑资料写回：昵称走内核、签名/性别走 IProfileProtocolService（入口待定）
+
+**做了什么**
+- `data/source/AppDataSources.kt`：新增 `interface SelfProfileSource { setSelfNickname / setSelfSignature / setSelfGender }`，
+  `object AppDataSources` 加 `var selfProfileSource: SelfProfileSource? = null`。
+- `xposed/QqBridge.kt`：
+  - `fun setSelfNick(nickname: String): Boolean` —— `ensureServices()` 取 `profileService`，
+    反射 `setSelfNick(String, IOperateCallback)`（内核 `com.tencent.qqnt.kernel.api.impl.ProfileService` 里确有这个方法），
+    用 `Proxy` 实现 `IOperateCallback` 打 `setSelfNick: onResult code=… msg=…`。
+  - `fun updateProfileDetail(entries: Map<String, Any>): Boolean` ——
+    `qrouteApiClass("com.tencent.mobileqq.profilecard.api.IProfileProtocolService")` 后调 `setProfileDetail(Bundle)`；
+    键值按 `Int/Boolean/String` 塞 Bundle。
+  - `internal class QqSelfProfileSource` 把三个 setter 接到上面两个方法；`UiHost` 里注册。
+- 两套编辑页（`EditProfileMaterial.kt` / `EditProfileMiuix.kt`）的「完成」按钮改调 `saveSelfProfile(...)`（Material 文件里 `internal`）：
+  只提交**改动过的**字段；任一失败 → Toast `edit_profile_save_failed`「保存失败：%1$s（草稿已保留）」并**留在页面**（不 `onBack()`、不动输入框）；
+  全部成功才提示 `edit_profile_saved` 并返回；独立 App（`selfProfileSource == null`）维持旧行为。
+- 新增文案 `edit_profile_save_failed`（`strings_profile_pages.xml`）。
+
+**验证到哪一步**
+- `./gradlew :app:compileDebugKotlin` / `:app:assembleRelease` 通过，`adb install -r` → `Success`，冷启 `FATAL EXCEPTION` = 0。
+- **宿主里点不到我们这套 UI**：`我的 → 编辑资料` 打开的是 QQ 原生页（`FriendProfileMoreInfoActivity`，
+  日志 `topResumedActivity=com.tencent.mobileqq/.activity.FriendProfileMoreInfoActivity`），
+  所以新增的写回逻辑目前只有独立 App（source=null，走旧行为）和「原生打不开」的兜底路径能遇到。
+
+**待定（需要拍板）**
+1. 把「我的 → 编辑资料」改成进我们自己的页面（页内再放一行「用 QQ 原生资料页编辑」）；
+2. 或者保留原生页为默认入口，另加一个入口（长按 / 次级菜单）进我们的编辑页；
+3. `setProfileDetail` 的 `signature` / `sex` 键名与取值来自推测（`IProfileProtocolService` 的调用点里只确认到
+   `birthday` / `age` / `key_constellation` 这类整数键），需要真机回读校验才能算数。
+
 ### 02:47 编辑资料：生日 / 地区接本地选择器 + 回到「我的」页重拉资料
 
 **需求**（`User said (m22047): "编辑资料生日/地区：接原生编辑或本地选择器，保存后刷新资料页。"`）

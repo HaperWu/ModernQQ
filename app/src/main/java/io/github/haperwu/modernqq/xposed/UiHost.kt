@@ -207,6 +207,7 @@ internal object UiHost {
         io.github.haperwu.modernqq.data.source.AppDataSources.emojiSource = QqEmojiSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.myFilesSource = QqMyFilesSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.selfAvatarSource = QqSelfAvatarSource()
+        io.github.haperwu.modernqq.data.source.AppDataSources.selfProfileSource = QqSelfProfileSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource = QqHostPageSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.chatSettingSource = QqChatSettingSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.addFriendSource = QqAddFriendSource()

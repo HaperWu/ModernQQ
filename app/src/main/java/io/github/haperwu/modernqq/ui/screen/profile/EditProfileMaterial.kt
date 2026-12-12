@@ -76,6 +76,8 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
     val doneLabel = stringResource(R.string.done)
     val nicknameLabel = stringResource(R.string.edit_profile_nickname)
     val signatureLabel = stringResource(R.string.edit_profile_signature)
+    val genderLabel = stringResource(R.string.edit_profile_gender)
+    val failedFormat = stringResource(R.string.edit_profile_save_failed)
     val genderItems = listOf(
         stringResource(R.string.gender_male),
         stringResource(R.string.gender_female),
@@ -136,8 +138,21 @@ internal fun EditProfileMaterial(onBack: () -> Unit) {
                 actions = {
                     TextButton(
                         onClick = {
-                            Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
-                            onBack()
+                            if (saveSelfProfile(
+                                    context = context,
+                                    profile = profile,
+                                    nickname = nickname,
+                                    signature = signature,
+                                    genderIndex = genderIndex,
+                                    nicknameLabel = nicknameLabel,
+                                    signatureLabel = signatureLabel,
+                                    genderLabel = genderLabel,
+                                    savedMessage = savedMessage,
+                                    failedFormat = failedFormat,
+                                )
+                            ) {
+                                onBack()
+                            }
                         },
                     ) {
                         Text(doneLabel)
@@ -302,4 +317,53 @@ private fun EditProfileInfoRowMaterial(
             }
         },
     )
+}
+
+/**
+ * 「完成」按钮的保存逻辑：只在字段真的改了时才打宿主接口。
+ *
+ * 失败时**不**离开页面、也不回滚输入框 —— 用户可能已经敲了半天签名，
+ * 一次网络抖动就清空是最糟的体验；所以这里只弹一条说明哪些字段没保存。
+ *
+ * 独立 App（`selfProfileSource == null`）沿用旧行为：直接提示并返回。
+ */
+internal fun saveSelfProfile(
+    context: android.content.Context,
+    profile: io.github.haperwu.modernqq.data.model.UserProfile,
+    nickname: String,
+    signature: String,
+    genderIndex: Int,
+    nicknameLabel: String,
+    signatureLabel: String,
+    genderLabel: String,
+    savedMessage: String,
+    failedFormat: String,
+): Boolean {
+    val source = io.github.haperwu.modernqq.data.source.AppDataSources.selfProfileSource
+    if (source == null) {
+        Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
+        return true
+    }
+    val failed = mutableListOf<String>()
+    if (nickname != profile.name && !source.setSelfNickname(nickname)) {
+        failed += nicknameLabel
+    }
+    if (signature != profile.signature && !source.setSelfSignature(signature)) {
+        failed += signatureLabel
+    }
+    // genderItems = [男, 女, 保密]：0→1 男、1→2 女、2（保密）不发请求。
+    if (genderIndex != 2) {
+        val gender = if (genderIndex == 0) 1 else 2
+        if (!source.setSelfGender(gender)) failed += genderLabel
+    }
+    if (failed.isEmpty()) {
+        Toast.makeText(context, savedMessage, Toast.LENGTH_SHORT).show()
+        return true
+    }
+    Toast.makeText(
+        context,
+        failedFormat.format(failed.joinToString("、")),
+        Toast.LENGTH_LONG,
+    ).show()
+    return false
 }

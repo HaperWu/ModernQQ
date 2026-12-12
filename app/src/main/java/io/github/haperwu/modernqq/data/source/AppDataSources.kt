@@ -379,6 +379,18 @@ interface SelfAvatarSource {
 
 }
 
+/** 自己的资料写回（编辑资料页「完成」时调用）。返回 true = 宿主已受理。 */
+interface SelfProfileSource {
+    /** 改昵称（内核 `ProfileService.setSelfNick`）。 */
+    fun setSelfNickname(nickname: String): Boolean = false
+
+    /** 改个性签名（`IProfileProtocolService.setProfileDetail`，键 `signature`）。 */
+    fun setSelfSignature(signature: String): Boolean = false
+
+    /** 改性别：0 未知 / 1 男 / 2 女（同上接口，键 `sex`）。 */
+    fun setSelfGender(gender: Int): Boolean = false
+}
+
 /** 「跳宿主原生页面」：这些页面 QQ 自己就有，直接打开比我们重做一遍靠谱。 */
 interface HostPageSource {
     /** 宿主原生「编辑资料」页（`FriendProfileMoreInfoActivity`）。@return true = 已拉起。 */
@@ -647,6 +659,9 @@ object AppDataSources {
     /** 「换头像」上传数据源；null = 独立 App 形态，只做本机生效。 */
     @Volatile
     var selfAvatarSource: SelfAvatarSource? = null
+
+    /** 自己的资料写回（昵称 / 签名 / 性别）；独立 App 为 null。 */
+    var selfProfileSource: SelfProfileSource? = null
 
     /** 跳宿主原生页面（编辑资料 / 钱包）的数据源；null = 独立 App 形态，走我们自己的页面。 */
     @Volatile
