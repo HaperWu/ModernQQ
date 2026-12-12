@@ -6517,28 +6517,27 @@ internal object QqBridge {
         val app = appRuntime ?: appRuntime() ?: return false
         val context: Context = lastResumedActivity.get() ?: appContext() ?: return false
         return runCatching {
-            val fileElement = fileElementOfRecord(record, elementId) ?: return false
+            // QQ 气泡点击走的就是 FileMsgItem(MsgRecord) + enterFileBrowser(AppRuntime, Context, AIOMsgItem)：
+            // 这条是「流式预览」，zip 能直接列出目录；enterOnlineFileBrowser 则是「在线文件」变体（会要求转离线）。
+            val itemCls = Class.forName("com.tencent.mobileqq.aio.msg.FileMsgItem", false, cl)
+            val item = itemCls.getConstructor(record.javaClass).newInstance(record)
             val apiCls = Class.forName(
                 "com.tencent.qqnt.aio.adapter.api.IRichMediaBrowserApi", false, cl,
             )
             val qroute = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
             val api = qroute.getMethod("api", Class::class.java).invoke(null, apiCls) ?: return false
             val method = apiCls.getMethod(
-                "enterOnlineFileBrowser",
+                "enterFileBrowser",
                 Class.forName("mqq.app.AppRuntime", false, cl),
                 Context::class.java,
-                record.javaClass,
-                fileElement.javaClass,
+                Class.forName("com.tencent.mobileqq.aio.msg.AIOMsgItem", false, cl),
             )
             method.isAccessible = true
-            method.invoke(api, app, context, record, fileElement)
-            Log.i(TAG, "filePreview: enterOnlineFileBrowser elem=$elementId msg=$msgId")
+            method.invoke(api, app, context, item)
+            Log.i(TAG, "filePreview: enterFileBrowser elem=$elementId msg=$msgId")
             true
         }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "filePreview: failed ${t.javaClass.simpleName} ${t.message}",
-            )
+            Log.w(TAG, "filePreview: failed ${t.javaClass.simpleName} ${t.message}")
             false
         }
     }
