@@ -1,3 +1,11 @@
+### 17:22 发版 v0.8.1（versionCode 15）
+
+- 内容：宽屏「侧边栏风格」Original / Glass（`NavigationRailGlass` + 设置项）。
+- `app/build.gradle.kts:84-85` → `versionCode = 15` / `versionName = "0.8.1"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=0.8.1` / `versionCode=15`。
+- `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 5s`；产物 4,438,037 B，sha256 `db673753f23f2d0071aa9306dac54e1efc4e04e40e6586a957ae6062178f7299`；`aapt2 dump badging` → `versionCode='15' versionName='0.8.1'`。
+- 装机验证：`adb install -r` → `Success`；`dumpsys package io.github.haperwu.modernqq` → `versionCode=15 versionName=0.8.1`；冷启 `ModernQQ: host com.tencent.mobileqq 9.2.55 (12840)`、`loadRecentChats: 11 conversations, avatars=10`，`FATAL EXCEPTION` = 0。
+- 提交 `96a4c23 release: v0.8.1 (versionCode 15)`，tag `15-0.8.1`；两仓库 release 均上传 `ModernQQ-v0.8.1.apk`（4,438,037 B）：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+
 ### 17:10 宽屏补上「侧边栏风格」（Sidebar Style：Original / Glass）
 
 - 需求（`User said (m19537): "宽屏 Sidebar Style 未实现。"`）。此前 `docs/AGENTS-detail.md:230`、`docs/CHANGELOG-legacy.md:900`、`README.md:107`、`TODO.md` 都记着同一个缺口：宽屏只有一种 rail，设置页没有样式行。
