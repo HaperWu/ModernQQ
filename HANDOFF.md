@@ -1,3 +1,29 @@
+### 03:12 单聊举报闭环：不提交，改开对方资料页
+
+**背景**：群聊举报走 `TroopJuBaoUtils.a(activity, 1, uin, true)` → scene 22000，只弹「违规场景」选择页；
+单聊曾试 scene 22001，**实测会直接提交举报**（HANDOFF `### 17:57` 的事故记录），所以单聊必须换路子。
+
+**做法**
+- `QqBridge` 新增两个方法：
+  - `fun openNativeProfileCard(chatId: String): Boolean`（起 `com.tencent.mobileqq.profilecard.activity.FriendProfileCardActivity`，
+    带 `uin` / `uin_type` / `source_id` / `from_source`）；
+  - `fun chatPeerUin(chatId: String): Long`（`chatPeerUins` 优先，退回 `uid → uinForUid`）。
+- `HostPageSource` 增加 `openNativeProfileCard(...)` / `chatPeerUin(...)`，`QqHostPageSource` 转发。
+- 两套 ChatInfo 的 `onReport` 统一：
+  - 群聊 → `openNativeReport(chat.id)`（选择页，不提交），失败 Toast `chat_info_report_open_failed`；
+  - 单聊 → **不调用任何举报接口**，`navigator.push(Route.ContactDetail(chatId, uin = chatPeerUin(chat.id)))` 打开对方资料页，
+    并 Toast `chat_info_report_single_hint`「已打开对方资料；单聊举报请在 QQ 内进行」；拿不到 QQ 号才报失败。
+- 新文案：`chat_info_report_single_hint`、`chat_info_report_open_failed`（旧 `chat_info_report_failed` 保留未用）。
+
+**真机验证**（群 `tim_2_1136847965`、单聊 569146273，Material 模式）
+- 群聊：点「投诉」→ 日志 `openNativeReport: invoked … group=true uin=1136847965 chatType=1` → 弹「违规场景」选择页，未提交；
+- 单聊：点「投诉」→ 打开我们自己的「用户资料」页（Haper / QQ 569146273 / 发消息 / 语音·视频通话），期间**没有任何举报 API 调用**；
+- `FATAL EXCEPTION` = 0。
+
+**为什么没用宿主原生资料页**：`FriendProfileCardActivity` 用 `uin`/`uin_type` 直接起，日志显示已 launch，但 `topResumedActivity`
+仍是 `SplashActivity`、界面停在「聊天信息」——它要 `AllInOne` 之类的内部参数，缺了会自行退出。
+`IProfileCardApi`（`classes10.dex`/`classes11.dex`）里有 `isProfileCardActivity(Context)`，其余方法签名尚未取到，留作后续。
+
 ### 03:05 编辑资料写回：昵称走内核、签名/性别走 IProfileProtocolService（入口待定）
 
 **做了什么**

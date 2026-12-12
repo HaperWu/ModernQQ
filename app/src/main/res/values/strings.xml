@@ -524,4 +524,7 @@
     <string name="profile_native_ui_summary">切换到 QQ 原始界面</string>
     <string name="native_ui_return_button">返回 ModernQQ</string>
     <string name="native_ui_unavailable">仅 LSPosed 宿主模式可用</string>
+    <!-- 单聊举报：不直接提交，转到对方资料页由 QQ 自己的举报入口发起 -->
+    <string name="chat_info_report_single_hint">已打开对方资料；单聊举报请在 QQ 内进行</string>
+    <string name="chat_info_report_open_failed">打不开举报入口，请稍后重试</string>
 </resources>

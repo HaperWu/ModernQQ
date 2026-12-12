@@ -135,14 +135,39 @@ internal fun ChatInfoMiuix(
             Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
         }
     }
-    // 举报走宿主原生链路（IDTAPI.jumpReport）；宿主不可用或链路失败时给明确文案。
-    val reportFailedMessage = stringResource(R.string.chat_info_report_failed)
-    val onReport: () -> Unit = remember(context, chat.id) {
+    val navigator = LocalNavigator.current
+    // 举报：
+    // - 群聊走宿主原生链路（`TroopJuBaoUtils`，scene=22000，只弹「违规场景」选择页，不提交）；
+    // - 单聊没有等价的安全入口（scene=22001 会**直接提交**），所以改成打开对方资料页，
+    //   由 QQ 自己的举报入口发起，我们全程不调用任何举报接口。
+    val reportSingleHint = stringResource(R.string.chat_info_report_single_hint)
+    val reportFailedMessage = stringResource(R.string.chat_info_report_open_failed)
+    val isGroupChat = chat.id.startsWith("tim_2_") || chat.id.startsWith("tim_3_")
+    val onReport: () -> Unit = remember(context, chat.id, isGroupChat) {
         {
-            val opened = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
-                ?.openNativeReport(chat.id) == true
-            if (!opened) {
-                Toast.makeText(context, reportFailedMessage, Toast.LENGTH_SHORT).show()
+            val host = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
+            if (isGroupChat) {
+                val opened = host?.openNativeReport(chat.id) == true
+                if (!opened) {
+                    Toast.makeText(context, reportFailedMessage, Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                // 单聊：不调用任何举报接口（宿主 scene=22001 会直接提交），只打开对方资料页。
+                // 宿主原生资料页需要 AllInOne 参数、直接起会自行退出（实测），所以用我们自己的资料页，
+                // 靠 chatPeerUin 取 QQ 号来定位这个人。
+                val peerUin = host?.chatPeerUin(chat.id) ?: 0L
+                if (peerUin > 0L) {
+                    navigator.push(
+                        Route.ContactDetail(
+                            contactId = "",
+                            chatId = chat.id,
+                            uin = peerUin.toString(),
+                        ),
+                    )
+                    Toast.makeText(context, reportSingleHint, Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(context, reportFailedMessage, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -185,7 +210,6 @@ internal fun ChatInfoMiuix(
     val memberCount = effectiveMemberCount(data)
     val layoutDirection = LocalLayoutDirection.current
     val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val navigator = LocalNavigator.current
     val role = remember(data.members) { currentMemberRole(data.members) }
     var showNameDialog by remember(chat.id) { mutableStateOf(false) }
     var showQuitDialog by remember(chat.id) { mutableStateOf(false) }

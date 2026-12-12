@@ -17974,6 +17974,63 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 打开某个会话对象的 **QQ 原生资料页**。
+     *
+     * 单聊没有「只到选择页、不提交」的举报入口（scene=22001 会直接提交，见 openNativeReport 注释），
+     * 所以单聊的举报改成「去对方资料页，由 QQ 自己的举报入口发起」，我们只负责把资料页打开。
+     *
+     * 走 `com.tencent.mobileqq.profilecard.activity.FriendProfileCardActivity`（9.2.55 的类名已确认，
+     * 旧版 `activity.ProfileCardActivity` 已不存在）。
+     */
+    /** 把会话 id 解析成对方 QQ 号（`chatPeerUins` 优先，退回 uid→uin 反查）；拿不到返回 0。 */
+    fun chatPeerUin(chatId: String): Long {
+        chatPeerUins[chatId]?.takeIf { it > 0L }?.let { return it }
+        val uid = chatId.substringAfter("_u_", "")
+        return if (uid.isNotBlank() && uid != chatId) uinForUid(uid) else 0L
+    }
+
+    fun openNativeProfileCard(chatId: String): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val parts = chatId.split("_")
+        if (parts.size < 3 || parts[0] != "tim") return false
+        val isGroup = parts[1] == "2" || parts[1] == "3"
+        if (isGroup) return false
+        val uid = chatId.substringAfter("_u_", "")
+        val uin = chatPeerUins[chatId]?.takeIf { it > 0L } ?: uinForUid(uid)
+        if (uin <= 0L) {
+            Log.w(TAG, "openNativeProfileCard: unresolved uin chat=$chatId")
+            return false
+        }
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    context.packageName,
+                    "com.tencent.mobileqq.profilecard.activity.FriendProfileCardActivity",
+                )
+                putExtra("uin", uin.toString())
+                putExtra("uin_type", 0)
+                putExtra("source_id", 0)
+                putExtra("from_source", "ModernQQ")
+            }
+            if (activity != null) {
+                activity.startActivity(intent)
+            } else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeProfileCard: launched uin=$uin via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            true
+        }.getOrElse { e ->
+            Log.w(TAG, "openNativeProfileCard: failed ${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
     fun openNativeAddContact(keyword: String = ""): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
@@ -24741,6 +24798,11 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeAddContact(keyword: String): Boolean = QqBridge.openNativeAddContact(keyword)
 
     override fun openNativeReport(chatId: String): Boolean = QqBridge.openNativeReport(chatId)
+
+    override fun openNativeProfileCard(chatId: String): Boolean =
+        QqBridge.openNativeProfileCard(chatId)
+
+    override fun chatPeerUin(chatId: String): Long = QqBridge.chatPeerUin(chatId)
 
     override fun setFriendGroup(uid: String, groupName: String): Boolean =
         QqBridge.setFriendGroup(uid, groupName)
