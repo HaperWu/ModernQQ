@@ -6768,7 +6768,6 @@ internal object QqBridge {
         // 先交给 QQ 自己的预览页：它会按需拉取文件（zip 能看目录、文档能在线预览）。
         // 注意**不要**在这之前调 NTFileManageBridger/自造实体：那会在 filemanager 里留下
         // 一条「下载失败」的实体，让预览页退化成「转离线查看」并直接报错。
-        requestNtFileDownload(chatId, msgId, elementId)
         if (openNativeFilePreview(chatId, msgId, elementId)) return true
         val ok = requestRichMediaElementDownload(chatId, msgId, elementId)
         Log.i(TAG, "fileDownload: start msg=$msgId elem=$elementId ok=$ok")

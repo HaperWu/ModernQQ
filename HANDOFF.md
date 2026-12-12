@@ -18,6 +18,17 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 13:45 json 文件打不开：预览页需要下载，而下载通道被服务端拒绝（2006045）
+
+- 复现（与 569146273 的会话，`MapAdKiller-20261127-2037.json` 7.33 KB）：点气泡 → `filePreview: enterFileBrowser elem=7718246077694927050 msg=7718246077694927051` → 页面显示「14天后到期 / 继续下载(7.33KB)」，说明**页面本身已经正确打开**，只是 json 没有流式预览、必须下载。
+- 点「继续下载」后：
+  `NTC2CFileTransferMgr: onNTDownloadFail ntMId:…051 ntEId/uniseq:…050 peer:u_ZMgijubPO7KsigerDPkUUg/569146273 errCode:2006045 errMsg: fileError:2006045`
+  → `FMObserver<FileAssistant>: OnFileTransferEnd … errCode[6], errMsg[传输失败，请稍后重试。]`
+- 关键对照：**同一会话里的 zip 走这条下载通道也是 2006045**（`Zygisk - Sui-v13.5.4.3.zip`），而 zip 能看目录是因为走了「流式预览」不落盘。也就是说 2006045 是 QQ 内核/服务端对这几个文件的统一拒绝，不是我们传错参数（`ntMId`/`ntEId` 与 msgId/elementId 对得上）。
+- 排除「是我们先触发下载污染了状态」：把气泡点击里预调用的 `requestNtFileDownload(...)` 删掉后重测，json 依旧 `errCode:2006045`。
+- 现状：json/文本类（无流式预览的文件）点开 → 预览页正常 → 点「继续下载」会失败。要打开只能等文件下载通道可用（原样重发一条）。
+- 改动：`startFileDownload` 里去掉预览前的 `requestNtFileDownload(...)` 预调用，只保留 `openNativeFilePreview(...)`，避免先起一个注定失败的任务。
+
 ### 13:30 文件预览定案：`FileMsgItem(MsgRecord)` + `enterFileBrowser`
 
 - 真机探针（hook `RichMediaBrowserApiImpl.enterFileBrowser`）抓到 QQ 自己点文件气泡时调用的就是：
