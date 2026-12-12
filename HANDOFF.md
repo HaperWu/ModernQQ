@@ -18,6 +18,19 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 12:20 点文件改为打开 QQ 原生「在线文件预览」（复刻原生行为）
+
+- 逆向定位到 QQ 自己的入口：`com.tencent.qqnt.aio.adapter.api.IRichMediaBrowserApi`
+  方法 `enterOnlineFileBrowser(mqq.app.AppRuntime, Context, MsgRecord, FileElement)` —— 内部就是起 `com.tencent.mobileqq.filebrowser.FileBrowserActivityV2`。
+  获取方式：`QRoute.api(IRichMediaBrowserApi::class.java)`（QRoute 是 `com.tencent.mobileqq.qroute.QRoute`，静态 `api(Class)`）。
+- 落地 `QqBridge.openNativeFilePreview(chatId, msgId, elementId)`：`fetchRawMsgRecord` 取 `MsgRecord` → `fileElementOfRecord(record, elementId)` 取 `FileElement` → `QRoute.api` → 反射调用，Context 用 `lastResumedActivity ?: appContext()`。
+- 两处接入：
+  - 聊天里点文件气泡（`startFileDownload` 开头）→ 直接开预览；
+  - 「我的文件」点条目（`downloadAndOpenFile` 的 2.8 步，本地已存在则仍用系统应用打开）→ 开预览。
+- 真机（`Zygisk - Sui-v13.5.4.3.zip`，msg `7718256343117165264` / elem `7718256343117165263`）：
+  `filePreview: enterOnlineFileBrowser elem=… msg=…` → `topResumedActivity=com.tencent.mobileqq/.filebrowser.FileBrowserActivityV2`，页面显示文件卡片「1.53MB / 转离线查看 / 拒绝接收」，与原生点文件完全一致；FATAL 0。
+- 说明：`2006045` 是 C2C **下载**通道的错，本版起不再依赖它；「转离线查看」按钮走 QQ 自己的离线保存，能落盘。
+
 ### 11:50 文件下载：新增「自造实体」通道 + 发现 QQ 原生点文件走的是预览页
 
 - 新增入口 2：`QqBridge.requestFileDownloadEntity(chatId, msgId, elementId)` —— `bi.h(app, null, MsgRecord, elemId)` 造 `FileManagerEntity`（`nSessionId = uniseq = elemId`、`cloudType = 1`），显式把 `fileName/fileSize/str10MMd5/strFileMd5/Uuid` 从 `FileElement` 拷进去，再 `app.getFileManagerEngine().Q(entity)`；日志 `fileDownload: entity name=… size=… cloudType=… status=… uuid=… path=…`。

@@ -6428,6 +6428,11 @@ internal object QqBridge {
                 return openLocalFile(hit)
             }
         }
+        // 2.8) 本地拿不到就交给 QQ 自己的在线预览页（与原生点文件一致，zip/文档都能看）。
+        if (openNativeFilePreview(chatId, msgId, elementId)) {
+            Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId native preview")
+            return true
+        }
         val requested = requestFileDownloadEntity(chatId, msgId, elementId) ||
             requestNtFileDownload(chatId, msgId, elementId) ||
             requestFileDownloadForFileInfo(chatId, msgId, elementId)
@@ -6500,6 +6505,58 @@ internal object QqBridge {
             )
             false
         }
+    }
+
+    /**
+     * 用 QQ 自己的「在线文件预览」打开文件消息 —— 就是原生点文件气泡的效果
+     * （`IRichMediaBrowserApi.enterOnlineFileBrowser(AppRuntime, Context, MsgRecord, FileElement)`，
+     * 内部起 `com.tencent.mobileqq.filebrowser.FileBrowserActivityV2`，zip 能看目录、文档能在线预览）。
+     */
+    fun openNativeFilePreview(chatId: String, msgId: Long, elementId: Long): Boolean {
+        if (!isHost) return false
+        val record = fetchRawMsgRecord(chatId, msgId) ?: return false
+        val cl = hostClassLoader() ?: return false
+        val app = appRuntime ?: appRuntime() ?: return false
+        val context: Context = lastResumedActivity.get() ?: appContext() ?: return false
+        return runCatching {
+            val fileElement = fileElementOfRecord(record, elementId) ?: return false
+            val apiCls = Class.forName(
+                "com.tencent.qqnt.aio.adapter.api.IRichMediaBrowserApi", false, cl,
+            )
+            val qroute = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+            val api = qroute.getMethod("api", Class::class.java).invoke(null, apiCls) ?: return false
+            val method = apiCls.getMethod(
+                "enterOnlineFileBrowser",
+                Class.forName("mqq.app.AppRuntime", false, cl),
+                Context::class.java,
+                record.javaClass,
+                fileElement.javaClass,
+            )
+            method.isAccessible = true
+            method.invoke(api, app, context, record, fileElement)
+            Log.i(TAG, "filePreview: enterOnlineFileBrowser elem=$elementId msg=$msgId")
+            true
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "filePreview: failed ${t.javaClass.simpleName} ${t.message}",
+            )
+            false
+        }
+    }
+
+    /** 从 MsgRecord 里取指定 elementId（或第一个）FileElement。 */
+    private fun fileElementOfRecord(record: Any, elementId: Long): Any? {
+        val elements = invokeGetter(record, "getElements") as? List<*> ?: return null
+        var fallback: Any? = null
+        for (element in elements) {
+            if (element == null) continue
+            val fe = invokeGetter(element, "getFileElement") ?: continue
+            fallback = fallback ?: fe
+            val id = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+            if (elementId == 0L || id == elementId) return fe
+        }
+        return fallback
     }
 
     /**
@@ -6711,6 +6768,7 @@ internal object QqBridge {
     private val downloadedNtFileRequested = java.util.Collections.synchronizedSet(HashSet<Long>())
 
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean {
+        if (openNativeFilePreview(chatId, msgId, elementId)) return true
         val ok = requestFileDownloadEntity(chatId, msgId, elementId) ||
             requestNtFileDownload(chatId, msgId, elementId) ||
             requestRichMediaElementDownload(chatId, msgId, elementId)
