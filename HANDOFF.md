@@ -1,3 +1,22 @@
+### 04:08 语音细节验证（短/长、暂停续播、seek、格式、接收分支）
+
+验证环境：设备 `3B157N001GB00000`，宿主 QQ 9.2.55，`ModernQQ` 日志按 pid 过滤（`logcat -d --pid=$(pidof com.tencent.mobileqq)`）。
+
+| 用例 | 样本 | 结果 |
+|---|---|---|
+| 短语音播放 | 对方/自己 2" `.amr`（`.../2445076301/ptt/b5c3…amr`，4259 B） | `voicePlay try z(2) -> true` / `ok=true via=z`，随后 `MediaFocusControl requestAudioFocus … qqaudio.audioplayer.g`，2s 后 `abandonAudioFocus` ✔ |
+| 长语音播放 | 自己录的 12" `.mp3`（`.../ptt/7e850aea26f84019578d75958e260baa.mp3`，461290 B） | `voicePlay … ok=true via=z` ✔ |
+| 暂停 | 上条长语音 | `voicePause: positionMs=11219 decoder=false ok=true`（播到 11.2s 时暂停，说明确实在走时间轴）✔ |
+| 续播 | 上条 | `voiceResume: positionMs=11219 ok=true`（从 11.219s 重播）✔ |
+| seek | 上条 | `voiceSeek: positionMs=11460 ok=true`（拖动进度条到约 80%）✔ |
+| 录制→发送 | 输入栏麦克风 → QQ「录音笔」录 12s → 保存 | 会话出现 12" 蓝色语音条；`ptt/` 落 `.mp3`（461290 B）✔ |
+| 格式覆盖 | `.amr`（2"）与 `.mp3`（12"） | 均能播 ✔；**`.silk` 本机没有样本**，未覆盖 |
+| 接收分支 | 对方发来的语音 | **未跑通**：群里那两条语音在 34 条消息的解析范围外/未触发 `voice map` 日志；`ptt/` 里也没有对方语音文件，无样本可点。代码路径存在（`requestPttDownload` ← 解析到 `ChatMessageType.VOICE && mediaPath == null` 时自动触发），但本轮没有实证 |
+
+- 录制入口说明：点输入栏麦克风走的是 `startSystemVoiceRecord(chat.id)` → 拉起 QQ「录音笔」（设计如此，不是 bug），录完保存后由桥接转码发送；首次会弹「录音个人信息保护政策」，要点「同意并使用」。
+- 取证坑：气泡是无语义的自绘 `Surface`，`uiautomator` 拿不到 bounds，只能按截图裁片反算设备坐标（432 宽预览 ≈ ×2.5）；点击前必须等滚动停 2–3 秒，否则点到隔壁的气泡（本轮多次误点成视频页）。
+- 遗留：silk 样本、对方语音（接收分支）实测、长语音在「暂停后拖动 seek」组合下的表现。
+
 ### 03:57 修复语音播放（QQ 9.2.55 改了两个入口）
 
 - 现象：点语音条无声，`logcat` 只有 `voiceRoute: toggle ...`，紧接着

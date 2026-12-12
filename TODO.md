@@ -2,7 +2,8 @@
 
 - 已修：QQ 9.2.55 的两个入口变更 —— 播放方法 `A(String,int)` → `z(String,int)`（fallback `v`/`u`，封装在 `QqBridge.invokePlay`）；设备 helper 初始化 `L()` 不存在导致 `audioplayer.e` 为 null → 新增 `ensureVoiceDevice()`（实测 `H()` 生效）。
 - 已验：播放 / 暂停 / 继续 / 拖动 seek 全部 ok（`voicePlay ok=true via=z`、`voicePause positionMs=520`、`voiceResume ok=true`、`voiceSeek positionMs=1361`），FATAL 0。
-- 未验：语音**录制/发送**（`createPttElement` 那条链路）、听筒/扬声器切换的实际听感、`VOICE_PROBE` 探针未删。
+- 已验（04:08）：短语音 2" amr、长语音 12" mp3 播放；暂停（11219ms）、续播（11219ms）、seek（11460ms）；录制→发送（录音笔 12s → 会话出现 12" 语音条，落 `.mp3`）。
+- 未验：`.silk` 样本（本机没有）、**接收分支**（对方发来的语音：群里那两条不在解析范围，`ptt/` 无文件，无样本可点；代码路径 `requestPttDownload` 存在但未实证）、听筒/扬声器切换的实际听感、`VOICE_PROBE` 探针未删。
 
 ## 「+1」同步（进行中）
 
