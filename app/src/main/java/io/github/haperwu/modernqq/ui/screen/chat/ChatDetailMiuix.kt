@@ -300,6 +300,21 @@ internal fun ChatDetailMiuix(
     LaunchedEffect(listState) {
         snapshotFlow { listState.canScrollForward }.collect { canScrollForward = it }
     }
+    // 「回到底部」按钮的显示时机：滑动过程中一律不显示，停手 1s 后才出现。
+    // 只看 canScrollForward 会在拖拽途中就弹出来，手指还按着按钮就在下面闪。
+    var scrollInProgress by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrollInProgress = it }
+    }
+    var bottomFabVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(canScrollForward, scrollInProgress, chat.id) {
+        if (canScrollForward && !scrollInProgress) {
+            kotlinx.coroutines.delay(1_000)
+            bottomFabVisible = true
+        } else {
+            bottomFabVisible = false
+        }
+    }
     // 右上角「向上箭头」跳转：把未读 @我 消息与最近会话 msgBox 事件消息
     // （有新文件 / 有人回复我 / 群公告 / 红包等，来自 chat.previewEventSeqs）合并，
     // 按列表位置从新到旧逐条跳转；全部跳完后按钮隐藏。
@@ -855,7 +870,7 @@ internal fun ChatDetailMiuix(
                 }
             }
         ChatFloatingActionsMiuix(
-            bottomButtonVisible = canScrollForward,
+            bottomButtonVisible = bottomFabVisible,
             jumpVisible = hasJumpTargets,
             bottomOffsetPx = composerBarHeightPx,
             keyboardBottomInset = keyboardHeightState,

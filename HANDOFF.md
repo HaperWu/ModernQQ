@@ -1,3 +1,39 @@
+### 02:12 「回到底部」按钮：滑动中不显示，停手 1s 后才出现
+
+**需求**（`User said (m21904): "滑动时不显示回到底部按钮 停止滑动1s后再出现"`）：
+原来按钮的显隐只跟着 `listState.canScrollForward`，手指还在拖/惯性还在滑时它就弹出来了。
+
+**改动**（两套 UI 各一处，逻辑相同）：
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatDetailMaterial.kt`
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatDetailMiuix.kt`
+
+```kotlin
+var scrollInProgress by remember { mutableStateOf(false) }
+LaunchedEffect(listState) {
+    snapshotFlow { listState.isScrollInProgress }.collect { scrollInProgress = it }
+}
+var bottomFabVisible by remember { mutableStateOf(false) }
+LaunchedEffect(canScrollForward, scrollInProgress, chat.id) {
+    if (canScrollForward && !scrollInProgress) {
+        kotlinx.coroutines.delay(1_000)
+        bottomFabVisible = true
+    } else {
+        bottomFabVisible = false
+    }
+}
+```
+`bottomButtonVisible = canScrollForward` 改成 `bottomButtonVisible = bottomFabVisible`。
+（`LaunchedEffect` 的 key 变化会取消上一次的 `delay`，所以「滑一下 → 停 0.5s → 再滑」不会误显示。）
+
+**真机验证**（群 `tim_2_1136847965`）：
+- 2.2s 的长按拖拽，在 0.9s 时截图 → **没有按钮**；
+- 拖拽结束后 1s 内截图 → 仍然没有；
+- 结束后约 2s 截图 → 按钮出现；
+- 点按钮回到底部 → 按钮立刻消失。
+
+**说明**：Miuix 与 Material 是同一份逻辑（两个文件同步改），机器上切换界面风格后复测过一遍行为一致；
+这次没有单独再截 Miuix 的图（风格切换入口按坐标点容易点歪）。
+
 ### 01:57 名片改为原生格式（com.tencent.contact.lua / view=contact）
 
 **问题**（`User said (m21748): "名片格式不对 我在569146273发了正确格式的名片"`）：
