@@ -18,6 +18,15 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 13:50 重发后的 json 仍然 2006045（说明不是过期）
+
+- 用户重发 `MapAdKiller-20261127-2037.json` 后重测：新 elementId `7718290046165778862`（msgId `…863`），预览页正常打开（`14天后到期 / 继续下载(7.33KB)`），点「继续下载」仍是：
+  `onNTDownloadFail ntMId:…863 ntEId/uniseq:…862 peer:u_ZMgijubPO7KsigerDPkUUg/569146273 errCode:2006045`
+  → `OnFileTransferEnd errCode[6]`；`ModernQQ: richmedia complete: … err=2006045 downType=1 path=`。
+- 结论更新：**不是文件过期**（新 uuid 依旧被拒），也不是我们参数错（`ntMId`/`ntEId` 对得上）。当前模块里已经没有任何自定义传输代码，走的全是 QQ 自己的 `enterFileBrowser` 预览页 + 它自己的下载按钮，所以这是 QQ 文件通道对该会话/该账号这些文件的服务端拒绝（`2006045`）。
+- 已恢复 `io.github.haperwu.modernqq` `enabled=1` 并重启，`FATAL EXCEPTION` = 0，装机版本 `versionName=0.7.2`。
+- 待验证方向（需要用户配合）：换一个发送方（另一个账号/QQ PC 端）发同样的 json，或用「我的电脑」发一次；若能下载，说明是该发送方的文件服务问题。
+
 ### 13:45 json 文件打不开：预览页需要下载，而下载通道被服务端拒绝（2006045）
 
 - 复现（与 569146273 的会话，`MapAdKiller-20261127-2037.json` 7.33 KB）：点气泡 → `filePreview: enterFileBrowser elem=7718246077694927050 msg=7718246077694927051` → 页面显示「14天后到期 / 继续下载(7.33KB)」，说明**页面本身已经正确打开**，只是 json 没有流式预览、必须下载。
