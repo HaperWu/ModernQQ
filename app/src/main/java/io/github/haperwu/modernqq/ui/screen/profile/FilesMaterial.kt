@@ -71,7 +71,6 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
 @Composable
 internal fun FilesMaterial(onBack: () -> Unit) {
     val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
     // 宿主形态下**不要把示例数据当初始值**，否则真数据回来之前会闪一下假文件列表。
     // 示例数据只在独立 App 形态（没有任何数据源）时使用。
     val liveSource = AppDataSources.myFilesSource
@@ -92,8 +91,29 @@ internal fun FilesMaterial(onBack: () -> Unit) {
     val todayLabel = stringResource(R.string.files_today)
     val yesterdayLabel = stringResource(R.string.files_yesterday)
     val sections = groupFiles(files, todayLabel, yesterdayLabel)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
+    // 点文件：宿主形态下走「下载并打开」（未下载会先触发内核下载，再交系统应用打开）。
+    val openFile: (FileItem) -> Unit = { file ->
+        val source = AppDataSources.messageSource
+        val failedToast = context.getString(R.string.files_open_failed)
+        if (source == null || file.chatId.isBlank()) {
+            Toast.makeText(context, failedToast, Toast.LENGTH_SHORT).show()
+        } else {
+            kotlin.concurrent.thread {
+                val ok = runCatching {
+                    source.downloadAndOpenFile(
+                        file.chatId,
+                        file.msgId,
+                        file.elementId,
+                        file.path.takeIf { it.isNotBlank() },
+                    )
+                }.getOrDefault(false)
+                if (!ok) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toast.makeText(context, failedToast, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
     }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -146,8 +166,8 @@ internal fun FilesMaterial(onBack: () -> Unit) {
                                 item(key = file.id) {
                                     FileRowMaterial(
                                         file = file,
-                                        onClick = showComingSoon,
-                                        onMoreClick = showComingSoon,
+                                        onClick = { openFile(file) },
+                                        onMoreClick = { openFile(file) },
                                     )
                                 }
                             }
