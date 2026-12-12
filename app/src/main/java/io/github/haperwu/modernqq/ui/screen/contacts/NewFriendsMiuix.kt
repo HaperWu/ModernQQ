@@ -206,7 +206,7 @@ fun NewFriendsMiuix(
                                 outerTopPadding = 0.dp,
                                 outerBottomPadding = 6.dp,
                                 items = incomingRequests.map { request ->
-                                    CardItem(request.id) {
+                                    CardItem(request.listKey) {
                                         NewFriendIncomingRowMiuix(
                                             request = request,
                                             onAccept = { onAccept(request) },
@@ -227,7 +227,7 @@ fun NewFriendsMiuix(
                                 outerTopPadding = 0.dp,
                                 outerBottomPadding = 6.dp,
                                 items = outgoingRequests.map { request ->
-                                    CardItem(request.id) {
+                                    CardItem(request.listKey) {
                                         NewFriendOutgoingRowMiuix(request = request)
                                     }
                                 },

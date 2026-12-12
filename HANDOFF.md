@@ -1,3 +1,27 @@
+### 18:21 「新的朋友」去重 / 方向分组 / 接受后状态同步
+
+- 三条需求逐一核对后的落点：
+  1. **去重**：桥接层原来用内联的 `"${isIncoming}:$who"` 作为去重键，UI 层再没有兜底；现在把键抽成
+     `FriendRequest.listKey`（`data/model/Content.kt`，= `方向:uid ?: uin ?: id`），
+     桥接与 UI 共用同一个定义，`QqBridge.loadFriendRequests` 改成 `distinctBy { it.listKey }`；
+     页面侧新增 `dedupeFriendRequests(list)`（排序「pending 优先 → 新申请优先」+ 按 listKey 去重），加载后统一过一遍。
+  2. **方向分组**：本来就有「收到 / 发出」两段（`SegmentedColumn` / `groupedCardItems`，空分组自动隐藏）；
+     这次修的是**键的唯一性**——原来 `NewFriendsMiuix` 用 `CardItem(request.id)`，而 `id` 就是 uid，
+     同一个人同时有「收到」「发出」两条时会撞 LazyColumn key（历史崩溃 `Key "incoming:u_xxx" was already used`）；
+     Material 侧用 `in_${index}_${request.id}` 虽然带下标，但行匹配仍按 `id`，会一次改到两条。
+     现在 Material 的 item key 与 Miuix 的 `CardItem` 都用 `request.listKey`。
+  3. **接受后状态同步**：`onRespond` 改成
+     - 逐行 `busyKeys`（原来是全局 `actionInProgress`，一处操作锁住整列表）；
+     - **乐观更新**：先在本地把该行置为 `ACCEPTED`/`REJECTED`（行右侧立刻从按钮变成「已同意/已拒绝」标签）；
+     - 宿主返回成功后 `refreshTick += 1` 重新拉列表，并用 `localStates` 覆盖表兜底：
+       服务端有延迟时宿主仍报 PENDING，覆盖值让行保持已处理状态，等宿主也报出非 pending 才退役；
+     - **失败回滚**：`rollback(key, before)` 把这一行还原成操作前状态 + Toast `group_manage_failed`。
+- 验证（`3B157N001GB00000`，QQ 9.2.55）：`assembleRelease` 通过、装机 `Success`；
+  「新的朋友」页正常渲染，日志 `manage: newFriends normal=0 filtered=0 total=0 incoming=0 outgoing=0 gotCallback=true reqCode=0`，
+  `FATAL EXCEPTION` = 0。
+- **未验证**：本机没有任何真实好友申请（宿主返回 0 条），去重/乐观更新/失败回滚三条分支没有真实数据可跑；
+  不接受「自己造一条好友申请」的做法（会打扰真人），所以只做到编译 + 空列表渲染 + 静态审查。
+
 ### 18:08 「我的文件」接宿主事件刷新（不再是一次 LaunchedEffect）
 
 - 问题：`FilesMaterial` / `FilesMiuix` 原来各有一个 `LaunchedEffect(Unit)`，只在首次进入读一次

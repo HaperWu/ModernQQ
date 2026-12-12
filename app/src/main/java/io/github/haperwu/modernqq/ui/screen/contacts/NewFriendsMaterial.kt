@@ -157,7 +157,7 @@ fun NewFriendsMaterial(
                         item(key = "incoming") {
                             SegmentedColumn(title = stringResource(R.string.new_friends_incoming)) {
                                 incomingRequests.forEachIndexed { index, request ->
-                                    item(key = "in_${index}_${request.id}") {
+                                    item(key = "in_${index}_${request.listKey}") {
                                         NewFriendIncomingItemMaterial(
                                             request = request,
                                             onAccept = { onAccept(request) },
@@ -174,7 +174,7 @@ fun NewFriendsMaterial(
                         item(key = "outgoing") {
                             SegmentedColumn(title = stringResource(R.string.new_friends_outgoing)) {
                                 outgoingRequests.forEachIndexed { index, request ->
-                                    item(key = "out_${index}_${request.id}") {
+                                    item(key = "out_${index}_${request.listKey}") {
                                         NewFriendOutgoingItemMaterial(
                                             request = request,
                                             onClick = { onClickRequest(request) },

@@ -43,11 +43,26 @@ fun NewFriendsScreen() {
     var loading by remember { mutableStateOf(isHost) }
     var loadFailed by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
-    var actionInProgress by remember { mutableStateOf(false) }
+
+    // 逐行（按 listKey）标记「正在提交」，避免同一行连点重复发请求，也避免一处操作锁住全列表。
+    var busyKeys by remember { mutableStateOf(emptySet<String>()) }
+    // 本地已处理但宿主还没同步回来的状态：服务端有延迟时，重新拉列表会把行刷回「接受/拒绝」按钮，
+    // 所以这里记一份覆盖值，等宿主也报出非 pending 状态时再丢掉。
+    var localStates by remember { mutableStateOf(emptyMap<String, FriendRequestState>()) }
+
+    fun applyLocalStates(list: List<FriendRequest>): List<FriendRequest> =
+        list.map { item ->
+            val local = localStates[item.listKey]
+            if (local != null && item.state == FriendRequestState.PENDING) {
+                item.copy(state = local)
+            } else {
+                item
+            }
+        }
 
     LaunchedEffect(refreshTick) {
         if (!isHost) {
-            requests = ContentRepository.friendRequests
+            requests = dedupeFriendRequests(ContentRepository.friendRequests)
             loading = false
             loadFailed = false
             return@LaunchedEffect
@@ -58,7 +73,12 @@ fun NewFriendsScreen() {
             runCatching { friendManageSource?.loadFriendRequests() }.getOrNull()
         }
         if (loaded != null) {
-            requests = loaded
+            val deduped = dedupeFriendRequests(loaded)
+            // 宿主已经报出非 pending 的状态，说明服务端确认过了，覆盖值可以退役。
+            localStates = localStates.filterKeys { key ->
+                deduped.firstOrNull { it.listKey == key }?.state == FriendRequestState.PENDING
+            }
+            requests = applyLocalStates(deduped)
             loadFailed = false
         } else if (requests.isEmpty()) {
             loadFailed = true
@@ -66,20 +86,35 @@ fun NewFriendsScreen() {
         loading = false
     }
 
+
+    /** 只改对应方向的那一行（同一 uid 的「发出」行不能被「收到」行的操作带上）。 */
+    fun setState(key: String, state: FriendRequestState) {
+        requests = requests.map { item ->
+            if (item.listKey == key) item.copy(state = state) else item
+        }
+        localStates = localStates + (key to state)
+    }
+
+    /** 失败回滚：把行还原成操作前的状态，并清掉覆盖值。 */
+    fun rollback(key: String, before: FriendRequestState) {
+        requests = requests.map { item ->
+            if (item.listKey == key) item.copy(state = before) else item
+        }
+        localStates = localStates - key
+    }
+
     val onRespond: (FriendRequest, Boolean) -> Unit = { request, accept ->
+        val key = request.listKey
+        val target = if (accept) FriendRequestState.ACCEPTED else FriendRequestState.REJECTED
         if (!isHost) {
             // 独立 App：仅本地更新状态，不发网络请求。
-            requests = requests.map { item ->
-                if (item.id == request.id) {
-                    item.copy(
-                        state = if (accept) FriendRequestState.ACCEPTED else FriendRequestState.REJECTED,
-                    )
-                } else {
-                    item
-                }
-            }
-        } else if (!actionInProgress) {
-            actionInProgress = true
+            setState(key, target)
+        } else if (key !in busyKeys) {
+            val before = request.state
+            busyKeys = busyKeys + key
+            // 乐观更新：先让行变成「已同意/已拒绝」，再等宿主确认；
+            // 失败就把这一行还原成操作前的状态，并给明确提示。
+            setState(key, target)
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
@@ -90,10 +125,12 @@ fun NewFriendsScreen() {
                         ) ?: false
                     }.getOrDefault(false)
                 }
-                actionInProgress = false
+                busyKeys = busyKeys - key
                 if (ok) {
+                    // 宿主确认后再拉一次，把服务端可能改写过的状态（如需要验证）同步回来。
                     refreshTick += 1
                 } else {
+                    rollback(key, before)
                     Toast.makeText(context, failedMessage, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -143,3 +180,18 @@ fun NewFriendsScreen() {
         )
     }
 }
+
+/**
+ * 好友申请列表的规整：**去重 + 排序**。
+ *
+ * 去重键是 [FriendRequest.listKey]（方向 + 用户），因为同一个人可能同时有「收到」和「发出」两条；
+ * 只按 uid 去重会误删一条，只按 id 当 key 会撞键。
+ * 排序遵循「待处理优先 → 新申请优先」。
+ *
+ * 桥接层（`QqBridge.loadFriendRequests`）已经做过一次同样的规整，这里再做一次是防御：
+ * 遍历填充与订阅推送两条路径都会进到 UI，重复项会让接受/拒绝改错行。
+ */
+internal fun dedupeFriendRequests(requests: List<FriendRequest>): List<FriendRequest> =
+    requests
+        .sortedWith(compareBy({ it.state != FriendRequestState.PENDING }, { -it.timeMillis }))
+        .distinctBy { it.listKey }
