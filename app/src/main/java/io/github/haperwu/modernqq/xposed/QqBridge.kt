@@ -4938,30 +4938,53 @@ internal object QqBridge {
         if (uin == 0L) return false
         return try {
             val display = name.ifBlank { uin.toString() }
-            val jumpUrl = "mqqapi://card/show_pslcard?src_type=internal&version=1" +
-                "&uin=$uin&card_type=person&source=sharecard"
+            // 原生名片是 com.tencent.contact.lua / view=contact（不是 structmsg/news）：
+            // 真机抓到的对端名片（群名片与个人名片）都是这个 app+view，meta.contact 里带
+            // avatar / nickname / contact / tag / tagIcon / jumpUrl，config 里带 token、宽高 526x225。
+            // 早先用 structmsg/news 拼出来的卡片，客户端虽然也能显示，但不是原生名片格式。
+            val jumpUrl = "mqqapi://card/show_pslcard?src_type=internal&source=sharecard" +
+                "&version=1&uin=$uin"
+            val token = (1..32).map { "0123456789abcdef"[(0..15).random()] }.joinToString("")
             val json = org.json.JSONObject().apply {
-                put("app", "com.tencent.structmsg")
-                put("view", "news")
-                put("ver", "0.0.0.1")
+                // 字段顺序/空字段都对齐真机原生名片：顶层带 appID/sourceName/actionData/…/sourceUrl，
+                // 尾部带 text/extraApps/sourceAd/extra。少这些字段时 QQ 会走另一套渲染路径（头像显示成占位图）。
+                put("app", "com.tencent.contact.lua")
                 put("desc", "")
-                put("prompt", "[推荐联系人]$display")
+                put("view", "contact")
+                put("bizsrc", "cardshare.cardshare")
+                put("ver", "0.0.0.1")
+                put("prompt", "推荐联系人：$display")
+                put("appID", "")
+                put("sourceName", "")
+                put("actionData", "")
+                put("actionData_A", "")
+                put("sourceUrl", "")
                 put("meta", org.json.JSONObject().apply {
-                    put("news", org.json.JSONObject().apply {
-                        put("tag", "推荐联系人")
-                        put("title", display)
-                        put("desc", "")
-                        put("preview", "")
+                    put("contact", org.json.JSONObject().apply {
+                        put("avatar", "https://q1.qlogo.cn/g?b=qq&nk=$uin&s=140")
+                        put("nickname", display)
+                        put("contact", "账号：$uin")
+                        put("tag", "推荐好友")
+                        put("tagIcon", org.json.JSONObject.NULL)
                         put("jumpUrl", jumpUrl)
-                        put("uin", uin.toString())
-                        put("name", display)
                     })
                 })
                 put("config", org.json.JSONObject().apply {
-                    put("forward", true)
+                    put("autosize", 0)
+                    put("collect", 1)
+                    put("ctime", System.currentTimeMillis() / 1000)
+                    put("forward", 0)
+                    put("height", 225)
+                    put("reply", 1)
+                    put("round", 1)
+                    put("token", token)
                     put("type", "normal")
-                    put("autosize", true)
+                    put("width", 526)
                 })
+                put("text", "")
+                put("extraApps", org.json.JSONArray())
+                put("sourceAd", "")
+                put("extra", "")
             }.toString()
             val arkClass = Class.forName(
                 "com.tencent.qqnt.kernel.nativeinterface.ArkElement", false, cl,

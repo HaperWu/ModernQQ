@@ -352,3 +352,10 @@
 - 结论：`SurfaceView`（VideoView）在这套覆盖层里出不了画面；`TextureView + MediaPlayer` 可以，已设为默认。
 - 五种实现的对比表见 `HANDOFF.md` `### 21:52`；开关 `adb shell settings put global modernqq_video_renderer <videoview|videoview_z|surface_on_top|texture|bitmap>`。
 - 待办：`bitmap` 兜底实现目前 10fps，若以后要当真兜底需换 `MediaCodec`。
+
+## 名片
+
+- 已做：发送改成原生结构 `com.tencent.contact.lua` / `view=contact`（字段与原生逐项对齐，含空字段），原生 QQ 能正确解析出「昵称 + 推荐好友」。
+- 未做：**头像仍是占位图** —— 原生名片头像用的是 `thirdqq.qlogo.cn/g?b=oidb&k=<不透明串>&kti=<token>&s=140`，
+  `k/kti` 只有 QQ 自己能签发；试过 `q1.qlogo.cn`（https/http）与完全不带 `avatar` 字段三种写法，QQ 都不取。
+  若要彻底解决，需要先从宿主拿到该用户真实的 faceUrl（待调研：内核 `Buddy`/`Card` 是否暴露该字段）。

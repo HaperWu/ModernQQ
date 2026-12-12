@@ -1,3 +1,30 @@
+### 01:57 名片改为原生格式（com.tencent.contact.lua / view=contact）
+
+**问题**（`User said (m21748): "名片格式不对 我在569146273发了正确格式的名片"`）：
+我们发出去的名片是自己拼的 `com.tencent.structmsg` / `view=news`，不是 QQ 原生名片结构。
+
+**取证**：在 `describeArkElement` 里加临时探针把名片类 ARK 的完整 JSON 打出来，从与 569146273 的会话里抓到两条真机名片（群名片 + 个人名片）：
+
+- 群名片：`app=com.tencent.contact.lua`、`view=contact`、`bizsrc=qun.share`、`prompt=群名片: <群名>`，
+  `meta.contact.avatar=https://p.qlogo.cn/gh/<群号>/<群号>_1/100`、`tag=群名片`、
+  `jumpUrl=…card_type=group&src_type=internal&uin=<群号>&version=1&wSourceSubID=40001`、`nickname=<群名>`、`contact=在这里，发现更多~`。
+- 个人名片：同 app/view，`bizsrc=cardshare.cardshare`、`prompt=推荐联系人：<昵称>`，
+  `meta.contact{avatar=http://thirdqq.qlogo.cn/g?b=oidb&k=…&kti=…&s=140, nickname, contact=账号：<uin>, tag=推荐好友, tagIcon=null, jumpUrl=…show_pslcard?src_type=internal&source=sharecard&version=1&uin=<uin>}`，
+  `config{autosize:0, collect:1, ctime, forward:0, height:225, reply:1, round:1, token:<32hex>, type:"normal", width:526}`，
+  顶层还带 `appID/sourceName/actionData/actionData_A/sourceUrl` 与尾部 `text/extraApps/sourceAd/extra` 这些空字段。
+
+**改动**（`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 的 `sendContactCard`）：
+按上面的结构重写 JSON —— `app/view/bizsrc/ver/prompt` 对齐、`meta.contact` 五个字段齐、`config` 数值对齐、
+空字段也补上（少字段会让 QQ 走另一套渲染路径）。头像用 `https://q1.qlogo.cn/g?b=qq&nk=<uin>&s=140`。
+
+**真机验证**：
+- 发出去的卡片 `cardProbe` 结构已与原生一致；原生 QQ 会话列表预览显示 `推荐联系人：HaHa`；
+- 切到原生 QQ 页面看气泡：标题「HaHa」+ 副标题「推荐好友」，结构与原生名片一致；
+- **但头像仍是灰色占位图**（试过 https/http 两种 scheme、以及完全不带 avatar 字段，都不行）。
+
+**未解决（已知限制）**：原生个人名片的头像 URL 是 `thirdqq.qlogo.cn/g?b=oidb&k=<不透明串>&kti=<token>&s=140`，
+这个 `k/kti` 由 QQ 自己签发，我们既拿不到也给不出等价物；QQ 的名片控件不会退回「按 uin 自己去取」。
+
 ### 21:56 发版 v0.9.0（versionCode 16）
 
 - `app/build.gradle.kts:84-85` → `versionCode = 16` / `versionName = "0.9.0"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=0.9.0` / `versionCode=16`。
