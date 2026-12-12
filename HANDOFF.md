@@ -18,6 +18,16 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 14:00 定案：文件下载 2006045 在「关掉模块的原生 QQ」里同样复现
+
+- 判别实验（关键）：把 `io.github.haperwu.modernqq` 在 LSPosed 里置 `enabled=0`，重启，走**完全原生**的 QQ 界面点 HaHa 发来的 `MapAdKiller-20261127-2037.json`：
+  `NTKernel: transfer_report ReportWithResult step_err_code_:5 detail_err_code_:1005023 srv_err_code_:0`
+  → `OnFileTransferEnd … errCode[6], errMsg[传输失败，请稍后重试。]`，`FileBrowserActivityV2` 停在「继续下载(7.33KB)」。
+- 与模块内的结果完全一致 → **不是本模块的问题**，是 QQ 自己的 C2C 文件下载通道在这台设备/这个账号上失败（`srv_err_code_:0` 说明连服务端错误码都没拿到，卡在 step 5 取下载地址阶段）。
+- 另外排除了 DNS 拦截：`/system/etc/hosts` 只有 `127.0.0.1 localhost` 与 `::1 ip6-localhost`；`/data/adb/modules` 里没有 hosts 类模块。
+- 已恢复 `enabled=1` 并重启，`FATAL EXCEPTION` = 0。
+- 结论/建议（给用户）：换网络（WiFi ↔ 流量）、换设备登录同账号、或让对方改用「我的电脑/文件传输助手」再试；若都失败，属账号侧文件服务异常，需要从 QQ 这边排查（必要时退出重登）。
+
 ### 13:50 重发后的 json 仍然 2006045（说明不是过期）
 
 - 用户重发 `MapAdKiller-20261127-2037.json` 后重测：新 elementId `7718290046165778862`（msgId `…863`），预览页正常打开（`14天后到期 / 继续下载(7.33KB)`），点「继续下载」仍是：
