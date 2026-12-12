@@ -18,6 +18,21 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 13:30 文件预览定案：`FileMsgItem(MsgRecord)` + `enterFileBrowser`
+
+- 真机探针（hook `RichMediaBrowserApiImpl.enterFileBrowser`）抓到 QQ 自己点文件气泡时调用的就是：
+  `enterFileBrowser(mqq.app.AppRuntime, Context, AIOMsgItem)`，且传入的 `AIOMsgItem` 运行时类是
+  **`com.tencent.mobileqq.aio.msg.FileMsgItem`**，它有现成构造 **`FileMsgItem(MsgRecord)`**。
+- 于是 `QqBridge.openNativeFilePreview` 改为：
+  1. `fetchRawMsgRecord(chatId, msgId)` → `MsgRecord`
+  2. `Class.forName("com.tencent.mobileqq.aio.msg.FileMsgItem").getConstructor(MsgRecord::class.java).newInstance(record)`
+  3. `QRoute.api(IRichMediaBrowserApi)` → `enterFileBrowser(AppRuntime, Context, AIOMsgItem)`
+- 真机结果（`Zygisk - Sui-v13.5.4.3.zip`，1.53 MB）：页面直接列出 zip 目录
+  `共28项 / META-INF / lib / CHANGELOG.md / action.sh …`，与原生点气泡完全一致；`FATAL EXCEPTION` = 0。
+  两条入口都验证过：聊天里点文件气泡、`我的 → 我的文件` 点条目（日志 `fileOpen: … native preview`）。
+- 之前踩的坑（保留作为教训）：`enterOnlineFileBrowser` 打开的是「在线文件」变体页，只有「转离线查看 / 拒绝接收」，「转离线」必报「操作失败，请退出页面后重试」；`NTFileManageBridger.J` 无论 Activity 传 null 还是真实 Activity 都 `errCode:2006045`。文件本身没问题（关闭模块后在原生界面点同一条能直接看目录）。
+- 探针（`fileClickProbe`）已删除，`BUILD SUCCESSFUL in 58s`。
+
 ### 13:15 文件预览的坑：`enterOnlineFileBrowser` 打开的是「在线文件」变体页
 
 - 现象：`IRichMediaBrowserApi.enterOnlineFileBrowser(...)` 打开 `FileBrowserActivityV2` 后，页面只有「转离线查看 / 拒绝接收」，点「转离线查看」→ QQ 自己 Toast「操作失败，请退出页面后重试」。

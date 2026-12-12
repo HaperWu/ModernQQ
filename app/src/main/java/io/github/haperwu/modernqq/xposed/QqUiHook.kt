@@ -197,6 +197,7 @@ internal object QqUiHook {
 
 
 
+
     private fun hookActivityResume(module: ModernQQModule) {
         val method = Activity::class.java.getDeclaredMethod("onResume")
         module.hook(method).intercept { chain ->
