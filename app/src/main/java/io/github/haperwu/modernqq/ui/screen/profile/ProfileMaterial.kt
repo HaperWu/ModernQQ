@@ -171,6 +171,15 @@ fun ProfileMaterial(
                         )
                     },
                     {
+                        // 示例页面索引：聊天/文件/钱包等演示页面的统一入口。
+                        ProfileEntryMaterial(
+                            icon = Icons.Filled.Apps,
+                            title = stringResource(R.string.profile_samples),
+                            supporting = stringResource(R.string.profile_samples_summary),
+                            onClick = { navigator.push(Route.Samples) },
+                        )
+                    },
+                    {
                         ProfileEntryMaterial(
                             icon = Icons.Filled.Info,
                             title = stringResource(R.string.profile_about),

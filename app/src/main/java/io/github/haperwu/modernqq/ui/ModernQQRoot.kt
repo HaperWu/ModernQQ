@@ -68,6 +68,7 @@ import io.github.haperwu.modernqq.ui.navigation3.Navigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.navigation3.rememberNavigator
 import io.github.haperwu.modernqq.ui.screen.about.AboutScreen
+import io.github.haperwu.modernqq.ui.screen.samples.SamplesScreen
 import io.github.haperwu.modernqq.ui.screen.chat.ChatDetailScreen
 import io.github.haperwu.modernqq.ui.screen.forward.ForwardScreen
 import io.github.haperwu.modernqq.ui.screen.chat.ChatInfoScreen
@@ -247,6 +248,7 @@ fun ModernQQRoot(
                         entry<Route.Settings>(swipeDismiss = swipeDismiss) { SettingPager(navigator) }
                         entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
                         entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
+                        entry<Route.Samples>(swipeDismiss = swipeDismiss) { SamplesScreen() }
                         entry<Route.ChatDetail>(swipeDismiss = swipeDismiss) { key ->
                             ChatDetailScreen(key.chatId, key.jumpToSeq, key.jumpToMsgId)
                         }

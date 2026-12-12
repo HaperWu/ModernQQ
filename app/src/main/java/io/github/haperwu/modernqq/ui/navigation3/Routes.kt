@@ -204,4 +204,9 @@ sealed interface Route : NavKey, Parcelable {
     @Parcelize
     @Serializable
     data object About : Route
+
+    /** 示例页面索引：把各处「样例/演示」入口收拢成一个子菜单，避免首页直接落到某一页。 */
+    @Parcelize
+    @Serializable
+    data object Samples : Route
 }

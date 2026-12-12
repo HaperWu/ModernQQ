@@ -206,6 +206,15 @@ fun ProfileMiuix(
                                 onClick = { navigator.push(Route.Settings) },
                             )
                         },
+                        CardItem("samples") {
+                            // 示例页面索引：演示页面的统一入口。
+                            ProfileEntryMiuix(
+                                icon = Icons.Filled.Apps,
+                                title = stringResource(R.string.profile_samples),
+                                summary = stringResource(R.string.profile_samples_summary),
+                                onClick = { navigator.push(Route.Samples) },
+                            )
+                        },
                         CardItem("about") {
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.Info,

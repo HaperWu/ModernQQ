@@ -68,6 +68,16 @@
     <string name="profile_theme_summary">莫奈取色、色彩风格与动态配色</string>
     <string name="profile_about">关于</string>
     <string name="profile_about_summary">版本信息与开源许可</string>
+    <string name="profile_samples">示例页面</string>
+    <string name="profile_samples_summary">聊天、文件、钱包、资料等页面索引</string>
+    <string name="samples_title">示例页面</string>
+    <string name="samples_summary">用于预览各页面在示例数据下的样子；接入 QQ 后这些页面会显示真实数据。</string>
+    <string name="samples_chat">聊天详情</string>
+    <string name="samples_chat_info">聊天信息</string>
+    <string name="samples_contact">联系人资料</string>
+    <string name="samples_my_guilds">我的频道</string>
+    <string name="samples_edit_profile">编辑资料</string>
+    <string name="samples_color_palette">界面风格</string>
     <string name="profile_account_id">QQ 号：%s</string>
 
     <!-- ========== 设置页 ========== -->

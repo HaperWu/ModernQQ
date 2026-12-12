@@ -1,3 +1,16 @@
+### 04:23 「示例页面」收成子菜单（我的 → 示例页面）
+
+- 背景：示例/演示页面原先只能通过 debug 包的 `qa_route` 深链（`MainActivity` 里 `--es qa_route wallet` 那套）进入，散落且不可发现。
+- 新增：
+  - `ui/navigation3/Routes.kt`：`data object Samples : Route`。
+  - `ui/screen/samples/SamplesScreen.kt`：`SampleEntry(labelRes, route)` + `sampleEntries`（聊天详情 / 聊天信息 / 联系人资料 / 我的文件 / 钱包 / 服务 / 分组 / 公众号 / 我的频道 / 编辑资料 / 新的朋友 / 群聊 / 界面风格 / 设置 / 关于）+ 按 `LocalUiMode` 分发。
+  - `SamplesMaterial.kt`：`ExpressiveScaffold` + `SegmentedColumn` 行。
+  - `SamplesMiuix.kt`：`HyperTopAppBar` + `groupedCardItems` + `ArrowPreference`（`rememberPageBackdrop(LocalEnableBlur.current)`）。
+- 入口：`ProfileMaterial.kt` / `ProfileMiuix.kt` 在「关于」上方新增「示例页面」行（`profile_samples` / `profile_samples_summary`）。
+- 字符串：`profile_samples`、`profile_samples_summary`、`samples_title`、`samples_summary`、`samples_chat`、`samples_chat_info`、`samples_contact`、`samples_my_guilds`、`samples_edit_profile`、`samples_color_palette`。
+- 真机（独立 App，`io.github.haperwu.modernqq`）：我的 → 示例页面 → 列表 15 项；点「聊天详情」进入示例会话（ModernQQ 项目组），`FATAL EXCEPTION` = 0；Material / Miuix 两种风格均正常渲染。
+- 未复现「打开 ModernQQ 主界面直接落在关于页」：`MainActivity` 的 launcher 入口固定 `Route.Main`（`ModernQQRoot.kt:159 rememberNavigator(Route.Main)`），pager `initialPage = 0`，实测冷启落在「消息」。若在别的入口（LSPosed 模块页 / 通知 / 快捷方式）看到关于页，需要具体入口再查。
+
 ### 04:12 发版 v0.9.2（versionCode 18）
 
 - 相对 v0.9.1 的实质变更只有一条：`8380beb fix(voice): 适配 QQ 9.2.55 播放入口改名(z/v/u)与设备 helper 初始化(H)，修复语音无声`（另有两条验收/验证文档提交）。
