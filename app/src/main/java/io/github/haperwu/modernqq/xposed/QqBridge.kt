@@ -6359,6 +6359,44 @@ internal object QqBridge {
      *    最长 90s（200ms/次），拿到路径后 openLocalFile。
      * 阻塞，需在 IO 线程调用；日志前缀 `fileOpen:`。
      */
+    /**
+     * 在宿主常见目录里按「文件名 + 大小」找一个已下载的文件（QQ 下载完通常落在
+     * `Tencent/QQfile_recv`、`cacheDir`、`filesDir` 等，内核缓存表不一定有）。
+     */
+    private fun findCachedFile(name: String, size: Long): String? {
+        if (name.isBlank()) return null
+        val context = appContext() ?: return null
+        val roots = ArrayList<java.io.File>()
+        HostPaths.externalDataDir()?.let { ext ->
+            roots += java.io.File(ext, "Tencent")
+            roots += java.io.File(ext, "Tencent/QQfile_recv")
+            roots += java.io.File(ext, "Tencent/TIMfile_recv")
+            roots += java.io.File(ext, "Tencent/QQ")
+        }
+        roots += java.io.File(context.cacheDir, "QQfile_recv")
+        roots += java.io.File(context.filesDir, "QQfile_recv")
+        roots += context.filesDir
+        roots += context.cacheDir
+        val stack = java.util.ArrayDeque<java.io.File>()
+        roots.filter { it.isDirectory }.forEach { stack.push(it) }
+        var scanned = 0
+        while (stack.isNotEmpty() && scanned < 20000) {
+            val dir = stack.pop()
+            val children = dir.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (stack.size < 2048) stack.push(child)
+                    continue
+                }
+                scanned++
+                if (!child.name.equals(name, ignoreCase = true)) continue
+                if (size > 0L && child.length() != size) continue
+                if (pathUsable(child.absolutePath)) return child.absolutePath
+            }
+        }
+        return null
+    }
+
     fun downloadAndOpenFile(chatId: String, msgId: Long, elementId: Long, knownPath: String?): Boolean {
         if (!isHost) return false
         // 1) 已有本地路径：直接打开。
@@ -6380,6 +6418,15 @@ internal object QqBridge {
                     "(peerUid=${meta.peerUid}, elementId=$elementId, msgId=$msgId)",
             )
             return false
+        }
+        // 2.5) 内核缓存表没命中：按文件名+大小在本机常见下载目录里找一遍
+        //（QQ 下载完的文件经常只在 Tencent/QQfile_recv、cacheDir 里，没写回内核缓存）。
+        runCatching { fileElementState(chatId, msgId, elementId) }.getOrNull()?.let { state ->
+            val hit = findCachedFile(state.fileName, state.fileSize)
+            if (hit != null) {
+                Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId scanned path=${hit.take(120)}")
+                return openLocalFile(hit)
+            }
         }
         val requested = requestRichMediaElementDownload(chatId, msgId, elementId)
         if (!requested) return false
@@ -23985,6 +24032,10 @@ internal object QqBridge {
                         message.timeLabel
                     },
                     from = chat.name,
+                    path = message.mediaPath.orEmpty(),
+                    chatId = chat.id,
+                    msgId = message.msgId,
+                    elementId = message.elementId,
                 )
                 if (out.size >= limit) break
             }

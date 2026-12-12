@@ -14,6 +14,12 @@ data class FileItem(
     val size: String,
     val timeLabel: String,
     val from: String = "",
+    /** 本地文件路径（QQ 已下载时非空）。 */
+    val path: String = "",
+    /** 来源会话与消息定位（打开/下载用）。 */
+    val chatId: String = "",
+    val msgId: Long = 0L,
+    val elementId: Long = 0L,
 )
 
 @Immutable

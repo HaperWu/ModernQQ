@@ -26,6 +26,7 @@
     <string name="loading">加载中…</string>
     <string name="feature_coming_soon">该功能将在后续版本实现</string>
     <string name="external_link_open_failed">无法打开链接</string>
+    <string name="files_open_failed">打不开这个文件（可能还没下载）</string>
 
     <!-- ========== 消息页 ========== -->
     <string name="chats">消息</string>

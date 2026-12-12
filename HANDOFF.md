@@ -1,3 +1,15 @@
+### 10:55 「我的文件」里的文件可以点开了
+
+- 需求：`我的文件` 列表点文件以前只弹「该功能将在后续版本实现」，现在要真能打开。
+- 数据：`FileItem`（`data/model/Content.kt`）新增 `path/chatId/msgId/elementId`；`QqBridge.loadMyFiles()` 从消息回填（`mediaPath`、`chat.id`、`message.msgId`、`message.elementId`）。
+- 交互：`FilesMaterial.kt` / `FilesMiuix.kt` 的行点击与「更多」都走 `openFile(file)` → `AppDataSources.messageSource.downloadAndOpenFile(chatId, msgId, elementId, path)`（IO 线程；失败弹 `files_open_failed`）。两套 UI 同步。
+- 桥接补强：`QqBridge.downloadAndOpenFile()` 在「内核缓存表没命中」之后、发起 richmedia 下载之前，先按「文件名 + 大小」在 `Tencent/QQfile_recv`、`Tencent/TIMfile_recv`、`cacheDir`、`filesDir` 等常见目录扫一遍（`findCachedFile`，深度/数量都有上限），命中直接开。
+- 真机（`a1.jpg` 411.7 KB，10:50 发到测试群）：
+  `fileOpen: msg=7792461494160244898 elem=7718244458628933293 cached path=/data/user/0/com.tencent.mobileqq/cache/chat_media/…/a1.jpg`
+  `fileOpen: ok name=a1.jpg mime=image/jpeg authority=FileProvider7Helper`
+  `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
+- 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
+
 ### 10:10 位置卡片首次渲染就带底图
 
 - 背景：旧实现要「点开一次地图页」才由 `:map` 进程截图生成缩略图，新坐标首次只有文字。
