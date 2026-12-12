@@ -190,6 +190,10 @@ import io.github.haperwu.modernqq.ui.component.WavyProgressBar
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 
 /**
  * 聊天详情页（Material 3 Expressive 风格）。
@@ -929,7 +933,11 @@ internal fun ChatMessageItemMaterial(
             TimeSeparatorMaterial(separator)
         }
         if (message.type == ChatMessageType.SYSTEM) {
-            SystemMessageMaterial(message.content)
+            SystemMessageMaterial(
+                text = message.content,
+                raw = message.systemRaw,
+                unknown = message.systemUnknown,
+            )
         } else {
             MessageRowMaterial(
                 message = message,
@@ -2156,7 +2164,14 @@ private fun TimeSeparatorMaterial(text: String) {
 }
 
 @Composable
-private fun SystemMessageMaterial(text: String) {
+private fun SystemMessageMaterial(
+    text: String,
+    raw: String = "",
+    unknown: Boolean = false,
+) {
+    var showRaw by remember { mutableStateOf(false) }
+    val hasRaw = raw.isNotBlank()
+    val hint = stringResource(R.string.chat_system_raw_hint)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2167,14 +2182,57 @@ private fun SystemMessageMaterial(text: String) {
             shape = RoundedCornerShape(50),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = if (hasRaw) {
+                Modifier.clickable { showRaw = true }
+            } else {
+                Modifier
+            },
         ) {
             Text(
-                text = text,
+                // 认不出来的灰条：正文是兜底文案，后面明确提示可以看原文。
+                text = if (unknown && hasRaw) "$text · $hint" else text,
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
     }
+    if (hasRaw) {
+        SystemMessageRawDialogMaterial(
+            show = showRaw,
+            raw = raw,
+            onDismiss = { showRaw = false },
+        )
+    }
+}
+
+/** 「系统消息原文」弹层：灰条没能解析成一句话时，把 XML/JSON 原样给人看。 */
+@Composable
+private fun SystemMessageRawDialogMaterial(
+    show: Boolean,
+    raw: String,
+    onDismiss: () -> Unit,
+) {
+    if (!show) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chat_system_raw_title)) },
+        text = {
+            SelectionContainer {
+                Text(
+                    text = raw,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.chat_system_raw_close))
+            }
+        },
+    )
 }
 
 /** 输入栏：+ / 关闭附件面板、圆角输入框、表情、空态麦克风 / 非空发送按钮。 */

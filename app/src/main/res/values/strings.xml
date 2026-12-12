@@ -425,6 +425,9 @@
     <string name="chat_plus_one_unavailable">当前为独立 App 预览，+1 需在 QQ 宿主内使用</string>
     <string name="chat_plus_one_failed">+1 失败</string>
     <string name="chat_plus_one_forward_failed">+1 失败：这条消息无法转发到当前会话</string>
+    <string name="chat_system_raw_title">系统消息原文</string>
+    <string name="chat_system_raw_hint">点击查看原文</string>
+    <string name="chat_system_raw_close">关闭</string>
     <!-- ========== 群文件页 ========== -->
     <string name="group_files_title">群文件</string>
     <string name="group_files_all_files">全部文件</string>

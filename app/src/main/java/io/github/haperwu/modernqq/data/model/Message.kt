@@ -80,6 +80,13 @@ data class ChatMessage(
     val atList: List<ChatAt> = emptyList(),
     val type: ChatMessageType = ChatMessageType.TEXT,
     val content: String = "",
+    /**
+     * 系统（灰条）消息的原始载荷：`subElementType` + XML/JSON/本地 extra 的可读快照。
+     * 空串表示这条系统消息没有可展开的原文（例如纯本地生成的提示）。
+     */
+    val systemRaw: String = "",
+    /** 系统消息属于「未能识别」的类型：此时 [content] 是兜底文案，界面要引导用户看原文。 */
+    val systemUnknown: Boolean = false,
     /** 气泡下方/时间分隔条上的时间文本 */
     val timeLabel: String = "",
     /** 对方是否已读（仅自己发出的消息） */

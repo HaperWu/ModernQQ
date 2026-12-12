@@ -911,7 +911,11 @@ internal fun ChatMessageItemMiuix(
             TimeSeparatorMiuix(separator)
         }
         if (message.type == ChatMessageType.SYSTEM) {
-            SystemMessageMiuix(message.content)
+            SystemMessageMiuix(
+                text = message.content,
+                raw = message.systemRaw,
+                unknown = message.systemUnknown,
+            )
         } else {
             MessageRowMiuix(
                 message = message,
@@ -2111,7 +2115,14 @@ private fun TimeSeparatorMiuix(text: String) {
 }
 
 @Composable
-private fun SystemMessageMiuix(text: String) {
+private fun SystemMessageMiuix(
+    text: String,
+    raw: String = "",
+    unknown: Boolean = false,
+) {
+    var showRaw by remember { mutableStateOf(false) }
+    val hasRaw = raw.isNotBlank()
+    val hint = stringResource(R.string.chat_system_raw_hint)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2121,16 +2132,27 @@ private fun SystemMessageMiuix(text: String) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(colorScheme.surfaceContainerHigh),
+                .background(colorScheme.surfaceContainerHigh)
+                .then(if (hasRaw) Modifier.clickable { showRaw = true } else Modifier),
         ) {
             Text(
-                text = text,
+                // 认不出来的灰条：正文是兜底文案，后面明确提示可以看原文。
+                text = if (unknown && hasRaw) "$text · $hint" else text,
                 fontSize = 11.sp,
                 color = colorScheme.onSurfaceVariantSummary,
                 maxLines = 2,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
+    }
+    if (hasRaw) {
+        io.github.haperwu.modernqq.ui.component.miuix.glass.GlassRawTextDialog(
+            show = showRaw,
+            onDismissRequest = { showRaw = false },
+            title = stringResource(R.string.chat_system_raw_title),
+            text = raw,
+            closeText = stringResource(R.string.chat_system_raw_close),
+        )
     }
 }
 

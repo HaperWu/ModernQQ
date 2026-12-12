@@ -298,3 +298,10 @@
 - 已做：按会话持久化（`data/repository/PlusOneMarks.kt`，prefs `modernqq_plus_one`，每会话上限 200 条），
   离开/重进聊天页、进程重启后标记仍在；非文本复读失败时给「无法转发到当前会话」的明确提示。
 - 未做：服务器侧表情回应同步（别人的 +1 看不到）；标记不随「清空聊天记录」自动清理（需要时调 `PlusOneMarks.clear`）。
+
+## 系统消息（灰条）
+
+- 已做：补 `emojiReply/block/wallet/aioOp` 四类灰条；XML 灰条属性与标签体两种取文案方式；
+  每条灰条都带 `systemRaw` 快照，点胶囊可看原文（两套 UI）。
+- 未做：`aioOpGrayTipElement.operateType` 各取值的文案（语义无公开定义）；
+  `systemUnknown` 兜底分支无真实数据验证。

@@ -1,3 +1,51 @@
+### 19:10 系统消息（灰条）解析扩展 + 原文可展开
+
+**起因**：灰条原来只覆盖 JSON / XML / 撤回 / 好友 / 群 / 本地 / feedMsg / fileReceipt 几类，
+落到 `[系统消息]` 就只剩一句「看不懂」，用户也没法自己看原始内容。
+
+**解析侧**（`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`）：
+- 用 dexdump 摸了 `GrayTipElement` 的**权威字段表**（`classes2.dex` 定义，14 个子元素）：
+  `aioOpGrayTipElement / blockGrayTipElement / buddyElement / emojiReplyElement / essenceElement /
+  feedMsgElement / fileReceiptElement / groupElement / jsonGrayTipElement / localGrayTipElement /
+  proclamationElement / revokeElement / walletGrayTipElement / xmlElement`。
+- 新增四类分支（原来直接掉到兜底）：
+  - `emojiReplyElement` → 「有成员用表情回应了消息」；
+  - `blockGrayTipElement` → `getBlock()` 为 true「该会话的消息已被屏蔽」，false「消息屏蔽已解除」；
+  - `walletGrayTipElement` → 解 `getReceiverRichContent/getSenderRichContent/getBroadcastRichContent`
+    的 UTF-8 JSON，取 `title/summary/wishing/desc/content/text` 之一；
+  - `aioOpGrayTipElement` → 「会话操作提示（type=N）」（operateType 语义无公开文档，不猜）。
+- XML 灰条提取增强（`xmlGrayText`）：属性名增加 `brief/desc/message/tips/tip`；
+  没有可读属性时再扫标签体 `<title|summary|content|text|desc|brief>…</…>`。
+- 新增 `grayTipRaw(gray)`：拼出 `subElementType=N` + `json=`/`abstract=`/`xml=`/`localExtra=`；
+  这些都没有就退回 `gray.toString()`（各子元素都有 toString，能一眼看到 operatorNick/wording 等）。
+  上限 `GRAY_TIP_RAW_MAX = 4000` 字符。
+
+**模型侧**：`ChatMessage` 加 `systemRaw: String = ""` 与 `systemUnknown: Boolean = false`
+（`data/model/Message.kt`）；`ElementInfo` 同名两字段，`describeElements` 的
+`ELEMENT_TYPE_GRAY_TIP` 分支改成 `ElementInfo(type = SYSTEM, content = text, systemRaw = …, systemUnknown = text == GRAY_TIP_FALLBACK_TEXT)`。
+`systemUnknown` 只在真的掉到 `[系统消息]` 兜底时为 true。
+
+**界面侧**：
+- Material（`ui/screen/chat/ChatDetailMaterial.kt`）：`SystemMessageMaterial(text, raw, unknown)`，
+  有 `raw` 时胶囊 `clickable` → `AlertDialog` + `SelectionContainer` + 竖向滚动展示原文；
+  `unknown` 时正文后面追加「· 点击查看原文」。
+- Miuix（`ui/screen/chat/ChatDetailMiuix.kt`）：同签名同交互，弹层用新增的
+  `ui/component/miuix/glass/GlassDialogs.kt#GlassRawTextDialog(show, onDismissRequest, title, text, closeText)`
+  （`GlassDialog` + 可滚动的 `SelectionContainer` + 单个「关闭」按钮）。
+- 新增文案：`chat_system_raw_title`「系统消息原文」、`chat_system_raw_hint`「点击查看原文」、
+  `chat_system_raw_close`「关闭」。
+
+**真机验证**（群 `tim_2_1136847965`）：发一条文本 → 撤回，生成灰条「你猜猜撤回了什么。」；
+- Miuix 模式点灰条 → 玻璃弹层「系统消息原文」，内容为
+  `subElementType=1` + `GrayTipElement{subElementType=1,revokeElement=RevokeElement{operatorNick=Haper,
+  … isSelfOperate=true,wording=你猜猜撤回了什么。},…}`；
+- 切到 Material 再点 → M3 对话框同样弹出、内容一致；两轮 `FATAL EXCEPTION` = 0。
+
+**已知边界**：
+- `systemUnknown` 的「兜底文案 + 点击查看原文」这条分支**没有真实数据触发过**（手上的灰条都能识别）。
+- `aioOpGrayTipElement` 只给中性描述：`operateType` 的取值含义没有公开定义，不臆测。
+- 原文是快照不是原文二进制：XML 截断到 4000 字符，钱包 richContent 只取可读 JSON 字段。
+
 ### 19:00 「+1」标记改为按会话持久化 + 非文本复读的失败提示
 
 **问题**：气泡旁那个小「+1」原先只存在 `ChatDetailScreen` 的 `remember` 里，离开聊天页再进来标记就没了，
