@@ -3,20 +3,21 @@ name: Sync release to Xposed Module Repository
 # 源码仓库一发版，就把 APK 同步到 LSPosed 模块仓库（Xposed-Modules-Repo/<应用ID>）。
 # 模块站点的条目读的是 org 仓库的 release，不是本仓库的 release —— 不同步的话站点永远停在旧版本。
 #
-# ⚠️ 关键点：在模块仓库里建 release 时，必须用一个「不合规」的 tag 名（这里用 v<version>）。
-#
-# 原因在 bot 源码 src/index.ts 最后一段：
+# 建 release 时必须用「合规」的 tag 名 <versionCode>-<versionName>，原因见 bot 源码 src/index.ts：
 #     const newTagName = `${versionCode}-${versionName.replace(" ", "_")}`
-#     if (tagName === newTagName) return          // ← 这一行
-#     await createEmptyCommit(newTagName)         // 造 orphan commit（空树、无 parent、committer date=当前）
-#     await setReleaseTag(newTagName)             // 把 release 的 tag 改名过去
+#     if (tagName === newTagName) return          // ← 名字已合规就直接返回，不造 orphan commit
+#     await createEmptyCommit(newTagName)
+#     await setReleaseTag(newTagName)
+# 如果用不合规的名字（如 v0.9.0）建 release，会同时触发两条 bot run（一条对 v0.9.0、一条对 16-0.9.0），
+# 它们并发抢建同一个 ref：createRef 报 "Reference already exists" → catch 里 updateRef 又报
+# "Reference does not exist" → 抛错 → bot 走 setDraft()，把 release 变成 draft 空壳，站点就看不到新版本。
+# 直接用合规 tag 建，bot 立刻 return，既不建 commit 也不会 setDraft。
 #
-# 如果直接用合规 tag（比如 14-0.7.3）建 release，bot 判定「名字已经对了」直接 return，
-# 于是 tag 留在原来那个 commit 上，所有 release 的 created_at 挤成同一个值。
-# GitHub 的 release 列表在 created_at 全并列时会退化成 **tag 字符串降序**，
-# 于是 '9-0.5.0' 排在 '13-0.7.2' 前面，站点 latestRelease 就错成了 0.5.0。
-# 用一个 v<version> 之类的名字建 release，bot 才会真正执行改名 + 造 orphan commit，
-# 每个 release 的 created_at 才会各不相同且递增，排序和 latestRelease 才正确。
+# 另注：站点 modules.lsposed.org 的「最新版」= 该仓库 releases 数组首项（assignLatestReleases 取首个
+# 非 prerelease 项，且 module/[name].astro 的 Latest 盒子直接取 releases[0]）。当 release 数 > 5 时
+# 站点走 REST 分支，而 GitHub REST /releases 忽略 sort 参数、按 **tag 名字符串降序** 返回，
+# 于是 '9-0.5.0' 会排在 '16-0.9.0' 前面。⇒ versionCode 必须保持同一位数宽度；
+# 一旦跨位数（99 → 100），要把旧的窄位 release 设为 draft（draft 会被站点过滤掉），否则最新版会错。
 on:
   release:
     types: [published]
@@ -55,10 +56,9 @@ jobs:
           [ -n "$VER" ] || { echo "::error::module.prop 里没有 version"; exit 1; }
           [ -n "$VC" ] || { echo "::error::module.prop 里没有 versionCode"; exit 1; }
           TARGET="Xposed-Modules-Repo/$APP_ID"
-          # bot 最终会把这个 release 改名成 <versionCode>-<versionName>
+          # 合规 tag：bot 见到名字已正确就直接 return，不会 setDraft
           BOT_TAG="$VC-$VER"
-          # 但我们用一个不合规的名字来建，否则 bot 直接 return 不造 orphan commit
-          CREATE_TAG="v$VER"
+          CREATE_TAG="$BOT_TAG"
           export APP_ID VER VC TARGET BOT_TAG CREATE_TAG
           echo "   APP_ID=$APP_ID  version=$VER  versionCode=$VC"
           echo "   target=$TARGET  bot_tag=$BOT_TAG  create_tag=$CREATE_TAG"
@@ -116,7 +116,7 @@ jobs:
             curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "$BODY_PATCH" \
               "$API/repos/$TARGET/releases/$RID" >/dev/null
           else
-            echo "   新建 release（tag=$CREATE_TAG，交给 bot 改名成 $BOT_TAG 并造 orphan commit）"
+            echo "   新建 release（tag=$CREATE_TAG，合规名，bot 会直接放行）"
             RID=$(curl -s -X POST -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "$BODY" \
               "$API/repos/$TARGET/releases" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('id',''))")
           fi
@@ -162,4 +162,4 @@ jobs:
           print("   README 已更新")
           PY
 
-          echo "== 完成：bot 会把 tag 改成 $BOT_TAG 并造 orphan commit，站点随后重建（通常几分钟，官方说法 ≤3 个工作日）=="
+          echo "== 完成：站点由 webhook 去抖后触发重建（通常几分钟，官方说法 ≤3 个工作日）=="
