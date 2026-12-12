@@ -18,6 +18,14 @@ internal object HostPaths {
     /** 宿主包名。 */
     const val PACKAGE = "com.tencent.mobileqq"
 
+    /**
+     * 模块自己的包名。
+     *
+     * 只有设置写回要用到它：宿主进程改设置后，用显式组件广播把值送给模块 App 的
+     * `sync/SettingsSyncReceiver`（跨进程、跨 uid）。
+     */
+    const val MODULE_PACKAGE = "io.github.haperwu.modernqq"
+
     /** QQ 的 FileProvider（QQ 9.3.75 manifest 实测存在）。 */
     const val FILE_PROVIDER = "com.tencent.mobileqq.fileprovider"
     const val FILE_PROVIDER_EXTERNAL = "com.tencent.mobileqq.external.fileprovider"

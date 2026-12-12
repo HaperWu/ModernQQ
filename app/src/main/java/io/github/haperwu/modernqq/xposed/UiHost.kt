@@ -190,6 +190,7 @@ internal object UiHost {
         val resources = moduleResources ?: activity.resources
         val remotePrefs = runCatching { module.getRemotePreferences("settings") }.getOrNull()
         val settingsPrefs = HostSettingsPrefs(
+            context = activity,
             remote = remotePrefs,
             local = activity.getSharedPreferences(HOST_PREFS, Context.MODE_PRIVATE),
         )

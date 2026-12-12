@@ -17,6 +17,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ModernQQ">
 
+        <!-- 宿主（QQ 进程）改设置后，用显式组件广播把改动送回来，由模块自己写自己的偏好。
+             试过的其它通道都不通：provider+call → Unknown authority；startService → 后台服务被禁；
+             getRemotePreferences.edit → libxposed 只读实现。 -->
+        <receiver
+            android:name=".sync.SettingsSyncReceiver"
+            android:exported="true" />
+
         <!-- Xposed 模块声明（libxposed API 102，LSPosed 加载入口由 META-INF/xposed/java_init.list 指定） -->
         <meta-data
             android:name="xposedmodule"
