@@ -305,6 +305,11 @@
     <string name="files_yesterday">昨天</string>
     <string name="files_earlier">更早</string>
     <string name="files_empty">暂无文件</string>
+    <string name="files_menu_open">打开</string>
+    <string name="files_menu_forward">转发</string>
+    <string name="files_menu_locate">查看来源聊天</string>
+    <string name="files_menu_copy_name">复制文件名</string>
+    <string name="files_menu_name_copied">已复制文件名</string>
 
     <!-- ========== 钱包 / 服务 ========== -->
     <string name="wallet_title">钱包</string>
