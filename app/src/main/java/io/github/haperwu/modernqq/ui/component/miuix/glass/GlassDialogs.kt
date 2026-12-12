@@ -24,6 +24,13 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassTextFieldDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 
 /**
  * Miuix HyperOS4 玻璃弹层封装（Phase 2d）。
@@ -226,5 +233,56 @@ fun GlassSheet(
         onDismissFinished = onDismissFinished,
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/**
+ * 玻璃「只读长文本」对话框：用来展示系统消息（灰条）的原始 XML/JSON。
+ *
+ * 与其它玻璃弹层一致：**常驻组合**，靠 [show] 控制显隐；文本可滚动、可长按选择。
+ *
+ * @param show 是否显示
+ * @param onDismissRequest 点击外部 / 返回手势 / 「关闭」按钮
+ * @param title 标题
+ * @param text 要展示的原文
+ * @param closeText 「关闭」按钮文案
+ */
+@Composable
+fun GlassRawTextDialog(
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    title: String,
+    text: String,
+    closeText: String,
+) {
+    GlassDialog(
+        show = show,
+        onDismissRequest = onDismissRequest,
+        backdrop = LocalPageBackdrop.current,
+        title = title,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = text,
+                        style = MiuixTheme.textStyles.footnote1,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            GlassDialogButton(
+                onClick = onDismissRequest,
+                modifier = Modifier.fillMaxWidth(),
+                role = GlassDialogButtonRole.Primary,
+            ) {
+                Text(text = closeText, style = MiuixTheme.textStyles.button)
+            }
+        }
     }
 }

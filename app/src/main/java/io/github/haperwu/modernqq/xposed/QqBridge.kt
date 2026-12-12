@@ -8933,6 +8933,8 @@ internal object QqBridge {
             atMe = atMe,
             type = described.type,
             content = described.content,
+            systemRaw = described.systemRaw,
+            systemUnknown = described.systemUnknown,
             atList = described.atList,
             timeLabel = timeLabel,
             isRead = true,
@@ -9047,6 +9049,10 @@ internal object QqBridge {
         val superEmojiHeight: Int = 0,
         /** 本条消息里的 @ 片段（TextElement 的 atType/atNtUid）。 */
         val atList: List<ChatAt> = emptyList(),
+        /** 系统消息（灰条）的原始载荷快照，供「查看原文」展开。 */
+        val systemRaw: String = "",
+        /** 系统消息未能识别（content 是兜底文案）。 */
+        val systemUnknown: Boolean = false,
     )
 
     // ---------------------------------------------------------------------
@@ -10204,8 +10210,59 @@ internal object QqBridge {
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
+    /** 灰条完全无法识别时的兜底文案；界面据此判断「这条系统消息需要展开原文」。 */
+    private val GRAY_TIP_FALLBACK_TEXT = "[系统消息]"
+
+    /** 「查看原文」最多展示多少字符（XML 灰条可能带很长的模板）。 */
+    private const val GRAY_TIP_RAW_MAX = 4000
+
+    private fun grayTipSnippet(raw: String?): String =
+        raw?.trim().orEmpty().take(GRAY_TIP_RAW_MAX)
+
+    /**
+     * 灰条原始载荷快照：`subElementType` + 各类子元素的 XML/JSON/extra 文本。
+     * 只做展示用（用户点「查看原文」），不参与业务判断。
+     */
+    private fun grayTipRaw(gray: Any): String {
+        val sb = StringBuilder()
+        (invokeGetter(gray, "getSubElementType") as? Number)?.let {
+            sb.append("subElementType=").append(it).append('\n')
+        }
+        var hasPayload = false
+        invokeGetter(gray, "getJsonGrayTipElement")?.let { json ->
+            (invokeGetter(json, "getJsonStr") as? String)?.takeIf { it.isNotBlank() }?.let {
+                sb.append("json=").append(grayTipSnippet(it)).append('\n')
+                hasPayload = true
+            }
+            (invokeGetter(json, "getRecentAbstract") as? String)?.takeIf { it.isNotBlank() }?.let {
+                sb.append("abstract=").append(grayTipSnippet(it)).append('\n')
+                hasPayload = true
+            }
+            (invokeGetter(json, "getBusiId") as? String)?.takeIf { it.isNotBlank() }?.let {
+                sb.append("busiId=").append(it).append('\n')
+            }
+        }
+        invokeGetter(gray, "getXmlElement")?.let { xml ->
+            (invokeGetter(xml, "getContent") as? String)?.takeIf { it.isNotBlank() }?.let {
+                sb.append("xml=").append(grayTipSnippet(it)).append('\n')
+                hasPayload = true
+            }
+        }
+        invokeGetter(gray, "getLocalGrayTipElement")?.let { local ->
+            (invokeGetter(local, "getExtraJson") as? String)?.takeIf { it.isNotBlank() }?.let {
+                sb.append("localExtra=").append(grayTipSnippet(it)).append('\n')
+                hasPayload = true
+            }
+        }
+        if (!hasPayload) {
+            // 结构化子元素（撤回/群/好友/表情回应/屏蔽/会话操作/钱包等）：各实现都有 toString()。
+            runCatching { sb.append(gray.toString()) }
+        }
+        return sb.toString().trim().take(GRAY_TIP_RAW_MAX)
+    }
+
     private fun grayTipText(gray: Any?): String {
-        if (gray == null) return "[系统消息]"
+        if (gray == null) return GRAY_TIP_FALLBACK_TEXT
         // 1) JSON 灰条：recentAbstract 通常就是一句可读摘要
         val json = invokeGetter(gray, "getJsonGrayTipElement")
         if (json != null) {
@@ -10334,8 +10391,45 @@ internal object QqBridge {
             ?.takeIf { it.isNotBlank() }?.let { return "文件「$it」" }
         if (invokeGetter(gray, "getEssenceElement") != null) return "该消息已被设为精华"
         if (invokeGetter(gray, "getProclamationElement") != null) return "群公告已更新"
-        return "[系统消息]"
+        // 9) 表情回应灰条：只说事实，具体是哪条消息看原文。
+        if (invokeGetter(gray, "getEmojiReplyElement") != null) return "有成员用表情回应了消息"
+        // 10) 屏蔽灰条：block=true 表示会话被屏蔽。
+        invokeGetter(gray, "getBlockGrayTipElement")?.let { block ->
+            val blocked = (invokeGetter(block, "getBlock") as? Boolean) ?: false
+            return if (blocked) "该会话的消息已被屏蔽" else "消息屏蔽已解除"
+        }
+        // 11) 钱包灰条（红包/转账等运营提示）：richContent 里通常带一句可读文案。
+        invokeGetter(gray, "getWalletGrayTipElement")?.let { wallet ->
+            walletGrayTipText(wallet)?.let { return it }
+        }
+        // 12) 会话操作灰条：operateType 的取值语义没有公开文档，只给中性描述，原文里能看到具体值。
+        (invokeGetter(gray, "getAioOpGrayTipElement") as? Any)?.let { aioOp ->
+            val opType = (invokeGetter(aioOp, "getOperateType") as? Number)?.toInt() ?: 0
+            return "会话操作提示（type=$opType）"
+        }
+        return GRAY_TIP_FALLBACK_TEXT
     }
+
+    /**
+     * 钱包灰条（红包/转账/支付提示）转文本：`senderRichContent`/`receiverRichContent`
+     * 是 UTF-8 的 JSON 字节，里面通常有 title/summary/wishing 之类的可读字段。
+     * 取不到就返回 null，让调用方继续走兜底（原文仍可展开）。
+     */
+    private fun walletGrayTipText(wallet: Any): String? = runCatching {
+        val candidates = listOf("getReceiverRichContent", "getSenderRichContent", "getBroadcastRichContent")
+        for (getter in candidates) {
+            val bytes = invokeGetter(wallet, getter) as? ByteArray ?: continue
+            if (bytes.isEmpty()) continue
+            val jsonText = String(bytes, Charsets.UTF_8)
+            val obj = runCatching { org.json.JSONObject(jsonText) }.getOrNull() ?: continue
+            val text = listOf("title", "summary", "wishing", "desc", "content", "text")
+                .firstNotNullOfOrNull { key ->
+                    obj.optString(key).takeIf { it.isNotBlank() }
+                }
+            if (!text.isNullOrBlank()) return@runCatching text.take(80)
+        }
+        null
+    }.getOrNull()
 
     /** 调用 QQ 自己的灰条解码器；XML/本地灰条会返回「暂时不支持」文本，调用方继续兜底。 */
     private fun decodeGrayTipWithTim(gray: Any): String? = runCatching {
@@ -10356,13 +10450,23 @@ internal object QqBridge {
     private fun xmlGrayText(content: String?): String? {
         if (content.isNullOrBlank()) return null
         val attrs = Regex(
-            "(?:txt|text|summary|content|title|wording)\\s*=\\s*[\"']([^\"']{1,200})[\"']",
+            "(?:brief|txt|text|title|summary|desc|message|content|wording|tips?)\\s*=\\s*[\"']([^\"']{1,200})[\"']",
         ).findAll(content)
             .map { it.groupValues[1].trim() }
             .filter { it.isNotBlank() && !it.startsWith("http") && !it.startsWith("mqq") }
             .distinct()
             .toList()
         if (attrs.isNotEmpty()) return attrs.joinToString("").take(200)
+        // 有些 XML 灰条没有可读属性，文案在标签体里（<title>…</title> / <summary>…</summary>）。
+        val tagText = Regex(
+            "<(?:title|summary|content|text|desc|brief)[^>]*>([^<]{1,200})</",
+            RegexOption.IGNORE_CASE,
+        ).findAll(content)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+        if (tagText.isNotEmpty()) return tagText.joinToString("").take(200)
         // 没有可读属性：去掉标签/实体，作为最后兜底。
         val plain = content
             .replace(Regex("<[^>]+>"), " ")
@@ -11083,11 +11187,17 @@ internal object QqBridge {
                     )
                 }
 
-                ELEMENT_TYPE_GRAY_TIP ->
+                ELEMENT_TYPE_GRAY_TIP -> {
+                    val gray = invokeGetter(element, "getGrayTipElement")
+                    val text = grayTipText(gray)
                     return ElementInfo(
-                        ChatMessageType.SYSTEM,
-                        grayTipText(invokeGetter(element, "getGrayTipElement")),
+                        type = ChatMessageType.SYSTEM,
+                        content = text,
+                        systemRaw = gray?.let { runCatching { grayTipRaw(it) }.getOrDefault("") }.orEmpty(),
+                        // 走到兜底文案说明这一种灰条我们还不认识：界面要引导用户展开原文。
+                        systemUnknown = gray != null && text == GRAY_TIP_FALLBACK_TEXT,
                     )
+                }
 
                 ELEMENT_TYPE_MARKET_FACE -> return describeMarketFaceElement(element, msgId)
 
