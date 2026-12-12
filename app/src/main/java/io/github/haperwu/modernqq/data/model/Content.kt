@@ -135,4 +135,6 @@ data class OfficialAccount(
     val timeLabel: String,
     val avatarSeed: Int,
     val unreadCount: Int = 0,
+    /** 公众号主页 / 最新文章的链接；点击后交给外链分发（QQ 域名走宿主内置浏览器，其余走 Custom Tab）。 */
+    val url: String = "",
 )

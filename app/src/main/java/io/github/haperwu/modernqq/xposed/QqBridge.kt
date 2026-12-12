@@ -17786,9 +17786,14 @@ internal object QqBridge {
                 String::class.java,
                 Boolean::class.javaPrimitiveType,
             )
-            val chatType = if (isGroup) 1 else 0
-            method.invoke(null, activity, chatType, peerUin.toString(), true)
-            Log.i(TAG, "openNativeReport: invoked chat=$chatId group=$isGroup uin=$peerUin chatType=$chatType")
+            if (!isGroup) {
+                // 单聊不走 scene=22001 —— 实测那条链路会**直接提交举报**（页面显示「举报完成」），
+                // 不能替用户按下提交。单聊保持「打不开」+ 明确文案，让用户去对方资料页自行举报。
+                Log.w(TAG, "openNativeReport: single chat not supported chat=$chatId uin=$peerUin")
+                return false
+            }
+            method.invoke(null, activity, 1, peerUin.toString(), true)
+            Log.i(TAG, "openNativeReport: invoked chat=$chatId group=true uin=$peerUin chatType=1")
             true
         }.getOrElse { e ->
             Log.w(TAG, "openNativeReport: failed ${e.javaClass.simpleName} ${e.message}")

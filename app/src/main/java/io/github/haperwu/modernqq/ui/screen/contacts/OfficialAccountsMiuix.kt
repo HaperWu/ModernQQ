@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,9 +64,17 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 @Composable
 fun OfficialAccountsMiuix(onBack: () -> Unit) {
     val context = LocalContext.current
-    val comingSoon = stringResource(R.string.feature_coming_soon)
-    val showComingSoon: () -> Unit = {
-        Toast.makeText(context, comingSoon, Toast.LENGTH_SHORT).show()
+    val openFailedMessage = stringResource(R.string.official_account_open_failed)
+    // 复用项目的外链分发：QQ/腾讯域名交给宿主内置浏览器，其余走 Custom Tabs；
+    // 没有链接的账号给明确提示，不静默失败。
+    val openAccount: (OfficialAccount) -> Unit = remember(context, openFailedMessage) {
+        { account ->
+            if (account.url.isBlank()) {
+                Toast.makeText(context, openFailedMessage, Toast.LENGTH_SHORT).show()
+            } else {
+                io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, account.url)
+            }
+        }
     }
     val accounts = ContentRepository.officialAccounts
 
@@ -137,7 +146,7 @@ fun OfficialAccountsMiuix(onBack: () -> Unit) {
                             CardItem(account.id) {
                                 OfficialAccountSegmentMiuix(
                                     account = account,
-                                    onClick = showComingSoon,
+                                    onClick = { openAccount(account) },
                                 )
                             }
                         },

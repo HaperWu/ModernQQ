@@ -110,6 +110,7 @@ object ContentRepository {
             timeLabel = "今天 08:12",
             avatarSeed = 6,
             unreadCount = 2,
+            url = "https://m3.material.io/",
         ),
         OfficialAccount(
             id = "oa2",
@@ -118,6 +119,7 @@ object ContentRepository {
             lastArticle = "QQ 版本更新说明",
             timeLabel = "昨天 18:00",
             avatarSeed = 5,
+            url = "https://im.qq.com/",
         ),
         OfficialAccount(
             id = "oa3",
@@ -126,6 +128,7 @@ object ContentRepository {
             lastArticle = "Kotlin 2.4 新特性一览",
             timeLabel = "3月12日",
             avatarSeed = 9,
+            url = "https://kotlinlang.org/",
         ),
         OfficialAccount(
             id = "oa4",
@@ -134,6 +137,7 @@ object ContentRepository {
             lastArticle = "我的 Android 桌面整理术",
             timeLabel = "3月11日",
             avatarSeed = 12,
+            url = "https://sspai.com/",
         ),
         OfficialAccount(
             id = "oa5",
@@ -142,6 +146,7 @@ object ContentRepository {
             lastArticle = "LSPosed 1.10 更新公告",
             timeLabel = "3月9日",
             avatarSeed = 17,
+            url = "https://github.com/LSPosed/LSPosed",
         ),
     )
 }
