@@ -174,6 +174,7 @@
     <string name="chat_record_title">聊天记录</string>
     <string name="chat_video_title">视频</string>
     <string name="chat_video_fullscreen">全屏</string>
+    <string name="chat_video_exit_fullscreen">退出全屏</string>
     <string name="chat_video_save">保存视频</string>
     <string name="chat_video_saved">视频已保存到相册</string>
     <string name="chat_video_downloading">已开始下载视频</string>
