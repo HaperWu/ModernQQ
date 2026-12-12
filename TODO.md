@@ -314,6 +314,9 @@
 
 ## 视频页
 
+- 已更正：内置播放**是正常的**（此前「黑屏」是误判，视频本身是 QQ 界面录屏）。`PixelFormat.OPAQUE` 保留（填掉 SurfaceView 的洞）。
+- 保留功能：「用其他应用打开」按钮（`openLocalFile`），失败提示「没有本地文件，无法用其他应用打开」。
+
 - 已做：全屏切换改用自绘图标（`ui/screen/chat/VideoIcons.kt`，Material/Miuix 共用），Miuix 不再用文字按钮。
 - 未做：Miuix 若日后提供官方 `Fullscreen` 图标，可替换自绘版本。
 

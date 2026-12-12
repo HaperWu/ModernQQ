@@ -1,3 +1,34 @@
+### 21:20 更正：视频播放一直是正常的（此前「黑屏」是误判），恢复 OPAQUE，保全「用其他应用打开」
+
+**结论更正**：20:00–21:00 这段时间我判定「覆盖层里放 VideoView/TextureView 都出不了画面、视频只有声音」，
+**这是错的**。用户指出后我做了取证：
+
+- 把源文件拉出来验内容：`adb shell su -c "cat …/shortvideo/7d28a1110f51….mp4"` → 7,595,221 B，
+  `ffprobe` = `720x1584 / 9.754s`，`ffmpeg -vf "select=eq(n\,60)"` 抽第 60 帧 ——
+  **画面就是 QQ 聊天页的录屏**（顶部系统媒体通知 `00:00`、聊天里的 666.txt、位置卡片、HaHa 名片都在）。
+- 也就是说我之前当成「页面透明、聊天页透出来」的那张截图，其实是**视频自己的内容**在播放。
+- 同时 `videoPlayback: surface available` / `first frame rendered` / `AvrFps 121` 这些日志本来就在报正常出帧。
+
+**据此回退的错误改动**：
+1. `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatVideoScreen.kt` 的 `VideoSurface`：
+   恢复 `holder.setFormat(android.graphics.PixelFormat.OPAQUE)`。它解决的是**真问题** ——
+   SurfaceView 在窗口上打透明洞，首帧之前洞里透出底下的 QQ 聊天页；OPAQUE 把洞填黑。
+   （之前把它当"画面全黑根因"删掉，是误判的一部分。）
+2. 移除误加在播放页顶栏的「用系统播放器打开」按钮与其文案 `chat_video_open_external*`。
+
+**保留**：用户明确要求保留「用其他应用打开」这个入口 —— 已按语义改名并保留实现：
+- `ChatVideoScreen.onOpenExternal` → `AppDataSources.messageSource.openLocalFile(source)`；
+- Material 顶栏 `Icons.Filled.PlayArrow`、Miuix 顶栏 `MiuixIcons.Share`；
+- 文案 `chat_video_open_external`「用其他应用打开」、`chat_video_open_external_failed`「没有本地文件，无法用其他应用打开」；
+- 真机可用：`videoOpenExternal: openLocalFile ok=true` → `com.heytap.yoli/…SysVideoPlayActivity`。
+
+**真机**：`assembleRelease` 通过、`install -r` `Success`、冷启 `FATAL EXCEPTION` = 0，
+播放页顶栏恢复成「返回 / 视频 / 用其他应用打开 / 保存视频」四个按钮。
+
+**教训**（写在这里防复发）：
+- 判断"视频有没有画面"不能只看 `screencap`：它拍不到 SurfaceView 的合成层，黑屏截图不等于没画面；
+- 看到"页面里出现熟悉的 UI"时，先怀疑**视频内容本身**就是录屏，而不是合成出问题 —— 拉源文件抽帧比对最省事。
+
 ### 20:44 视频页：确认「用系统播放器打开」可用；应用内出画面仍未解决
 
 **已验证可用（这是目前唯一能看到画面的路径）**：
