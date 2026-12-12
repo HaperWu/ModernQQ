@@ -161,6 +161,36 @@ class ModernQQModule : XposedModule() {
         Log.i(TAG, "host $packageName $versionName ($versionCode)")
     }
 
+
+    /**
+     * 检查 QQ 的文件接收目录是否可写。
+     *
+     * 背景（2026-12-12 实测）：如果别的模块/App 先在该目录下建过子目录，
+     * `Android/data/com.tencent.mobileqq/Tencent` 下的子目录属主会变成那个 App 的 uid，
+     * QQ 自己（u0_a347）就再也建不了子目录，表现为**任何文件都下载不下来**：
+     *   `rm_utils.cc::GetSaveDir CreateDir Fail. error:-5 path=.../Tencent/QQfile_recv/nt_qq`
+     * 修法（需要 root）：`su -c 'chown -R <QQ uid>:<gid> /storage/emulated/0/Android/data/com.tencent.mobileqq/Tencent'`
+     */
+    private fun probeFileDirWritable() {
+        val base = android.os.Environment.getExternalStorageDirectory()
+        val dir = java.io.File(base, "Android/data/$TARGET_PACKAGE/Tencent/QQfile_recv")
+        val created = dir.exists() || runCatching { dir.mkdirs() }.getOrDefault(false)
+        val writable = created && dir.canWrite()
+        Log.i(TAG, "fileDirProbe: ${dir.absolutePath} exists=${dir.exists()} writable=$writable")
+        if (!writable) {
+            val uidGid = runCatching {
+                val st = android.system.Os.stat("/data/data/$TARGET_PACKAGE")
+                "chown -R " + st.st_uid + ":" + st.st_gid
+            }.getOrElse { "chown -R <QQ的uid>:<gid>" }
+            Log.w(
+                TAG,
+                "fileDirProbe: 目录不可写 → QQ 下载文件会失败(CreateDir Fail error:-5)。" +
+                    "多为其他模块占用 Tencent/ 子目录属主，需 root 执行：$uidGid " +
+                    base.absolutePath + "/Android/data/" + TARGET_PACKAGE + "/Tencent",
+            )
+        }
+    }
+
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         Log.i(TAG, "onPackageReady entry pkg=${param.packageName} first=${param.isFirstPackage}")
         if (param.packageName != TARGET_PACKAGE) return
@@ -182,6 +212,8 @@ class ModernQQModule : XposedModule() {
         hostClassLoader = param.classLoader
         runCatching { logHostVersion(param.packageName) }
             .onFailure { Log.w(TAG, "log host version failed: ${it.message}") }
+        runCatching { probeFileDirWritable() }
+            .onFailure { Log.w(TAG, "probe file dir failed: ${it.message}") }
         try {
             // 宿主 manifest 里默认不参与预测性返回；是否开启跟随模块设置里的
             // 「预测性返回手势」开关（enable_predictive_back，默认关闭）。
