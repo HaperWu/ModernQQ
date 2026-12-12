@@ -10,10 +10,28 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.FileItem
 import io.github.haperwu.modernqq.data.model.FileKind
+import io.github.haperwu.modernqq.data.model.StorageInfo
+import io.github.haperwu.modernqq.data.repository.ContentRepository
+import io.github.haperwu.modernqq.data.repository.LiveFiles
+import io.github.haperwu.modernqq.data.source.AppDataSources
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
@@ -101,3 +119,87 @@ internal fun fileMeta(file: FileItem): String = buildList {
     if (file.timeLabel.isNotBlank()) add(file.timeLabel)
     if (file.from.isNotBlank()) add(file.from)
 }.joinToString(" · ")
+
+/**
+ * 「我的文件」的页面状态：初始值 + 加载状态 + 刷新能力。
+ *
+ * 两套 UI（Material / Miuix）共用这一份逻辑，避免各写一遍 `LaunchedEffect` 后行为分叉。
+ */
+internal class MyFilesUiState(
+    val storage: StorageInfo?,
+    val files: List<FileItem>,
+    val loading: Boolean,
+)
+
+/**
+ * 订阅宿主数据变化并加载「我的文件」。
+ *
+ * 触发条件：
+ * 1. 首次进入页面（[LiveFiles.version] 初值）；
+ * 2. 宿主侧推送把 [LiveFiles.version] 拨高（QQ 里来了新会话/新消息）；
+ * 3. 页面每次回到前台（`ON_RESUME`）—— 从别的会话返回时即使没收到推送也能看到新文件。
+ *
+ * 后两者都做 800ms 去抖，且只在页面处于 `RESUMED` 时才真正读数据，避免在后台白跑全量扫描。
+ */
+@Composable
+internal fun rememberMyFilesUiState(): MyFilesUiState {
+    val source = AppDataSources.myFilesSource
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val cached = LiveFiles.state.collectAsState().value
+    var storage by remember {
+        mutableStateOf(if (source != null) cached?.storage else ContentRepository.storage)
+    }
+    var files by remember {
+        mutableStateOf(if (source != null) cached?.files ?: emptyList() else ContentRepository.files)
+    }
+    var loading by remember { mutableStateOf(source != null && cached == null) }
+    // 每次「需要重算」的信号：宿主版本号 + 回到前台的次数。
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val version = LiveFiles.version.collectAsState().value
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 上一次真正读完数据的时刻：活跃群聊会持续推送，没有下限节流就会变成「一直在扫描」。
+    var lastLoadedAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(source, version, resumeTick) {
+        if (source == null) return@LaunchedEffect
+        // 首次进入不等；之后的刷新都去抖，避免连续推送把全量扫描打爆。
+        if (version > 0 || resumeTick > 0) delay(FILES_REFRESH_DEBOUNCE_MS)
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            return@LaunchedEffect
+        }
+        if (System.currentTimeMillis() - lastLoadedAt < FILES_REFRESH_MIN_INTERVAL_MS) {
+            return@LaunchedEffect
+        }
+        loading = files.isEmpty()
+        try {
+            val loadedStorage = withContext(Dispatchers.IO) { source.loadStorage() }
+            if (loadedStorage != null) storage = loadedStorage
+            val loadedFiles = withContext(Dispatchers.IO) { source.loadFiles() }
+            if (loadedFiles != null) files = loadedFiles
+            LiveFiles.publish(
+                LiveFiles.Snapshot(
+                    files = loadedFiles ?: files,
+                    storage = loadedStorage ?: storage,
+                ),
+            )
+        } finally {
+            lastLoadedAt = System.currentTimeMillis()
+            loading = false
+        }
+    }
+
+    return MyFilesUiState(storage = storage, files = files, loading = loading)
+}
+
+/** 页面刷新去抖间隔：够吸收一波推送，又不至于让用户觉得「点了没反应」。 */
+private const val FILES_REFRESH_DEBOUNCE_MS = 800L
+
+/** 两次全量扫描之间的最小间隔：活跃会话持续推送时也不会把 CPU 打满。 */
+private const val FILES_REFRESH_MIN_INTERVAL_MS = 2_000L

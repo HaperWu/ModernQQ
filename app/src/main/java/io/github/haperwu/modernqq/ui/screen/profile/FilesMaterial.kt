@@ -85,23 +85,12 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 internal fun FilesMaterial(onBack: () -> Unit) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
-    // 宿主形态下**不要把示例数据当初始值**，否则真数据回来之前会闪一下假文件列表。
-    // 示例数据只在独立 App 形态（没有任何数据源）时使用。
-    val liveSource = AppDataSources.myFilesSource
-    var storage by remember { mutableStateOf(if (liveSource != null) null else ContentRepository.storage) }
-    var files by remember { mutableStateOf(if (liveSource != null) emptyList() else ContentRepository.files) }
-    var loading by remember { mutableStateOf(liveSource != null) }
-    LaunchedEffect(Unit) {
-        val source = liveSource ?: return@LaunchedEffect
-        try {
-            val loadedStorage = withContext(Dispatchers.IO) { source.loadStorage() }
-            if (loadedStorage != null) storage = loadedStorage
-            val loadedFiles = withContext(Dispatchers.IO) { source.loadFiles() }
-            if (loadedFiles != null) files = loadedFiles
-        } finally {
-            loading = false
-        }
-    }
+    // 状态与加载逻辑收敛在 rememberMyFilesUiState()：宿主推送 / 回到前台都会触发重新扫描，
+    // 不再是一次 LaunchedEffect 之后永远不再更新。
+    val myFiles = rememberMyFilesUiState()
+    val storage = myFiles.storage
+    val files = myFiles.files
+    val loading = myFiles.loading
     val todayLabel = stringResource(R.string.files_today)
     val yesterdayLabel = stringResource(R.string.files_yesterday)
     val sections = groupFiles(files, todayLabel, yesterdayLabel)
