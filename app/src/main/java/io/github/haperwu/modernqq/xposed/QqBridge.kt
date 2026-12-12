@@ -6428,7 +6428,8 @@ internal object QqBridge {
                 return openLocalFile(hit)
             }
         }
-        val requested = requestNtFileDownload(chatId, msgId, elementId) ||
+        val requested = requestFileDownloadEntity(chatId, msgId, elementId) ||
+            requestNtFileDownload(chatId, msgId, elementId) ||
             requestFileDownloadForFileInfo(chatId, msgId, elementId)
         if (!requested) return false
         Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId file download requested")
@@ -6497,6 +6498,69 @@ internal object QqBridge {
                 TAG,
                 "fileDownload: getRichMediaElement failed: ${t.javaClass.simpleName} ${t.message}",
             )
+            false
+        }
+    }
+
+    /**
+     * 聊天文件下载（入口 2）：自己造 `FileManagerEntity` 再 `FileManagerEngine.Q(entity)`。
+     * 与入口 1 的差别是我们能显式补齐 `fileSize`/`str10MMd5`/`fileUuid` 等字段，便于排查 2006045。
+     */
+    private fun requestFileDownloadEntity(chatId: String, msgId: Long, elementId: Long): Boolean {
+        if (!isHost || elementId == 0L) return false
+        val record = fetchRawMsgRecord(chatId, msgId) ?: return false
+        val cl = hostClassLoader() ?: return false
+        val app = appRuntime ?: appRuntime() ?: return false
+        return runCatching {
+            val biCls = Class.forName("com.tencent.mobileqq.filemanager.nt.bi", false, cl)
+            val h = biCls.getMethod(
+                "h",
+                app.javaClass,
+                Class.forName("com.tencent.mobileqq.filemanager.nt.bi\$b", false, cl),
+                record.javaClass,
+                Long::class.javaPrimitiveType,
+            )
+            h.isAccessible = true
+            val entity = h.invoke(null, app, null, record, elementId)
+            if (entity == null) {
+                Log.w(TAG, "fileDownload: entity null elem=$elementId")
+                return false
+            }
+            val element = runCatching {
+                val k = biCls.getMethod("k", record.javaClass, Long::class.javaPrimitiveType)
+                k.isAccessible = true
+                k.invoke(null, record, elementId)
+            }.getOrNull()
+            fun set(field: String, value: Any?) {
+                if (value == null) return
+                runCatching {
+                    entity.javaClass.getField(field).apply { isAccessible = true }.set(entity, value)
+                }.onFailure { Log.w(TAG, "fileDownload: set $field failed: ${it.message}") }
+            }
+            if (element != null) {
+                set("fileName", invokeGetter(element, "getFileName"))
+                set("fileSize", (invokeGetter(element, "getFileSize") as? Number)?.toLong())
+                set("str10MMd5", invokeGetter(element, "getFile10MMd5"))
+                set("strFileMd5", invokeGetter(element, "getFileMd5")?.takeIf { it.toString().isNotBlank() })
+                set("Uuid", invokeGetter(element, "getFileUuid"))
+            }
+            Log.i(
+                TAG,
+                "fileDownload: entity name=${invokeGetter(entity, "fileName")} " +
+                    "size=${invokeGetter(entity, "fileSize")} " +
+                    "cloudType=${invokeGetter(entity, "cloudType")} " +
+                    "status=${invokeGetter(entity, "status")} " +
+                    "uuid=${invokeGetter(entity, "Uuid")} " +
+                    "path=${invokeGetter(entity, "strServerPath")}",
+            )
+            val engine = app.javaClass.getMethod("getFileManagerEngine").invoke(app)
+            val q = engine?.javaClass?.getMethod("Q", entity.javaClass)
+            q?.isAccessible = true
+            q?.invoke(engine, entity)
+            Log.i(TAG, "fileDownload: entity recv requested elem=$elementId")
+            true
+        }.getOrElse { t ->
+            Log.w(TAG, "fileDownload: entity path failed: ${t.javaClass.simpleName} ${t.message}")
             false
         }
     }
@@ -6647,7 +6711,8 @@ internal object QqBridge {
     private val downloadedNtFileRequested = java.util.Collections.synchronizedSet(HashSet<Long>())
 
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean {
-        val ok = requestNtFileDownload(chatId, msgId, elementId) ||
+        val ok = requestFileDownloadEntity(chatId, msgId, elementId) ||
+            requestNtFileDownload(chatId, msgId, elementId) ||
             requestRichMediaElementDownload(chatId, msgId, elementId)
         Log.i(TAG, "fileDownload: start msg=$msgId elem=$elementId ok=$ok")
         return ok

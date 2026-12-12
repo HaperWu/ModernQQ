@@ -18,6 +18,14 @@
   `topResumedActivity=com.coloros.gallery3d/.app.ViewGallery` —— 点了就打开系统图库。
 - 已知限制：60 天前的两条老文件（`666.txt`、`Zygisk…zip`）服务端已过期（`richmedia complete err=2006045/2006024`），本地点开只能给失败提示，属数据问题。
 
+### 11:50 文件下载：新增「自造实体」通道 + 发现 QQ 原生点文件走的是预览页
+
+- 新增入口 2：`QqBridge.requestFileDownloadEntity(chatId, msgId, elementId)` —— `bi.h(app, null, MsgRecord, elemId)` 造 `FileManagerEntity`（`nSessionId = uniseq = elemId`、`cloudType = 1`），显式把 `fileName/fileSize/str10MMd5/strFileMd5/Uuid` 从 `FileElement` 拷进去，再 `app.getFileManagerEngine().Q(entity)`；日志 `fileDownload: entity name=… size=… cloudType=… status=… uuid=… path=…`。
+- 下载顺序现在是：实体通道 → `NTFileManageBridger.J` → `downloadFileForFileInfo`。
+- **关键反证**：你 11:36 新发的 `Zygisk - Sui-v13.5.4.3.zip`（1.5 MB，msg `7718256343117165264` / elem `7718256343117165263`）用 bridger 通道依旧 `onNTDownloadFail … errCode:2006045`，但**宿主原生界面点同一条文件不会触发下载**，而是直接开 `com.tencent.mobileqq/.filebrowser.FileBrowserActivityV2` 预览页 —— 说明 QQ 自己点文件走的是「预览/流式」通道，不是 C2C 下载通道，所以「原生能看、我们不能」不是过期问题。
+- FileBrowser 一族的 intent 键（从 dex 字符串得到）：`file_browser_extra_params`、`file_browser_extra_msg_record_params`、`file_browser_extra_params_uin`、`file_browser_optype`、`file_browser_title`、`file_browser_type`、`file_browser_v`、`file_browser_ui_control_hide_share_btn`。下一步要做的是构造这些参数直接起预览页（相当于复刻 QQ 的点击行为），而不是继续硬碰下载。
+- `probeFileDownloadApis`/`fileProbe` 等探针均已删除；`BUILD SUCCESSFUL in 1m 2s`。
+
 ### 11:35 文件消息下载改走 QQ 自己的 filemanager 通道（NTFileManageBridger.J）
 
 - 背景：`IKernelRichMediaService.getRichMediaElement(downloadType=1)` 对 `FileElement` 恒回 `err=2006045`，QQ 自己的 `AIOFileManagerApiNtImpl.downloadFile()` 也是这么调的，所以文件必须走 filemanager 通道（逆向结论见 `fm-api` 报告）。
