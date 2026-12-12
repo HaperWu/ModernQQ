@@ -1,3 +1,11 @@
+### 10:10 位置卡片首次渲染就带底图
+
+- 背景：旧实现要「点开一次地图页」才由 `:map` 进程截图生成缩略图，新坐标首次只有文字。
+- 做法：选点页（a3）打开时就把地图区截下来当缩略图 —— `QqUiHook.isNativeLocationPicker` 认 `QPublicFragmentActivity` + `public_fragment_class=com.tencent.biz.map.poi.PoiMapPartFragment`；`schedulePickerSnapshot` 延迟 1,200 ms 用 `PixelCopy` 截整窗，裁「上起 `height/8`、高 `width/2`」的一条 2:1 地图区，先存 `cacheDir/m3tim_locmap/_picker_pending.png`。
+- `handleLocationPickerResult` 里拿到坐标后调 `QqBridge.adoptPickerSnapshot(lat,lng)`：目标缩略图不存在就把 pending 文件复制成 `<md5(lat,lng)>.png` 并删除 pending —— 发送出去的位置卡片第一帧就带底图。
+- 真机：`picker snapshot saved` → `picker snapshot adopted: 419a2ce5792d8506e302da97a7c99133.png`，新发的卡片立即显示地图缩略图。
+- 注意：同一坐标之前已缓存过旧图会保留（adopt 不覆盖），要换新裁剪就把 `cacheDir/m3tim_locmap/<md5>.png` 删掉重发。
+
 ### 01:10 发版 v0.7.2（versionCode 13）
 
 - 版本：`versionCode 13` / `versionName "0.7.2"`，`module.prop` 同步 `version=0.7.2` / `versionCode=13`。

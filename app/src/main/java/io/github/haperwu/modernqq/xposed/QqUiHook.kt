@@ -210,6 +210,9 @@ internal object QqUiHook {
                 if (isNativeMapPage(activity)) {
                     scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
                 }
+                if (isNativeLocationPicker(activity)) {
+                    schedulePickerSnapshot(activity)
+                }
             }
             result
         }
@@ -305,6 +308,72 @@ internal object QqUiHook {
                 )
             }.onFailure { Log.w(TAG, "location snapshot failed: ${it.message}") }
         }, 1_600L)
+    }
+
+    /** 选点页（a3）：`QPublicFragmentActivity` + `PoiMapPartFragment`。 */
+    private fun isNativeLocationPicker(activity: Activity): Boolean {
+        if (activity.javaClass.name != "com.tencent.mobileqq.activity.QPublicFragmentActivity") return false
+        val cls = activity.intent?.getStringExtra("public_fragment_class").orEmpty()
+        return cls == "com.tencent.biz.map.poi.PoiMapPartFragment"
+    }
+
+    /**
+     * 选点页截图：地图区占窗口上半部分，截一条 2:1 出来先存成 `_picker_pending.png`，
+     * 等 `onActivityResult` 拿到坐标后由 `QqBridge` 改名成正式缩略图 —— 这样发送出去的位置卡片
+     * 第一帧就带底图，不必等用户手动点开地图。
+     */
+    private fun schedulePickerSnapshot(activity: Activity) {
+        val target = QqBridge.pickerSnapshotTarget() ?: return
+        mainHandler.postDelayed({
+            runCatching {
+                if (activity.isFinishing || activity.isDestroyed) return@postDelayed
+                val window = activity.window ?: return@postDelayed
+                val width = window.decorView.width
+                val height = window.decorView.height
+                if (width <= 0 || height <= 0) return@postDelayed
+                val bitmap = android.graphics.Bitmap.createBitmap(
+                    width,
+                    height,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+                android.view.PixelCopy.request(
+                    window,
+                    bitmap,
+                    { result ->
+                        if (result == android.view.PixelCopy.SUCCESS) {
+                            Thread {
+                                runCatching {
+                                    val cropHeight = (width / 2).coerceAtMost(height)
+                                    val top = ((height / 8).coerceAtLeast(0))
+                                        .coerceAtMost((height - cropHeight).coerceAtLeast(0))
+                                    val cropped = android.graphics.Bitmap.createBitmap(
+                                        bitmap,
+                                        0,
+                                        top,
+                                        width,
+                                        cropHeight,
+                                    )
+                                    target.parentFile?.mkdirs()
+                                    java.io.FileOutputStream(target).use { output ->
+                                        cropped.compress(
+                                            android.graphics.Bitmap.CompressFormat.PNG,
+                                            90,
+                                            output,
+                                        )
+                                    }
+                                    Log.i(TAG, "picker snapshot saved")
+                                }.onFailure {
+                                    Log.w(TAG, "picker snapshot write failed: ${it.message}")
+                                }
+                            }.start()
+                        } else {
+                            Log.w(TAG, "picker snapshot PixelCopy result=$result")
+                        }
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper()),
+                )
+            }.onFailure { Log.w(TAG, "picker snapshot failed: ${it.message}") }
+        }, 1_200L)
     }
 
     private fun hookWindowFocus(module: ModernQQModule) {

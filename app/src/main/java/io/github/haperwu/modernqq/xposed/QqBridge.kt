@@ -5165,6 +5165,7 @@ internal object QqBridge {
                 .firstOrNull { it.isNotBlank() && it != name }
                 ?: bundle?.get("address")?.toString().orEmpty()
             if (lat != null && lng != null) {
+                adoptPickerSnapshot(lat.toString(), lng.toString())
                 sendLocationMessage(chatId, lat, lng, address, name)
             }
         }.onFailure {
@@ -9253,6 +9254,30 @@ internal object QqBridge {
         val context = appContext() ?: return null
         val dir = java.io.File(context.cacheDir, "m3tim_locmap").apply { mkdirs() }
         return java.io.File(dir, arkMd5("$lat,$lng") + ".png")
+    }
+
+    /** 选点页（PoiMapPartFragment）里地图区域的临时截图，等拿到坐标后再改名成正式缩略图。 */
+    fun pickerSnapshotTarget(): java.io.File? {
+        val context = appContext() ?: return null
+        val dir = java.io.File(context.cacheDir, "m3tim_locmap").apply { mkdirs() }
+        return java.io.File(dir, "_picker_pending.png")
+    }
+
+    /** 选点完成时把临时截图转成这个坐标的缩略图（已有则保留）。 */
+    private fun adoptPickerSnapshot(lat: String, lng: String) {
+        val target = locationThumbTarget(lat, lng) ?: return
+        if (target.isFile && target.length() > 0L) return
+        val pending = pickerSnapshotTarget() ?: return
+        if (!pending.isFile || pending.length() <= 0L) return
+        runCatching {
+            java.nio.file.Files.copy(
+                pending.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+            pending.delete()
+            Log.i(TAG, "picker snapshot adopted: ${target.name}")
+        }.onFailure { Log.w(TAG, "picker snapshot adopt failed: ${it.message}") }
     }
 
     private fun arkCacheDir(context: Context): java.io.File =
