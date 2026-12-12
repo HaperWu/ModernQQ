@@ -1,3 +1,15 @@
+### 21:56 发版 v0.9.0（versionCode 16）
+
+- `app/build.gradle.kts:84-85` → `versionCode = 16` / `versionName = "0.9.0"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=0.9.0` / `versionCode=16`。
+- `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 10s`；
+  APK 4,462,741 B，sha256 `9c92a28cd7a4d58f961d4d15ac7227ee6bee83d3863ff605dcf84280d0e29129`；
+  `aapt2 dump badging` → `versionCode='16' versionName='0.9.0'`。
+- 装机：`adb install -r` → `Success`；`dumpsys package io.github.haperwu.modernqq` → `versionCode=16 versionName=0.9.0`；
+  冷启 `FATAL EXCEPTION` = 0，会话列表正常。
+- 提交 `f2c1f67 release: v0.9.0 (versionCode 16)`，tag `16-0.9.0`，push 成功。
+- 两仓库 release 均就位（资产名 `ModernQQ-v0.9.0.apk`、4,462,741 B、同一 sha256）：
+  `HaperWu/ModernQQ` 与 `Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+
 ### 21:52 视频画面：五种渲染实现逐个上机对比，定案 TextureView
 
 用户要求「把那次全部尝试试一遍」。为了能**客观**判断「有没有画面」，先造了洋红样本（`MODERNQQ-TEST`，
