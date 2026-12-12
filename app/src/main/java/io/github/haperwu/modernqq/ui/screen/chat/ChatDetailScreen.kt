@@ -434,9 +434,17 @@ private fun ChatDetailContent(
         }
     }
 
-    // +1（表情回应）本地反馈：只记录"自己在本页成功 +1 过的消息 id"，用于气泡旁的小「+1」标记；
-    // 不落库，退出页面即失效；内核调用是阻塞的，统一放 IO，成功后才点亮标记，避免假反馈。
-    var plusOneMessageIds by remember(chat.id) { mutableStateOf<Set<Long>>(emptySet()) }
+    // +1（表情回应）本地反馈：记录"自己成功 +1 过的消息 id"，用于气泡旁的小「+1」标记。
+    // 记录落在 [io.github.haperwu.modernqq.data.repository.PlusOneMarks]（按会话持久化），
+    // 所以离开聊天页再进来标记还在，同一条消息也不会被重复 +1。
+    // 内核调用是阻塞的，统一放 IO，成功后才点亮标记，避免假反馈。
+    var plusOneMessageIds by remember(chat.id) {
+        mutableStateOf(
+            runCatching {
+                io.github.haperwu.modernqq.data.repository.PlusOneMarks.marks(chat.id)
+            }.getOrDefault(emptySet()),
+        )
+    }
     var plusOneInFlight by remember(chat.id) { mutableStateOf<Set<Long>>(emptySet()) }
     val plusOneDoneLabel = stringResource(R.string.chat_plus_one_done)
     val plusOneAlreadyLabel = stringResource(R.string.chat_plus_one_already)
@@ -466,6 +474,7 @@ private fun ChatDetailContent(
     }
     val plusOneUnavailableLabel = stringResource(R.string.chat_plus_one_unavailable)
     val plusOneFailedLabel = stringResource(R.string.chat_plus_one_failed)
+    val plusOneForwardFailedLabel = stringResource(R.string.chat_plus_one_forward_failed)
     val showToast: (String) -> Unit = { text ->
         android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -481,15 +490,26 @@ private fun ChatDetailContent(
             else -> {
                 plusOneInFlight = plusOneInFlight + msgId
                 scope.launch {
+                    // 桥接里已经把「非文本消息」的复读做成「转发到当前会话」：
+                    // 纯文本重发一次，图片/视频/语音/文件/红包等走 forwardMessages(chat, [msgId], [chat])。
+                    // 这里只负责调用与结果反馈，不再重复一次同样的转发（那只会多等一轮 10s 超时）。
                     val ok = withContext(Dispatchers.IO) {
                         runCatching { source.sendPlusOne(chat.id, msgId) }.getOrDefault(false)
                     }
                     plusOneInFlight = plusOneInFlight - msgId
                     if (ok) {
+                        runCatching {
+                            io.github.haperwu.modernqq.data.repository.PlusOneMarks
+                                .mark(chat.id, msgId)
+                        }
                         plusOneMessageIds = plusOneMessageIds + msgId
                         showToast(plusOneDoneLabel)
                     } else {
-                        showToast(plusOneFailedLabel)
+                        // 两条路都没成：明确说是「没法转发到当前会话」，不要只说一句「+1 失败」。
+                        showToast(
+                            if (message.type == ChatMessageType.TEXT) plusOneFailedLabel
+                            else plusOneForwardFailedLabel,
+                        )
                     }
                 }
             }

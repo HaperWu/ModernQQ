@@ -292,3 +292,9 @@
   启动时全量补发；QQ 重启后设置保持（真机验证）。
 - 限制：模块 App 处于 stopped（如刚重装）时广播会被系统/OEM 自启动管理拦掉，需点开模块 App 一次。
 - 已废弃通道（别重复踩）：`getRemotePreferences().edit()`（只读）、provider + `ContentResolver.call`（Unknown authority）、`startService`（后台服务被禁）。
+
+## 「+1」标记
+
+- 已做：按会话持久化（`data/repository/PlusOneMarks.kt`，prefs `modernqq_plus_one`，每会话上限 200 条），
+  离开/重进聊天页、进程重启后标记仍在；非文本复读失败时给「无法转发到当前会话」的明确提示。
+- 未做：服务器侧表情回应同步（别人的 +1 看不到）；标记不随「清空聊天记录」自动清理（需要时调 `PlusOneMarks.clear`）。
