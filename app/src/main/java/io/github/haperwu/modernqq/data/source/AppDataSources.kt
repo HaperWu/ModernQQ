@@ -399,6 +399,13 @@ interface HostPageSource {
     /** 打开宿主原生「找人 / 找群」页（`contact.addcontact.AddContactsActivity`）。 */
     fun openNativeAddContact(keyword: String = ""): Boolean = false
 
+    /**
+     * 打开宿主原生举报/投诉页（`IDTAPI.jumpReport`，走 QQ 自己的举报链路）。
+     * @param chatId 会话 id（`tim_1_u_xxx` / `tim_2_<群号>`），由宿主解析出对方 uin 与会话类型。
+     * @return true = 已拉起；false = 宿主不可用或链路异常。
+     */
+    fun openNativeReport(chatId: String): Boolean = false
+
     /** 把好友移到指定 QQ 分组（categoryId 来自 [loadFriendGroups]）；宿主不可用返回 false。 */
     fun setFriendGroup(uid: String, groupName: String): Boolean = false
 

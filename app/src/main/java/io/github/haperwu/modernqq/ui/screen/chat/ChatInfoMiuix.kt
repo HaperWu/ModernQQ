@@ -135,6 +135,17 @@ internal fun ChatInfoMiuix(
             Toast.makeText(context, R.string.feature_coming_soon, Toast.LENGTH_SHORT).show()
         }
     }
+    // 举报走宿主原生链路（IDTAPI.jumpReport）；宿主不可用或链路失败时给明确文案。
+    val reportFailedMessage = stringResource(R.string.chat_info_report_failed)
+    val onReport: () -> Unit = remember(context, chat.id) {
+        {
+            val opened = io.github.haperwu.modernqq.data.source.AppDataSources.hostPageSource
+                ?.openNativeReport(chat.id) == true
+            if (!opened) {
+                Toast.makeText(context, reportFailedMessage, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val hostOnlyMessage = stringResource(R.string.chat_info_host_only)
     val settingFailedMessage = stringResource(R.string.chat_info_setting_failed)
     val clearSuccessMessage = stringResource(R.string.chat_info_clear_success)
@@ -482,7 +493,7 @@ internal fun ChatInfoMiuix(
                                     modifier = Modifier.padding(end = 6.dp),
                                 )
                             },
-                            onClick = comingSoon,
+                            onClick = onReport,
                         )
                         ArrowPreference(
                             title = stringResource(
