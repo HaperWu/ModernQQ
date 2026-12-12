@@ -1,3 +1,27 @@
+### 04:10 语音功能验收（结论：核心链路通过，两项缺样本未覆盖）
+
+验收方式：`screencap` 取图 → 按行统计蓝底像素（`b>190 && r<120 && g<160`）定位气泡带 → 换算设备坐标点击 → `logcat -d --pid=$(pidof com.tencent.mobileqq)` 取证。
+
+| # | 用例 | 结果 | 证据 |
+|---|---|---|---|
+| 1 | 短语音 2" `.amr` 播放 | 通过 | `voicePlay … ok=true via=z` + `requestAudioFocus` |
+| 2 | 长语音 12" `.mp3` 播放 | 通过 | `voicePlay: path=…7e850aea….mp3 ok=true via=z` |
+| 3 | 暂停 | 通过 | `voicePause: positionMs=11219 decoder=false ok=true` |
+| 4 | 续播 | 通过 | `voiceResume: positionMs=11219 ok=true` |
+| 5 | seek | 通过 | `voiceSeek: positionMs=11460 ok=true` |
+| 6 | 播放中切另一条 | 通过 | 先点 2"、1s 后点 12"，日志只有新的一条 `voicePlay`（旧的已停） |
+| 7 | 播完自动复位 | 通过 | 12s 后截图：图标回到 ▶、进度条回到最左 |
+| 8 | 听筒/扬声器切换 | 通过 | 点气泡左侧话筒图标 → `voiceRoute: toggle enabled=true changed=true`，图标由话筒变喇叭 |
+| 9 | 快速连点不重复起播 | 通过 | 同帧三次点击只产生 1 条 `voicePlay` + 1 条 `voicePause`（0ms） |
+| 10 | 播放中离开页面 | 通过 | `MediaPlayer: _release native called`（资源释放，声音停止） |
+| 11 | 录制→发送 | 通过 | 麦克风 → 录音笔 12s → 保存 → 会话出现 12" 蓝色语音条，`ptt/` 落 `.mp3`（461290 B） |
+| 12 | `.silk` 播放 | **未覆盖** | 本机 `ptt/` 无 silk 样本（QQ 9.2.55 录音笔产物是 mp3） |
+| 13 | 接收分支（对方语音） | **未覆盖** | 群里 13:36/13:37 两条语音不在 34 条解析范围、无 `voice map`/`pttDownload` 日志，`ptt/` 无对方文件，无样本可点 |
+| 14 | 独立 App（无宿主）语音 | **未覆盖** | 独立形态的示例数据没有真实语音文件，`File.isFile` 直接拦下 |
+
+- 判据说明：`via=z` 表示走的是 QQ 9.2.55 的新入口 `z(String,int)`（旧名 `A(String,int)` 已不存在）；`voiceDevice: helper ready via H()` 表示设备层 helper `qqaudio.audioplayer.e` 已补建。
+- 待补样本的办法：让对端发一条语音，或先在**原生 QQ**里点开群里的那条语音让它落盘，再切回我们界面点同一条。
+
 ### 04:08 语音细节验证（短/长、暂停续播、seek、格式、接收分支）
 
 验证环境：设备 `3B157N001GB00000`，宿主 QQ 9.2.55，`ModernQQ` 日志按 pid 过滤（`logcat -d --pid=$(pidof com.tencent.mobileqq)`）。
