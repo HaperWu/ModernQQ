@@ -1,3 +1,9 @@
+### 10:04 Material 侧「界面风格」改用 Expressive 锚定菜单
+
+- 反馈：Material 模式下这个下拉用的是系统 `DropdownMenu`，风格与项目其它菜单不一致。
+- 改法：`AboutMaterial.kt` 的「界面风格」行改为 `Box(Modifier.trackPressPosition { styleAnchor = it.round() })` + `OffsetAnchoredExpressiveMenu(expanded = styleExpanded, onDismissRequest = onOpenUiStyle, anchorOffset = styleAnchor)`，菜单项 `DropdownMenuItem(text, trailingIcon = Icons.Rounded.Check)`。与「我的文件」⋮ 菜单、聊天气泡长按菜单同一套组件。
+- 踩坑：`content = listOf({...},{...})` 里插入带 `remember` 的块时，若把旧的 `DropdownMenu` 块残留几行删不干净，会报 `No parameter with name 'onClick' found` + `Unresolved reference 'index'`；直接整段重写 `item(key = "entries") { SegmentedColumn(...) }` 最稳。另需补 `remember` / `getValue` / `setValue` 三个 import。
+
 ### 10:00 「界面风格」改为下拉候选（Miuix 玻璃下拉 / Material 锚定菜单）
 
 - 反馈：Miuix 下点「界面风格」弹出的是 M3 的 AlertDialog，像 MD3；要求做成主题设置页「顶栏风格」那种下拉。

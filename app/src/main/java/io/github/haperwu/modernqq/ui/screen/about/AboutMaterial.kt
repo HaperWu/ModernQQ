@@ -26,10 +26,18 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
+import io.github.haperwu.modernqq.ui.component.material.OffsetAnchoredExpressiveMenu
+import io.github.haperwu.modernqq.ui.component.material.trackPressPosition
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -122,7 +130,8 @@ fun AboutMaterial(
                             )
                         },
                         {
-                            Box {
+                            var styleAnchor by remember { mutableStateOf(IntOffset.Zero) }
+                            Box(Modifier.trackPressPosition { styleAnchor = it.round() }) {
                                 SegmentedListItem(
                                     onClick = onOpenUiStyle,
                                     headlineContent = { Text("界面风格") },
@@ -135,9 +144,11 @@ fun AboutMaterial(
                                         )
                                     },
                                 )
-                                DropdownMenu(
+                                // 与项目其它菜单一致：M3 Expressive 锚定弹层，不用系统 DropdownMenu。
+                                OffsetAnchoredExpressiveMenu(
                                     expanded = styleExpanded,
                                     onDismissRequest = onOpenUiStyle,
+                                    anchorOffset = styleAnchor,
                                 ) {
                                     listOf("Miuix", "Material").forEachIndexed { index, label ->
                                         DropdownMenuItem(
