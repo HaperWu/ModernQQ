@@ -175,6 +175,10 @@ interface MessageSource {
 
     /** 发送联系人名片（推荐好友）；[contactUid] 为好友 uid。失败返回 false。 */
     fun sendContactCard(chatId: String, contactUid: String, name: String): Boolean = false
+    /** 发送群名片（bizsrc=qun.share / card_type=group）；不支持时返回 false。 */
+    fun sendGroupCard(chatId: String, groupUin: Long, groupName: String): Boolean = false
+    /** 按 uin 直接发好友名片（选择器里拿到 uin 时用）。 */
+    fun sendFriendCardByUin(chatId: String, uin: Long, name: String): Boolean = false
 
     /** 删除一条消息；失败返回 false。 */
     fun deleteMessage(chatId: String, msgId: Long): Boolean = false

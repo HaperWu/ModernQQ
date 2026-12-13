@@ -5009,6 +5009,171 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 发送**群名片**（Ark `com.tencent.contact.lua` / `view=contact`，但 `bizsrc=qun.share`、
+     * `card_type=group`、头像走 `p.qlogo.cn/gh/<群号>/<群号>_1/100`）。
+     * 结构按真机抓到的原生群名片，不用自造的 structmsg。
+     */
+    fun sendGroupCard(chatId: String, groupUin: Long, groupName: String): Boolean {
+        if (!isHost) return false
+        if (groupUin <= 0L) return false
+        val cl = hostClassLoader() ?: return false
+        Log.i(TAG, "sendGroupCard: chat=$chatId gid=$groupUin name=$groupName")
+        val display = groupName.ifBlank { groupUin.toString() }
+        // 真机抓到的原生群名片（bizsrc=qun.share）关键特征，逐项对齐：
+        //   avatar = p.qlogo.cn/gh/<gid>/<gid>_1/100
+        //   tag = 群名片，tagIcon = 同一个群头像（**必须有**，否则卡片被渲染成个人名片）
+        //   contact = "在这里，发现更多~"
+        //   jumpUrl 带 card_type=group，另有 legacyUrl / legacyVersion / pcJumpUrl
+        //   meta.contact 里**没有** card_type 字段；config 是 collect=0 / forward=1 / reply=0
+        val avatar = "https://p.qlogo.cn/gh/$groupUin/${groupUin}_1/100"
+        val jumpUrl = "mqqapi://card/show_pslcard?src_type=internal&source=sharecard" +
+            "&version=1&uin=$groupUin&card_type=group"
+        val legacyUrl = "http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&noverify=0" +
+            "&group_code=$groupUin"
+        val pcJumpUrl = "ntqq://arkJump?url=" +
+            java.net.URLEncoder.encode(legacyUrl, "UTF-8")
+        val token = (1..32).map { "0123456789abcdef"[(0..15).random()] }.joinToString("")
+        val json = org.json.JSONObject().apply {
+            put("app", "com.tencent.contact.lua")
+            put("desc", "")
+            put("view", "contact")
+            put("bizsrc", "qun.share")
+            put("ver", "0.0.0.1")
+            put("prompt", "群名片：$display")
+            put("appID", "")
+            put("sourceName", "")
+            put("actionData", "")
+            put("actionData_A", "")
+            put("sourceUrl", "")
+            put("meta", org.json.JSONObject().apply {
+                put("contact", org.json.JSONObject().apply {
+                    put("avatar", avatar)
+                    put("contact", "在这里，发现更多~")
+                    put("jumpUrl", jumpUrl)
+                    put("legacyUrl", legacyUrl)
+                    put("legacyVersion", "9.1.65")
+                    put("nickname", display)
+                    put("pcJumpUrl", pcJumpUrl)
+                    put("tag", "群名片")
+                    put("tagIcon", avatar)
+                })
+            })
+            put("config", org.json.JSONObject().apply {
+                put("autosize", 0)
+                put("collect", 0)
+                put("ctime", System.currentTimeMillis() / 1000)
+                put("forward", 1)
+                put("height", 225)
+                put("reply", 0)
+                put("round", 1)
+                put("token", token)
+                put("type", "normal")
+                put("width", 526)
+            })
+            put("text", "")
+            put("extraApps", org.json.JSONArray())
+            put("sourceAd", "")
+            put("extra", "")
+        }.toString()
+        return sendCardArk(chatId, cl, json)
+    }
+
+    /** 按 uin 直接发好友名片（选择器里拿到的是 uin 时用，避免再走 uid→uin 映射）。 */
+    fun sendFriendCardByUin(chatId: String, uin: Long, name: String): Boolean {
+        if (!isHost) return false
+        if (uin <= 0L) return false
+        val cl = hostClassLoader() ?: return false
+        Log.i(TAG, "sendFriendCardByUin: chat=$chatId uin=$uin name=$name")
+        val display = name.ifBlank { uin.toString() }
+        val jumpUrl = "mqqapi://card/show_pslcard?src_type=internal&source=sharecard" +
+            "&version=1&uin=$uin"
+        val json = buildCardJson(
+            bizsrc = "cardshare.cardshare",
+            prompt = "推荐联系人：$display",
+            avatar = "https://q1.qlogo.cn/g?b=qq&nk=$uin&s=140",
+            nickname = display,
+            contact = "账号：$uin",
+            tag = "推荐好友",
+            jumpUrl = jumpUrl,
+            cardType = null,
+        )
+        return sendCardArk(chatId, cl, json)
+    }
+
+    /** 名片 Ark 的 JSON：字段顺序与空字段都对齐真机原生名片。 */
+    private fun buildCardJson(
+        bizsrc: String,
+        prompt: String,
+        avatar: String,
+        nickname: String,
+        contact: String,
+        tag: String,
+        jumpUrl: String,
+        cardType: String?,
+    ): String {
+        val token = (1..32).map { "0123456789abcdef"[(0..15).random()] }.joinToString("")
+        return org.json.JSONObject().apply {
+            put("app", "com.tencent.contact.lua")
+            put("desc", "")
+            put("view", "contact")
+            put("bizsrc", bizsrc)
+            put("ver", "0.0.0.1")
+            put("prompt", prompt)
+            put("appID", "")
+            put("sourceName", "")
+            put("actionData", "")
+            put("actionData_A", "")
+            put("sourceUrl", "")
+            put("meta", org.json.JSONObject().apply {
+                put("contact", org.json.JSONObject().apply {
+                    put("avatar", avatar)
+                    put("nickname", nickname)
+                    put("contact", contact)
+                    put("tag", tag)
+                    put("tagIcon", org.json.JSONObject.NULL)
+                    put("jumpUrl", jumpUrl)
+                    if (cardType != null) put("card_type", cardType)
+                })
+            })
+            put("config", org.json.JSONObject().apply {
+                put("autosize", 0)
+                put("collect", 1)
+                put("ctime", System.currentTimeMillis() / 1000)
+                put("forward", 0)
+                put("height", 225)
+                put("reply", 1)
+                put("round", 1)
+                put("token", token)
+                put("type", "normal")
+                put("width", 526)
+            })
+            put("text", "")
+            put("extraApps", org.json.JSONArray())
+            put("sourceAd", "")
+            put("extra", "")
+        }.toString()
+    }
+
+    /** 把名片 JSON 包成 ArkElement 并发送。 */
+    private fun sendCardArk(chatId: String, cl: ClassLoader, json: String): Boolean = try {
+        val arkClass = Class.forName(
+            "com.tencent.qqnt.kernel.nativeinterface.ArkElement", false, cl,
+        )
+        val linkInfoClass = Class.forName(
+            "com.tencent.qqnt.kernel.nativeinterface.LinkInfo", false, cl,
+        )
+        val ark = arkClass
+            .getConstructor(String::class.java, linkInfoClass, Integer::class.java)
+            .newInstance(json, null, 0)
+        val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_ARK)
+        msgElementClass.getMethod("setArkElement", arkClass).invoke(element, ark)
+        sendElements(chatId, arrayListOf(element))
+    } catch (t: Throwable) {
+        Log.e(TAG, "sendCardArk failed: ${t.javaClass.simpleName} ${t.message}", t)
+        false
+    }
+
     /** 已发起视频通话、等接通后自动开启屏幕共享的对方 uin。 */
     @Volatile
     private var pendingScreenShareUin: Long? = null
@@ -25219,6 +25384,12 @@ internal class QqMessageSource : MessageSource {
 
     override fun sendContactCard(chatId: String, contactUid: String, name: String): Boolean =
         QqBridge.sendContactCard(chatId, contactUid, name)
+
+    override fun sendGroupCard(chatId: String, groupUin: Long, groupName: String): Boolean =
+        QqBridge.sendGroupCard(chatId, groupUin, groupName)
+
+    override fun sendFriendCardByUin(chatId: String, uin: Long, name: String): Boolean =
+        QqBridge.sendFriendCardByUin(chatId, uin, name)
 
     override fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean =
         QqBridge.sendImageMessage(chatId, filePath, width, height)

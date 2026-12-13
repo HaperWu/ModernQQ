@@ -1060,18 +1060,27 @@ private fun ChatDetailContent(
         }
     }
 
-    // 「名片」：先选好友，再把 TA 的名片（Ark）发到当前会话。
-    var contactCardPickerVisible by remember { mutableStateOf(false) }
-    var contactCardCandidates by remember { mutableStateOf<List<io.github.haperwu.modernqq.data.model.ContactItem>?>(null) }
-    /** 打开名片选择弹层：先把好友列表读出来再显示，避免弹层里先闪一帧「正在读取」。 */
+    // 「名片」：选好友/群聊，把对应名片（Ark）发到当前会话。布局对齐原生「选择联系人」页。
+    var cardShareVisible by remember { mutableStateOf(false) }
+    var cardShareFriends by remember {
+        mutableStateOf<List<io.github.haperwu.modernqq.data.model.ContactItem>?>(null)
+    }
+    var cardShareChats by remember {
+        mutableStateOf<List<io.github.haperwu.modernqq.data.model.ChatItem>?>(null)
+    }
+    /** 打开名片选择器：先把好友与会话列表读出来再显示，避免弹层里先闪一帧「正在读取」。 */
     fun openContactCardPicker() {
         scope.launch {
-            if (contactCardCandidates == null) {
-                contactCardCandidates = withContext(Dispatchers.IO) {
-                    AppDataSources.contactSource?.loadContacts()
-                }.orEmpty()
+            if (cardShareFriends == null || cardShareChats == null) {
+                val loaded = withContext(Dispatchers.IO) {
+                    val contacts = AppDataSources.contactSource?.loadContacts()
+                    val chats = AppDataSources.chatSource?.loadChats()
+                    contacts to chats
+                }
+                cardShareFriends = loaded.first.orEmpty()
+                cardShareChats = loaded.second.orEmpty()
             }
-            contactCardPickerVisible = true
+            cardShareVisible = true
         }
     }
 
@@ -1730,18 +1739,50 @@ private fun ChatDetailContent(
         )
         }
 
-        ContactCardPicker(
-            show = contactCardPickerVisible,
-            contacts = contactCardCandidates,
-            onDismiss = { contactCardPickerVisible = false },
-            onPick = { contact ->
-                contactCardPickerVisible = false
+        CardSharePicker(
+            show = cardShareVisible,
+            recentChats = cardShareChats,
+            friends = cardShareFriends,
+            onDismiss = { cardShareVisible = false },
+            onPickFriend = { contact ->
+                cardShareVisible = false
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
                         AppDataSources.messageSource?.sendContactCard(
                             chatId = chat.id,
                             contactUid = contact.id.removePrefix("tim_friend_"),
                             name = contact.name,
+                        ) ?: false
+                    }
+                    if (ok) {
+                        delay(300)
+                        val reloaded = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource?.loadMessages(chat.id)
+                        }
+                        if (reloaded != null) {
+                            baseMessages = reloaded
+                            localMessages = emptyList()
+                        }
+                        withContext(Dispatchers.IO) {
+                            io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
+                        }
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_attach_send_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+            onPickGroup = { _, groupUin, groupName ->
+                cardShareVisible = false
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.sendGroupCard(
+                            chatId = chat.id,
+                            groupUin = groupUin,
+                            groupName = groupName,
                         ) ?: false
                     }
                     if (ok) {

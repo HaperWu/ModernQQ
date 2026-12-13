@@ -1,3 +1,11 @@
+### 08:56 名片：新增群名片 + 选择器重做（对齐原生「选择联系人」页）
+
+- 需求：支持发**群名片**，选择器做成 `/sdcard/a4.jpg` 那个样子（QQ 原生「选择联系人」：取消 + 搜索 + 选择好友/选择群聊 + 最近聊天）。
+- 新文件 `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/CardSharePicker.kt`：一个内容体 `CardShareSheetBody`，Material 走全屏 `Dialog(usePlatformDefaultWidth=false)`，Miuix 走 `GlassDialog`（`showHeader=false`，避免标题重复两次）；三个视图 Recent/Friends/Groups，搜索框过滤。
+- 桥接：新增 `QqBridge.sendGroupCard(chatId, groupUin, groupName)` 与 `sendFriendCardByUin(...)`，并把名片 JSON 抽成 `buildCardJson(...)` + 发送抽成 `sendCardArk(...)`。数据层 `MessageSource.sendGroupCard/sendFriendCardByUin`（默认 false）+ `QqHostMessageSource` 转发。
+- **群名片被当成个人名片的原因（已修）**：真机抓原生的群名片 JSON 对比后，关键是 `meta.contact.avatar` 必须是 `https://p.qlogo.cn/gh/<gid>/<gid>_1/100`（少 `_1` 就不认），且 `tagIcon` 必须是同一个群头像 URL（原来的实现给的是 null）；另外 `contact` 用「在这里，发现更多~」、`config` 按原样 collect=0/forward=1/reply=0、`meta.contact` 里**不放** `card_type`。改完原生 QQ 能正常渲染成「群名片」卡片（带群头像）。
+- 真机：选择器布局与 a4 一致（取消/搜索/选择好友/选择群聊/最近聊天）；选「选择群聊 → PenOSCrack 交流群」发出，日志 `sendGroupCard: chat=… gid=961114239 name=PenOSCrack 交流群`；原生 QQ 会话列表预览「群名片：PenOSCrack 交流群」、气泡是群头像 + 群名 + 「群名片」。
+
 ### 08:38 更正：那条「[语音] 1"」文本气泡是 +1 产生的，不是跨端语音
 
 - 用户指出：08:05 那条蓝色 `[语音] 1"` 是**按「+1」**出来的，不是我此前推测的「跨端自发 PTT 结构不同」。原推测作废。
