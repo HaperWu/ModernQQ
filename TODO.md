@@ -409,3 +409,8 @@
 
 - 启动路由 = `Route.About`（`ModernQQRoot.kt` 里按 `AppDataSources.chatSource == null` 判断）。关于页在独立 App 下不显示返回箭头。
 - 关于页新增「示例页面」「界面风格」两项；界面风格弹层直接调 `SettingsViewModel.setUiMode(uiModeFromIndex(i))`。
+
+## 群名片（未解决）
+
+- 自造 JSON 缺服务端签发的 `authSig`（以及 `legacyUrl` 的 `k/authKey`），所以本地能画卡、对方收不到。`qm.qq.com` 的 QR 接口未登录返回 `ret=100001`，没法自行换取。
+- 下一步只有两条：① 继续逆 `QRDisplayTroopShareCard` / `ITroopShareApi` 拿到签名流程（方法名全混淆，成本高）；② 改调 QQ 原生的名片选择页让它自己发（类名尚未定位）。

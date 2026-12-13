@@ -1,3 +1,13 @@
+### 09:16 群名片「对方收不到」的定位结论：缺服务端签发的 authSig
+
+- 用临时探针 `cardProbe2`（`rawData.contains("com.tencent.contact.lua")`）抓了 4 条名片的原始 JSON，其中两条对照最有价值：
+  - **我方发的群名片**（msg `7718585209180700087`）：`jumpUrl = mqqapi://card/show_pslcard?src_type=internal&source=sharecard&version=1&uin=961114239&card_type=group`，`legacyUrl` 只有 `group_code`，**没有 authSig，也没有 k/authKey**。
+  - **569146273 发的正确群名片**（msg `7718589010832157352`）：`jumpUrl` 带 `authSig=EQ4wSwyVlwRUGdyhklnEjuPnI2HqxgTs84ImGw01SRJ8DN/oLjK19nNa8dosZm33` + `wSourceSubID=40001`，`legacyUrl` 带 `k=RxuQ3mrs0_Z1TFkteqrMEpwT5l1w6dmQ` 和 `authKey=…`，`pcJumpUrl` 与两者一致。
+- 这两串东西是**服务端签发的**。`https://qm.qq.com/cgi-bin/qm/qr?...&group_code=961114239` 直接用 curl 访问返回 `var ret = 100001`（未登录/无 authKey 就被拒），所以拿不到 `k/authKey`，`authSig` 更不可能本地算出来。
+- 结论：自造 JSON 的群名片**只能本地渲染**（QQ 读本地库里的 Ark 就能画卡），但消息到服务端/对端时缺签名，对方拿不到可解析的卡 → 表现为「自己能看到、别人收不到」。
+- 已尝试但没定位到：QQ 原生「选择联系人」名片页的 Activity 类名（`strings -a dex/*.dex | grep 选择群聊` 无命中；`ITroopShareApi` 只暴露 `isNewShareLinkSwitchOn` / `parseArkJson` / `useNewSharePanel` / `a(ArrayList)`；`TroopShareUtilityImpl`、`QRDisplayTroopShareCard` 方法名全被混淆成单字母，`getAuthSig` 只以字段名出现在 dex 里）。
+- 现状：探针已删；群名片仍按原生字段发（头像 `_1` + `tagIcon` + `config` 对齐），**但缺少 authSig，对方大概率仍收不到**。
+
 ### 09:07 「我的」页不再显示「示例页面」（注入 QQ 时）
 
 - 用户反馈：QQ 里的「我的」仍能看到示例页面入口，但该入口已移到关于页，且只在独立 App 需要。
