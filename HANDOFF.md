@@ -1,3 +1,15 @@
+### 08:16 语音：silk 与接收分支补齐验证
+
+用户提供了真 silk 样本 `/sdcard/a.silk`（358,085 B，文件头 `02 23 21 53 49 4c 4b 5f 56 33` = `\x02#!SILK_V3`）。
+
+| 用例 | 做法 | 结果 |
+|---|---|---|
+| `.silk` 播放 | 把 `/sdcard/a.silk` 覆盖到 `…/ptt/7e850aea….mp3`（同名、内容是 silk），点那条 12" 气泡 | `SoLoadCore: System.loadLibrary, lib = codecsilk suc` + `voicePlay ... ok=true via=z`；2s 后 `voicePause: positionMs=11800 ok=true`（时间轴在走）→ **按文件头识别格式，扩展名不影响**。验证后已用备份恢复原 mp3 |
+| 接收分支（对方语音） | 对方 08:04 发来 1" 语音（elem `7718572817679346471`、md5 `6e3fc3347bdfdb207c1fce63e82113fd`、`name=6e3fc3347bdfdb207c1fce63e82113fd.amr`） | 加载时 `voice map: … pttPath=null … mapped=…/244507630` → 自动落盘；点它 → `codecsilk` 加载 + `voicePlay: path=…/6e3fc3347bdfdb207c1fce63e82113fd.amr ok=true via=z` ✔ |
+
+- 顺带发现的解析缺口：**本账号在另一台设备发出的语音**，在我们界面里渲染成蓝色文本气泡「[语音] 1"」（不是语音条）。原因待查（大概率是跨端自发 PTT 落到文本占位，`elementType` 与 `pttElement` 不同），已记入 TODO。
+- 又一条取证经验：语音气泡没有任何语义节点，`uiautomator` 里只能看到旁边的「08:04」时间戳；用它反推气泡 y（时间戳 y-100 左右）比按像素找蓝底更稳。
+
 ### 04:23 「示例页面」收成子菜单（我的 → 示例页面）
 
 - 背景：示例/演示页面原先只能通过 debug 包的 `qa_route` 深链（`MainActivity` 里 `--es qa_route wallet` 那套）进入，散落且不可发现。
