@@ -23,17 +23,13 @@ internal val sampleEntries: List<SampleEntry> = listOf(
     SampleEntry(R.string.samples_chat_info, Route.ChatInfo("chat_project")),
     SampleEntry(R.string.samples_contact, Route.ContactDetail("c_baba")),
     SampleEntry(R.string.profile_files, Route.Files),
-    SampleEntry(R.string.profile_wallet, Route.Wallet),
     SampleEntry(R.string.profile_services, Route.Services),
     SampleEntry(R.string.tags_title, Route.Tags),
-    SampleEntry(R.string.official_accounts_title, Route.OfficialAccounts),
     SampleEntry(R.string.samples_my_guilds, Route.MyGuilds),
-    SampleEntry(R.string.samples_edit_profile, Route.EditProfile),
     SampleEntry(R.string.new_friends_title, Route.NewFriends),
     SampleEntry(R.string.group_chats_title, Route.GroupChats),
     SampleEntry(R.string.samples_color_palette, Route.ColorPalette),
     SampleEntry(R.string.profile_settings, Route.Settings),
-    SampleEntry(R.string.profile_about, Route.About),
 )
 
 /**

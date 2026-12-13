@@ -93,7 +93,8 @@ fun MyGuildsScreen() {
     LaunchedEffect(Unit) {
         // 头像要下载到本地缓存（阻塞 IO），不能放在主线程。
         guilds = withContext(Dispatchers.IO) {
-            AppDataSources.hostPageSource?.loadJoinedGuilds()
+            // 独立 App（没有注入 QQ）时没有真实频道，用示例数据填充，避免示例页面点进来是空的。
+            AppDataSources.hostPageSource?.loadJoinedGuilds() ?: sampleGuilds
         }
         loading = false
     }
@@ -357,3 +358,11 @@ private fun GuildRow(
         }
     }
 }
+
+/** 独立 App 下的「我的频道」示例数据。 */
+internal val sampleGuilds: List<GuildItem> = listOf(
+    GuildItem(id = "sample_guild_1", name = "ModernQQ 官方频道", memberCount = 12800),
+    GuildItem(id = "sample_guild_2", name = "Compose 中文社区", memberCount = 6400),
+    GuildItem(id = "sample_guild_3", name = "Material 3 设计交流", memberCount = 3200),
+    GuildItem(id = "sample_guild_4", name = "Miuix 用户组", memberCount = 860),
+)

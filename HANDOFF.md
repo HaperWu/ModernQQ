@@ -1,3 +1,9 @@
+### 10:22 示例页面：删 4 项、我的频道补示例数据
+
+- `ui/screen/samples/SamplesScreen.kt` 的 `sampleEntries` 去掉「钱包 / 公众号 / 编辑资料 / 关于」四项，剩 11 项（聊天详情、聊天信息、联系人资料、我的文件、服务、分组、我的频道、新的朋友、群聊、界面风格、设置）。
+- 独立 App 下「我的频道」原来是空白（数据只来自 `AppDataSources.hostPageSource?.loadJoinedGuilds()`，注入 QQ 时才有）：`ui/screen/contacts/MyGuildsScreen.kt` 里改成 `AppDataSources.hostPageSource?.loadJoinedGuilds() ?: sampleGuilds`，并新增 `internal val sampleGuilds`（4 条：ModernQQ 官方频道 12800 / Compose 中文社区 6400 / Material 3 设计交流 3200 / Miuix 用户组 860），只用 `id/name/memberCount`，不填 `avatarUrl`（避免去下载不存在的图片）。
+- 真机（独立 App）：示例页面 11 行，无钱包/公众号/编辑资料/关于；「我的频道」显示 4 条示例频道、成员数正常，`FATAL EXCEPTION` = 0。
+
 ### 10:04 Material 侧「界面风格」改用 Expressive 锚定菜单
 
 - 反馈：Material 模式下这个下拉用的是系统 `DropdownMenu`，风格与项目其它菜单不一致。
