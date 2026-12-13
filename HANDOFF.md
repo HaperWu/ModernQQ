@@ -1,3 +1,10 @@
+### 09:07 「我的」页不再显示「示例页面」（注入 QQ 时）
+
+- 用户反馈：QQ 里的「我的」仍能看到示例页面入口，但该入口已移到关于页，且只在独立 App 需要。
+- `ProfileMaterial.kt` / `ProfileMiuix.kt`：该行改为受 `AppDataSources.chatSource == null` 控制 —— 注入形态不渲染，独立 App 仍保留（虽然独立 App 启动直接落在关于页，一般走不到这里）。
+- 编译坑：Material 那份是 `listOf({...},{...})` 的 lambda 列表，直接塞一个裸 `if` 会报「'if' must have both main and 'else' branches」+ 一串 `@Composable invocations can only happen…`；正确写法是把 `if` 包在 `{ … }` 里，并保留列表里的逗号（我第一版删逗号又报了构造器不匹配）。
+- 真机（注入 QQ）：我的页只剩 我的文件 / 钱包 / 服务 / 设置 / 关于 / 进入原生 QQ 页面；`FATAL EXCEPTION` = 0。
+
 ### 09:03 独立 App 启动即「关于」，关于页内置示例页面与界面风格
 
 - 需求：打开 ModernQQ（独立 App）主界面**只有关于页**；关于页里增加「示例页面」「界面风格」两项。注入 QQ 的形态不动。

@@ -171,13 +171,15 @@ fun ProfileMaterial(
                         )
                     },
                     {
-                        // 示例页面索引：聊天/文件/钱包等演示页面的统一入口。
-                        ProfileEntryMaterial(
-                            icon = Icons.Filled.Apps,
-                            title = stringResource(R.string.profile_samples),
-                            supporting = stringResource(R.string.profile_samples_summary),
-                            onClick = { navigator.push(Route.Samples) },
-                        )
+                        // 示例页面只在独立 App 里露出（入口已移到关于页）；注入 QQ 时这里不显示。
+                        if (io.github.haperwu.modernqq.data.source.AppDataSources.chatSource == null) {
+                            ProfileEntryMaterial(
+                                icon = Icons.Filled.Apps,
+                                title = stringResource(R.string.profile_samples),
+                                supporting = stringResource(R.string.profile_samples_summary),
+                                onClick = { navigator.push(Route.Samples) },
+                            )
+                        }
                     },
                     {
                         ProfileEntryMaterial(
