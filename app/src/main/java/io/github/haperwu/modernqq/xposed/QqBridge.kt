@@ -18356,6 +18356,29 @@ internal object QqBridge {
      * `createFlag`/`appId` 等配置（原生页面 `refreshCreateInfo` 才会取到）。所以这里直接复用
      * `QRoute.api(ITroopCreatePage).launchCreatePage(Activity)` 把 QQ 自己的建群页拉起来。
      */
+    /**
+     * 打开 QQ 原生的群资料卡（`troop.troopcard.ui.TroopInfoActivity`）。
+     * 群名片只能由 QQ 自己签发 authSig，所以「发群名片」改为走这条路：
+     * 用户在原生资料卡里点右上角分享 → 发送给好友，由 QQ 生成合法卡片。
+     */
+    fun openNativeTroopInfo(groupUin: String): Boolean {
+        if (!isHost) return false
+        val ctx = lastResumedActivity.get() ?: appContext() ?: return false
+        return runCatching {
+            val intent = Intent()
+            intent.setClassName(HostPaths.PACKAGE, "com.tencent.mobileqq.troop.troopcard.ui.TroopInfoActivity")
+            intent.putExtra("troopuin", groupUin)
+            intent.putExtra("troop_uin", groupUin)
+            if (ctx !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+            Log.i(TAG, "openNativeTroopInfo: uin=$groupUin via=${ctx.javaClass.simpleName}")
+            true
+        }.getOrElse {
+            Log.w(TAG, "openNativeTroopInfo failed: ${it.javaClass.simpleName} ${it.message}")
+            false
+        }
+    }
+
     fun openNativeCreateGroup(): Boolean {
         if (!isHost) return false
         ensureCallActivityTracker()
@@ -25072,6 +25095,9 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeAddContact(keyword: String): Boolean = QqBridge.openNativeAddContact(keyword)
 
     override fun openNativeReport(chatId: String): Boolean = QqBridge.openNativeReport(chatId)
+
+    override fun openNativeTroopInfo(groupUin: String): Boolean =
+        QqBridge.openNativeTroopInfo(groupUin)
 
     override fun openNativeProfileCard(chatId: String): Boolean =
         QqBridge.openNativeProfileCard(chatId)

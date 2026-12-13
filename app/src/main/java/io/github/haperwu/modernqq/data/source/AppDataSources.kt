@@ -434,6 +434,9 @@ interface HostPageSource {
     /** 打开会话对象的 QQ 原生资料页（单聊举报改走这里，由 QQ 自己的举报入口发起）。 */
     fun openNativeProfileCard(chatId: String): Boolean = false
 
+    /** 打开 QQ 原生群资料卡（群名片只能由 QQ 自己签发 authSig，所以发送改走这条路）。 */
+    fun openNativeTroopInfo(groupUin: String): Boolean = false
+
     /** 会话对方的 QQ 号（拿不到返回 0），用于在本地资料页里定位这个人。 */
     fun chatPeerUin(chatId: String): Long = 0L
 

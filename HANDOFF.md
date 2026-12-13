@@ -1,3 +1,13 @@
+### 09:39 群名片在本项目 UI 里被画成「推荐联系人」（已修）
+
+- 反馈：Miuix 下群名片显示成联系人卡片。
+- 根因：`ChatMessage.isContactCard` 只判断 `arkJumpUrl.contains("show_pslcard")`，而**个人名片和群名片共用这个 schema**，群名片只是多了 `card_type=group`；所以群名片走进了联系人卡片分支（去查用户头像、副标题写「推荐好友」）。
+- 修复：
+  - `data/model/Message.kt` 新增 `isGroupCard`（`isContactCard && jumpUrl.contains("card_type=group")`）与 `groupCardUin`。
+  - `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt` 在名片分支最前面拦群名片，新增 `GroupCardBubbleMaterial` / `GroupCardBubbleMiuix`：群图标徽标（圆形底 + 「群」字）+ 群名 + 固定副标题「群名片」+ 右侧箭头，点击 push `Route.ChatDetail(chatId = "tim_2_<群号>")`。
+- 真机（Miuix）：历史群名片全部变成「群」徽标 + 「群名片：PenOSCrack…」，个人名片仍是头像 + 「推荐好友」；`FATAL EXCEPTION` = 0。
+- 顺带清理：临时诊断 hook `hookCardPickerDiag` 已删除。
+
 ### 09:16 群名片「对方收不到」的定位结论：缺服务端签发的 authSig
 
 - 用临时探针 `cardProbe2`（`rawData.contains("com.tencent.contact.lua")`）抓了 4 条名片的原始 JSON，其中两条对照最有价值：

@@ -1777,7 +1777,16 @@ private fun ChatDetailContent(
             },
             onPickGroup = { _, groupUin, groupName ->
                 cardShareVisible = false
-                scope.launch {
+                // 群名片需要服务端签发的 authSig，自造 JSON 对方收不到 → 优先打开 QQ 原生群资料卡，
+                // 让用户在原生页点「分享 → 发送给好友」，由 QQ 自己生成合法卡片。
+                val openedNative = AppDataSources.hostPageSource?.openNativeTroopInfo(groupUin.toString()) == true
+                if (openedNative) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "已在 QQ 群资料卡打开，点右上角分享 → 发送给好友即可",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                } else scope.launch {
                     val ok = withContext(Dispatchers.IO) {
                         AppDataSources.messageSource?.sendGroupCard(
                             chatId = chat.id,

@@ -218,6 +218,19 @@ data class ChatMessage(
      *
      * 名片只带 uin，不带 uid —— 资料页可以只用 uin 打开（`loadUserProfile` 内部会 uidByUin）。
      */
+    /**
+     * 是否「群名片」Ark 卡片。
+     *
+     * 个人名片与群名片共用 `mqqapi://card/show_pslcard`，区分点是群名片额外带
+     * `card_type=group`（bizsrc 为 `qun.share`）。用计算属性，历史消息无需迁移。
+     */
+    val isGroupCard: Boolean
+        get() = isContactCard && arkJumpUrl.contains("card_type=group", ignoreCase = true)
+
+    /** 群名片指向的群号（`uin` 参数）；不是群名片时为 0。 */
+    val groupCardUin: Long
+        get() = if (isGroupCard) contactCardUin else 0L
+
     val contactCardUin: Long
         get() {
             if (!isContactCard) return 0L

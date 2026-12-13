@@ -2487,6 +2487,12 @@ private fun ContactCardBubbleMiuix(
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
+    // 群名片：标题是群名、副标题固定「群名片」，头像用群图标（个人名片才有真实头像）。
+    val groupUin = message.groupCardUin
+    if (groupUin != 0L) {
+        GroupCardBubbleMiuix(message = message, container = container, content = content, groupUin = groupUin)
+        return
+    }
     val uin = message.contactCardUin
     val fallbackName = stringResource(R.string.chat_contact_card_subtitle)
     val name = message.arkTitle.ifBlank { message.arkSource }.ifBlank {
@@ -2552,6 +2558,72 @@ private fun ContactCardBubbleMiuix(
                     color = content.copy(alpha = 0.75f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = MiuixIcons.ChevronForward,
+                contentDescription = null,
+                tint = content.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 「群名片」气泡（Miuix）：群图标 + 群名 + 「群名片」，点击打开该群的会话。
+ */
+@Composable
+private fun GroupCardBubbleMiuix(
+    message: ChatMessage,
+    container: Color,
+    content: Color,
+    groupUin: Long,
+) {
+    val navigator = LocalNavigator.current
+    val name = message.arkTitle.ifBlank { "群名片 $groupUin" }
+    Box(
+        modifier = Modifier
+            .widthIn(max = 260.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(container)
+            .clickable {
+                navigator.push(Route.ChatDetail(chatId = "tim_2_$groupUin"))
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(content.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "群",
+                    style = MiuixTheme.textStyles.body2,
+                    color = content,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = name,
+                    style = MiuixTheme.textStyles.body1,
+                    color = content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "群名片",
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = content.copy(alpha = 0.75f),
+                    maxLines = 1,
                 )
             }
             Spacer(Modifier.width(6.dp))

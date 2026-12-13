@@ -2552,6 +2552,68 @@ private fun LocationCardBubbleMaterial(message: ChatMessage) {
  * 点击优先进我们自己的资料页（只有 uin 也能查，`loadUserProfile` 内部会 uidByUin）；
  * uin 解析不出来时退回 arkJumpUrl，再不行给明确 Toast。
  */
+/**
+ * 「群名片」气泡（M3E）：群图标 + 群名 + 「群名片」，点击打开该群的会话。
+ */
+@Composable
+private fun GroupCardBubbleMaterial(
+    message: ChatMessage,
+    container: Color,
+    content: Color,
+) {
+    val navigator = LocalNavigator.current
+    val groupUin = message.groupCardUin
+    val name = message.arkTitle.ifBlank { "群名片 $groupUin" }
+    Box(
+        modifier = Modifier
+            .widthIn(max = 260.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(container)
+            .clickable {
+                navigator.push(Route.ChatDetail(chatId = "tim_2_$groupUin"))
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(content.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "群", style = MaterialTheme.typography.bodyMedium, color = content)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "群名片",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content.copy(alpha = 0.75f),
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = content.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ContactCardBubbleMaterial(
     message: ChatMessage,
@@ -2655,6 +2717,11 @@ private fun ArkCardBubbleMaterial(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    // 群名片：标题是群名、副标题固定「群名片」，头像用群图标（个人名片才有真实头像）。
+    if (message.isGroupCard) {
+        GroupCardBubbleMaterial(message = message, container = container, content = content)
+        return
+    }
     if (message.arkApp == "com.tencent.map") {
         LocationCardBubbleMaterial(message)
         return
