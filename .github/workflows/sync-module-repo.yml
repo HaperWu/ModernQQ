@@ -128,7 +128,34 @@ jobs:
             "https://uploads.github.com/repos/$TARGET/releases/$RID/assets?name=$ASSET_NAME" \
             | python3 -c "import sys,json;d=json.load(sys.stdin);print('   asset:',d.get('name'),d.get('size'),d.get('message',''))"
 
-          echo "== 5. 同步模块仓库 README 的版本行 =="
+          echo "== 5. 把 tag 移到新造的 orphan commit，让 created_at = 本次发布时间 =="
+          # 为什么必须自己造：bot 的 src/index.ts 里有 `if (tagName === newTagName) return`
+          # —— tag 名已合规就直接返回，不调用 createEmptyCommit。
+          # 于是 tag 留在 target_commitish(main) 上，created_at 变成那个老 commit 的日期，
+          # 所有新 release 的 created_at 撞成同一个值，REST /releases 就退化成按 tag 字符串降序，
+          # 站点 assignLatestReleases 取首项取到的还是 10-0.6.0 之类。这里自己补上这一步。
+          NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+          ORPHAN=$(python3 -c "
+          import json,os,urllib.request
+          api='https://api.github.com'; tok=os.environ['GH_TOKEN']
+          body=json.dumps({'message':os.environ['BOT_TAG'],'tree':os.environ['EMPTY_TREE'],'parents':[],
+            'author':{'name':'HaperWu','email':'HaperWu@users.noreply.github.com','date':os.environ['NOW']},
+            'committer':{'name':'HaperWu','email':'HaperWu@users.noreply.github.com','date':os.environ['NOW']}}).encode()
+          r=urllib.request.Request(f\"{api}/repos/{os.environ['TARGET']}/git/commits\",data=body,method='POST')
+          r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
+          print(json.load(urllib.request.urlopen(r))['sha'])")
+          echo "   orphan commit=$ORPHAN  date=$NOW"
+          python3 -c "
+          import json,os,urllib.request
+          api='https://api.github.com'; tok=os.environ['GH_TOKEN']
+          body=json.dumps({'sha':os.environ['ORPHAN'],'force':True}).encode()
+          r=urllib.request.Request(f\"{api}/repos/{os.environ['TARGET']}/git/refs/tags/{os.environ['BOT_TAG']}\",data=body,method='PATCH')
+          r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
+          urllib.request.urlopen(r); print('   tag 已移动')"
+          export ORPHAN NOW EMPTY_TREE
+
+          echo "== 6. 同步模块仓库 README 的版本行 =="
           python3 - <<'PY' || true
           import base64, json, os, re, urllib.request
           api = "https://api.github.com"
@@ -163,3 +190,4 @@ jobs:
           PY
 
           echo "== 完成：站点由 webhook 去抖后触发重建（通常几分钟，官方说法 ≤3 个工作日）=="
+          echo "   tag=$BOT_TAG -> commit $ORPHAN (created_at=$NOW)"
