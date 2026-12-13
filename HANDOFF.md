@@ -1,3 +1,9 @@
+### 12:47 v0.9.4 发版（versionCode 20）
+
+- 版本号：`app/build.gradle.kts` → `versionCode 20` / `versionName "0.9.4"`；`module.prop` → `version=0.9.4` / `versionCode=20`。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，4,649,745 B，sha256 `196462e7cb2412eeee52327f2fbab5f5bb3bb1dab0dc6cadd9367eddbdbe997c`。
+- 本版内容：名片链路（群名片走服务端签发 authSig、个人名片复用真机原始 JSON，对端已验证）、群名片点击改为宿主群资料页、「界面风格」改下拉候选（Miuix 玻璃下拉 / Material 锚定菜单）、示例页面精简与示例频道补齐。
+
 ### 12:16 个人名片（推荐联系人）也改成「复用真机原始 JSON」
 
 - 现象：群名片修好后，用户反馈「之前个人名片也收不到」——`sendContactCard` 自造的 `com.tencent.contact.lua/view=contact` JSON 本机正常、对端收不到。
