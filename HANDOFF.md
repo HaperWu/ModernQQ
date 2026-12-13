@@ -1,3 +1,11 @@
+### 09:45 发版 v0.9.3（versionCode 19）
+
+- `app/build.gradle.kts` → `versionCode = 19` / `versionName = "0.9.3"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步。
+- `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 4s`；APK **4,646,329 B**，sha256 `c14696a8fafd8059a72966cc205c485d23a364d6f0df4bb8f081805406bec42b`；`aapt2 dump badging` → `versionCode='19' versionName='0.9.3'`。
+- 装机 `Success`，`dumpsys package` → `versionCode=19 versionName=0.9.3`；冷启 `host com.tencent.mobileqq 9.2.55 (12840)`、`loadRecentChats: 12 conversations, avatars=10, c2cAvatars=8/9, groupAvatars=2/3`，`FATAL EXCEPTION` = 0。
+- 提交 `6b89d45 release: v0.9.3 (versionCode 19)`，tag `19-0.9.3`；两仓库 release 均上传 `ModernQQ-v0.9.3.apk`（4,646,329 B）：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+- 本版内容：群名片（发送 + 选择器重做 + 显示分流修复）、语音无声修复与全项验收、+1 语音重发、+1 同步骨架、独立 App 启动即关于页并在其中提供示例页面/界面风格。
+
 ### 09:39 群名片在本项目 UI 里被画成「推荐联系人」（已修）
 
 - 反馈：Miuix 下群名片显示成联系人卡片。
