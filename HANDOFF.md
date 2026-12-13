@@ -1,3 +1,12 @@
+### 11:02 群名片点击 → 宿主「群资料页」（不是进会话）
+
+- 反馈：`User said (m24083): "群名片是跳转到加群页面 而不是跳转到聊天界面"`，随后确认 `User said (m24147): "刚才那样（群资料页）"`。
+- 正解：`QqBridge.openArkJumpUrl(url)` —— 用名片自带的 `jumpUrl` 构造 `Intent(ACTION_VIEW, Uri.parse(url))` 并 `setClassName(HostPaths.PACKAGE, "com.tencent.mobileqq.activity.JumpActivity")`（非 Activity context 加 `FLAG_ACTIVITY_NEW_TASK`），让 QQ 自己解析 `mqqapi://card/show_pslcard?…&card_type=group`。日志 `openArkJumpUrl: launched via=SplashActivity url=…`。
+- 真机：点群名片打开 **PenOSCrack 交流群资料页**（群头像、1547 人、群号 961114239、群介绍、活跃/性别/地域占比、群精华、底部「分享群聊 / 发消息」），5 秒后仍停留，不会自动退。
+- 两套 UI 的 `GroupCardBubbleMaterial` / `GroupCardBubbleMiuix` 点击统一改为「有 jumpUrl 就交宿主打开资料页，否则退回本地会话」，`HostPageSource` 增加 `openArkJumpUrl(url): Boolean`。
+- 走过的弯路（已删除）：试过 `QPublicFragmentActivity` + `public_fragment_class=com.tencent.mobileqq.activity.JoinTroopVerifyFragment` 打「加群页」，真机 1 秒内自己退回，等于打不开；`openNativeJoinTroop` 及其数据层转发已经删干净。
+- 取证笔记：截图要在点击后 2 秒内抓，晚了抓到的是退回来的聊天页，会误判成「什么都没发生」。
+
 ### 10:22 示例页面：删 4 项、我的频道补示例数据
 
 - `ui/screen/samples/SamplesScreen.kt` 的 `sampleEntries` 去掉「钱包 / 公众号 / 编辑资料 / 关于」四项，剩 11 项（聊天详情、聊天信息、联系人资料、我的文件、服务、分组、我的频道、新的朋友、群聊、界面风格、设置）。

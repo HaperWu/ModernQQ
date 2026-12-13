@@ -437,6 +437,10 @@ interface HostPageSource {
     /** 打开 QQ 原生群资料卡（群名片只能由 QQ 自己签发 authSig，所以发送改走这条路）。 */
     fun openNativeTroopInfo(groupUin: String): Boolean = false
 
+    /** 交给宿主解析一个 mqqapi:// 跳转（名片 jumpUrl 等）。 */
+    fun openArkJumpUrl(url: String): Boolean = false
+
+
     /** 会话对方的 QQ 号（拿不到返回 0），用于在本地资料页里定位这个人。 */
     fun chatPeerUin(chatId: String): Long = 0L
 

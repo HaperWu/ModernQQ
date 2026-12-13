@@ -18361,6 +18361,28 @@ internal object QqBridge {
      * 群名片只能由 QQ 自己签发 authSig，所以「发群名片」改为走这条路：
      * 用户在原生资料卡里点右上角分享 → 发送给好友，由 QQ 生成合法卡片。
      */
+    /**
+     * 让宿主自己处理一个 mqqapi:// 跳转（如名片的 jumpUrl）。
+     *
+     * QQ 的群名片 jumpUrl 指向「加群/群资料」页，靠它内部换 authSig 等参数；
+     * 我们直接拼 Intent 复制不了（缺 authSig），所以交给 QQ 的 JumpActivity 解析。
+     */
+    fun openArkJumpUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        return runCatching {
+            val ctx = lastResumedActivity.get() ?: appContext()
+                ?: return false
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            intent.setClassName(HostPaths.PACKAGE, "com.tencent.mobileqq.activity.JumpActivity")
+            if (ctx !is android.app.Activity) intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+            Log.i(TAG, "openArkJumpUrl: launched via=${ctx.javaClass.simpleName} url=${url.take(120)}")
+            true
+        }.onFailure {
+            Log.w(TAG, "openArkJumpUrl failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+    }
+
     fun openNativeTroopInfo(groupUin: String): Boolean {
         if (!isHost) return false
         val ctx = lastResumedActivity.get() ?: appContext() ?: return false
@@ -25098,6 +25120,9 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
 
     override fun openNativeTroopInfo(groupUin: String): Boolean =
         QqBridge.openNativeTroopInfo(groupUin)
+
+    override fun openArkJumpUrl(url: String): Boolean = QqBridge.openArkJumpUrl(url)
+
 
     override fun openNativeProfileCard(chatId: String): Boolean =
         QqBridge.openNativeProfileCard(chatId)

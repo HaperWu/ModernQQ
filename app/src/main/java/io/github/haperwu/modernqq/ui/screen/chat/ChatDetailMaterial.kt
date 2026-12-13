@@ -2570,7 +2570,17 @@ private fun GroupCardBubbleMaterial(
             .clip(RoundedCornerShape(16.dp))
             .background(container)
             .clickable {
-                navigator.push(Route.ChatDetail(chatId = "tim_2_$groupUin"))
+                // 群名片的 jumpUrl 指向「加群/群资料」页，交给宿主解析（我们拼不出其中的 authSig）；
+                // 宿主不可用（独立 App）时才退回本地会话。
+                // 点群名片 = 打开宿主「群资料页」，而不是进会话。
+                // 用名片自带的 jumpUrl 交给 QQ 的 JumpActivity 解析（我们自己拼不出来其中的 authSig）；
+                // 没有宿主（独立 App）时退回本地会话。
+                val jump = message.arkJumpUrl
+                val opened = jump.isNotBlank() &&
+                    AppDataSources.hostPageSource?.openArkJumpUrl(jump) == true
+                if (!opened) {
+                    navigator.push(Route.ChatDetail(chatId = "tim_2_$groupUin"))
+                }
             },
     ) {
         Row(
