@@ -73,7 +73,45 @@ internal object QqUiHook {
         hookActivityResult(module, classLoader)
         hookExternalJump(module, classLoader)
         hookAnnouncementResponse(module, classLoader)
+        hookGroupCardShareArk(module, classLoader)
         Log.i(TAG, "QQ lifecycle hooks installed")
+    }
+
+
+    /** 群名片分享：服务端 0x9409 回包里的 templateData 才是带 authSig 的整段 ARK JSON。
+     *  hook `troopmanager.api.impl.a#onResult(int, String, CreateGroupProfileShareRsp)`，
+     *  读到 templateName == "ark_contact" 时把 templateData 交给 QqBridge 缓存。
+     */
+    private fun hookGroupCardShareArk(module: ModernQQModule, classLoader: ClassLoader) {
+        val clazz = runCatching {
+            classLoader.loadClass("com.tencent.mobileqq.troop.troopmanager.api.impl.a")
+        }.getOrNull()
+        if (clazz == null) {
+            Log.w(TAG, "hookGroupCardShareArk: class not found")
+            return
+        }
+        var hooked = 0
+        clazz.declaredMethods.filter { it.name == "onResult" }.forEach { method ->
+            runCatching {
+                module.hook(method).intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val rsp = chain.args?.lastOrNull() ?: return@runCatching
+                        val info = rsp.javaClass.getMethod("getInfo").invoke(rsp) ?: return@runCatching
+                        val templateName = info.javaClass.getMethod("getTemplateName").invoke(info) as? String
+                        val resourceId = info.javaClass.getMethod("getResourceId").invoke(info) as? String
+                        val templateData = rsp.javaClass.getMethod("getTemplateData").invoke(rsp) as? String
+                        if (templateName == "ark_contact" && !resourceId.isNullOrBlank() && !templateData.isNullOrBlank()) {
+                            Log.i(TAG, "hookGroupCardShareArk: got signed ark resource=$resourceId len=${templateData.length}")
+                            QqBridge.onNativeGroupCardArk(resourceId, templateData)
+                        }
+                    }.onFailure { Log.w(TAG, "hookGroupCardShareArk: parse failed ${it.message}") }
+                    result
+                }
+                hooked++
+            }.onFailure { Log.w(TAG, "hookGroupCardShareArk: hook ${method.name} failed ${it.message}") }
+        }
+        Log.i(TAG, "hookGroupCardShareArk: hooked $hooked onResult")
     }
 
     /** 拦截 QQ 群公告 SSO 响应（0x8f9_14 与 0x852_48），解析全部公告。 */

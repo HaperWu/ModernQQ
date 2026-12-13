@@ -1777,16 +1777,9 @@ private fun ChatDetailContent(
             },
             onPickGroup = { _, groupUin, groupName ->
                 cardShareVisible = false
-                // 群名片需要服务端签发的 authSig，自造 JSON 对方收不到 → 优先打开 QQ 原生群资料卡，
-                // 让用户在原生页点「分享 → 发送给好友」，由 QQ 自己生成合法卡片。
-                val openedNative = AppDataSources.hostPageSource?.openNativeTroopInfo(groupUin.toString()) == true
-                if (openedNative) {
-                    android.widget.Toast.makeText(
-                        context,
-                        "已在 QQ 群资料卡打开，点右上角分享 → 发送给好友即可",
-                        android.widget.Toast.LENGTH_LONG,
-                    ).show()
-                } else scope.launch {
+                // 群名片靠服务端 0x9409 签发的整段 JSON（含 authSig），QqBridge 会先取签名再发；
+                // 取不到签名时它内部会退回自造 JSON（对方可能收不到），所以这里仍保留原生兜底。
+                scope.launch {
                     val ok = withContext(Dispatchers.IO) {
                         AppDataSources.messageSource?.sendGroupCard(
                             chatId = chat.id,
@@ -1807,11 +1800,21 @@ private fun ChatDetailContent(
                             io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
                         }
                     } else {
-                        android.widget.Toast.makeText(
-                            context,
-                            context.getString(R.string.chat_attach_send_failed),
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
+                        // 兜底：把用户带到 QQ 群资料卡，让宿主自己生成并分享。
+                        val openedNative = AppDataSources.hostPageSource?.openNativeTroopInfo(groupUin.toString()) == true
+                        if (openedNative) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "名片发送失败，已在 QQ 群资料卡打开，点右上角分享发送即可",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(R.string.chat_attach_send_failed),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     }
                 }
             },

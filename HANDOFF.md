@@ -1,3 +1,17 @@
+### 11:44 群名片「对方收不到」：改用服务端签发的整段 ARK JSON
+
+- 根因（dex 实证）：带 `authSig` 的群名片 ARK **不是客户端拼的**，是服务端按模板 `ark_contact` 签发的。全部 35 个 dex 里 `qun.share` 出现 0 次、`wSourceSubID=40001` 0 次；客户端的 `authSig` 只被读取和拼 URL。缺它时接收侧命中 `"missing 'authSig' when join group"` 直接丢弃 —— 这就是「本机渲染、对方收不到」。
+- 取签名的两条原生链路：
+  - 新（当前实际走）：`TroopManagerBizHandler.f0(int scene=2, String troopUin, boolean, boolean)` → `IKernelGroupService.createGroupProfileShare(CreateGroupProfileShareReq{info{busiId="group_info_share", resourceId=<群号>, plat=1, templateName="ark_contact"}}, ICreateGroupProfileShareCallback)` → 回包 `CreateGroupProfileShareRsp.templateData` 就是签好的整段 JSON。
+  - 旧：`TroopManagerBizHandler.B(String,ZZ)` → `OidbSvcTrpcTcp.0x9162_10`，回包 `join_group_link$RspBody.ark` 同样。
+- 落地（`QqBridge.kt`）：`nativeGroupCardArk`（ConcurrentHashMap<群号, JSON>）+ `onNativeGroupCardArk()` + `requestNativeGroupCardArk(groupUin, 4000ms)`；`sendGroupCard` 改为**签名优先**，拿不到才退回自造 JSON。
+- 落地（`QqUiHook.kt`）：`hookGroupCardShareArk()` —— hook `com.tencent.mobileqq.troop.troopmanager.api.impl.a#onResult`，读到 `templateName == "ark_contact"` 就把 `templateData` 交给缓存。
+- 还有个更省事的来源：`describeArkElement` 解析到**任何**含 `qun.share` + `authSig` 的历史群名片时，按 `jumpUrl` 里的 `uin=` 直接缓存 —— 真机冷启后立刻拿到 `nativeGroupCardArk: cached resource=1136847965 len=1356` / `961114239 len=1331` / `1004342178 len=1372`。
+- 「选择群聊」的 `onPickGroup` 改回**发送优先**（`sendGroupCard` → 成功 reload；失败才 `openNativeTroopInfo` 兜底并提示「点右上角分享发送」）。
+- 真机：点「选择群聊 → PenOSCrack 交流群」后日志 `sendGroupCard: sent native-signed ark uin=961114239 len=1143`，会话里新增一张群名片（11:40）。
+- **仍未验证**：另一台设备上是否正常显示 —— 需要用户用另一个账号确认。
+- 教训：`adb install -r` 会换 APK 路径导致 LSPosed 静默不注入，装完必须再跑 `tools/install_and_enable.sh`；重启后会停在锁屏，需 `KEYCODE_WAKEUP` + 上滑，并关掉「USB 用于」对话框。
+
 ### 11:02 群名片点击 → 宿主「群资料页」（不是进会话）
 
 - 反馈：`User said (m24083): "群名片是跳转到加群页面 而不是跳转到聊天界面"`，随后确认 `User said (m24147): "刚才那样（群资料页）"`。

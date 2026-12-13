@@ -5014,11 +5014,67 @@ internal object QqBridge {
      * `card_type=group`、头像走 `p.qlogo.cn/gh/<群号>/<群号>_1/100`）。
      * 结构按真机抓到的原生群名片，不用自造的 structmsg。
      */
+    /** 服务端签发的群名片 ARK（含 authSig / k / authKey），按群号缓存。 */
+    private val nativeGroupCardArk = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 由 QqUiHook 的 CreateGroupProfileShareRsp.onResult hook 回调写入。 */
+    fun onNativeGroupCardArk(resourceId: String, json: String) {
+        if (resourceId.isBlank() || json.isBlank()) return
+        nativeGroupCardArk[resourceId] = json
+        Log.i(TAG, "nativeGroupCardArk: cached resource=$resourceId len=${json.length}")
+    }
+
+    /**
+     * 触发 QQ 自己去 0x9409 取一次群名片签名 JSON（template=ark_contact），命中缓存直接返回。
+     * 我们造不出 authSig，只能让宿主生成。
+     */
+    private fun requestNativeGroupCardArk(groupUin: Long, timeoutMs: Long = 4_000L): String? {
+        val key = groupUin.toString()
+        nativeGroupCardArk[key]?.let { return it }
+        val app = appRuntime ?: return null
+        val handler = runCatching {
+            app.javaClass.getMethod("getBusinessHandler", String::class.java)
+                .invoke(app, "com.tencent.mobileqq.troop.troopmanager.api.impl.TroopManagerBizHandler")
+        }.getOrNull()
+        if (handler == null) {
+            Log.w(TAG, "requestNativeGroupCardArk: biz handler not found")
+            return null
+        }
+        val fired = runCatching {
+            handler.javaClass.getMethod(
+                "f0",
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            ).invoke(handler, 72, key, false, false)
+        }
+        Log.i(TAG, "requestNativeGroupCardArk: fired shareType=72 uin=$key ok=${fired.isSuccess}")
+        if (fired.isFailure) {
+            Log.w(TAG, "requestNativeGroupCardArk: f0 failed ${fired.exceptionOrNull()?.message}")
+            return null
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            nativeGroupCardArk[key]?.let { return it }
+            runCatching { Thread.sleep(100) }
+        }
+        Log.w(TAG, "requestNativeGroupCardArk: timeout uin=$key")
+        return null
+    }
+
     fun sendGroupCard(chatId: String, groupUin: Long, groupName: String): Boolean {
         if (!isHost) return false
         if (groupUin <= 0L) return false
         val cl = hostClassLoader() ?: return false
         Log.i(TAG, "sendGroupCard: chat=$chatId gid=$groupUin name=$groupName")
+        // 优先用宿主 0x9409 签发的整段 JSON（含 authSig）；对方能不能收到卡片取决于这个签名。
+        val nativeJson = requestNativeGroupCardArk(groupUin)
+        if (nativeJson != null && sendCardArk(chatId, cl, nativeJson)) {
+            Log.i(TAG, "sendGroupCard: sent native-signed ark uin=$groupUin len=${nativeJson.length}")
+            return true
+        }
+        Log.w(TAG, "sendGroupCard: fallback to self-built ark (no authSig) uin=$groupUin")
         val display = groupName.ifBlank { groupUin.toString() }
         // 真机抓到的原生群名片（bizsrc=qun.share）关键特征，逐项对齐：
         //   avatar = p.qlogo.cn/gh/<gid>/<gid>_1/100
@@ -9685,6 +9741,14 @@ internal object QqBridge {
             is String -> bytes
             is ByteArray -> String(bytes, Charsets.UTF_8)
             else -> ""
+        }
+        // 带 authSig 的群名片是服务端 0x9409 签发的：解析到就按群号缓存，
+        // 之后 sendGroupCard 直接原样用它（本地造不出 authSig）。
+        if (rawData.contains("qun.share") && rawData.contains("authSig")) {
+            runCatching {
+                val uin = Regex("""[?&]uin=(\d+)""").find(rawData)?.groupValues?.get(1)
+                if (!uin.isNullOrBlank()) onNativeGroupCardArk(uin, rawData)
+            }
         }
         if (rawData.isBlank()) {
             Log.w(TAG, "ark element: empty bytesData msg=$msgId elem=$elementId")

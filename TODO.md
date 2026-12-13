@@ -414,3 +414,9 @@
 
 - 自造 JSON 缺服务端签发的 `authSig`（以及 `legacyUrl` 的 `k/authKey`），所以本地能画卡、对方收不到。`qm.qq.com` 的 QR 接口未登录返回 `ret=100001`，没法自行换取。
 - 下一步只有两条：① 继续逆 `QRDisplayTroopShareCard` / `ITroopShareApi` 拿到签名流程（方法名全混淆，成本高）；② 改调 QQ 原生的名片选择页让它自己发（类名尚未定位）。
+
+## 群名片（authSig）
+
+- 已改为「服务端签名优先」：`sendGroupCard` → `requestNativeGroupCardArk()` → `sendCardArk(nativeJson)`；签名有两个来源（hook `troopmanager.api.impl.a#onResult`、以及解析历史里已有的签名名片自动缓存）。
+- 待用户用**另一台设备**确认对方收到的确实是群名片卡片（本机渲染已正常，`sent native-signed ark` 日志已出现）。
+- 若签名过期/取不到，当前会退回自造 JSON（对方可能收不到），并在 UI 上保留「打开 QQ 群资料卡由宿主分享」的兜底。
