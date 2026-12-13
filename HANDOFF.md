@@ -1,3 +1,12 @@
+### 09:03 独立 App 启动即「关于」，关于页内置示例页面与界面风格
+
+- 需求：打开 ModernQQ（独立 App）主界面**只有关于页**；关于页里增加「示例页面」「界面风格」两项。注入 QQ 的形态不动。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/ModernQQRoot.kt`：起始路由改为 `if (AppDataSources.chatSource == null) Route.About else Route.Main` —— 独立 App 没有宿主数据源，直接落在关于页；注入形态仍从会话列表开始。
+- `ui/screen/about/AboutScreen.kt`：重写为「壳」——`standalone = AppDataSources.chatSource == null`，独立 App 时 `onBack = null`（没有上一级，顶栏不画返回键）；用 `SettingsViewModel` 读 `uiState.uiMode`（**String**，不是 UiMode 枚举，`uiModeFromIndex(index)` 用于写回），内置 `UiStyleDialog`（Material AlertDialog + 两个 RadioButton）。
+- `AboutMaterial.kt` / `AboutMiuix.kt`：签名改成 `onBack: (() -> Unit)?` + `onOpenSamples` / `onOpenUiStyle` / `uiStyleLabel`；在 GitHub 条目之上插入一组卡片：「示例页面」「界面风格（右侧显示当前风格）」。
+- 真机（独立 App）：冷启动直接是「关于」，无返回箭头；点「界面风格」弹层选 Material → 标签立即变 Material 且页面换成 Material 版；点「示例页面」进入 15 行示例列表；`FATAL EXCEPTION` = 0。
+- 注入形态回归：启动 QQ 仍是会话列表（`loadRecentChats` 正常），群名片预览「群名片：PenOSCrack 交流群」不受影响。
+
 ### 08:56 名片：新增群名片 + 选择器重做（对齐原生「选择联系人」页）
 
 - 需求：支持发**群名片**，选择器做成 `/sdcard/a4.jpg` 那个样子（QQ 原生「选择联系人」：取消 + 搜索 + 选择好友/选择群聊 + 最近聊天）。

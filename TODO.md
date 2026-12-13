@@ -404,3 +404,8 @@
 - 群名片已能发（原生 QQ 显示为「群名片」卡片）。`meta.contact.avatar` 与 `tagIcon` 必须是 `p.qlogo.cn/gh/<gid>/<gid>_1/100`，缺 `_1` 或被置空就会退化成个人名片。
 - 选择器（`CardSharePicker.kt`）的「选择好友」分支还没真机点过；群分支、最近聊天分支已验。
 - 名片头像仍是 QQ 占位图（个人名片），因为 `thirdqq.qlogo.cn` 的 `k/kti` 无法伪造。
+
+## 独立 App 形态
+
+- 启动路由 = `Route.About`（`ModernQQRoot.kt` 里按 `AppDataSources.chatSource == null` 判断）。关于页在独立 App 下不显示返回箭头。
+- 关于页新增「示例页面」「界面风格」两项；界面风格弹层直接调 `SettingsViewModel.setUiMode(uiModeFromIndex(i))`。

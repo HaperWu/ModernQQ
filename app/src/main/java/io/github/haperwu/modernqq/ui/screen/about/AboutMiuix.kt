@@ -61,7 +61,12 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 @Composable
-fun AboutMiuix(onBack: () -> Unit) {
+fun AboutMiuix(
+    onBack: (() -> Unit)?,
+    onOpenSamples: () -> Unit = {},
+    onOpenUiStyle: () -> Unit = {},
+    uiStyleLabel: String = "",
+) {
     // 与消息气泡链接一致：走 ExternalLink（Custom Tabs/默认浏览器），并标记外跳预期，
     // 避免 QQ 的「即将离开 QQ 打开其他应用」确认框。
     val context = LocalContext.current
@@ -80,7 +85,7 @@ fun AboutMiuix(onBack: () -> Unit) {
                     isContentScrolled = listState.canScrollBackward,
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = { HyperBackIcon(onClick = onBack) },
+                    navigationIcon = { if (onBack != null) HyperBackIcon(onClick = onBack) },
                 )
             },
             popupHost = { },
@@ -122,6 +127,28 @@ fun AboutMiuix(onBack: () -> Unit) {
                                 fontSize = 14.sp,
                                 color = colorScheme.onSurface,
                                 modifier = Modifier.padding(16.dp),
+                            )
+                        },
+                    ),
+                )
+                groupedCardItems(
+                    keyPrefix = "aboutEntries",
+                    outerTopPadding = 0.dp,
+                    outerBottomPadding = 6.dp,
+                    items = listOf(
+                        CardItem("samples") {
+                            ArrowPreference(
+                                title = "示例页面",
+                                summary = "预览各页面在示例数据下的样子",
+                                onClick = onOpenSamples,
+                            )
+                        },
+                        CardItem("uiStyle") {
+                            ArrowPreference(
+                                title = "界面风格",
+                                summary = "在 Miuix 与 Material 3 Expressive 之间切换",
+                                endActions = { Text(text = uiStyleLabel) },
+                                onClick = onOpenUiStyle,
                             )
                         },
                     ),

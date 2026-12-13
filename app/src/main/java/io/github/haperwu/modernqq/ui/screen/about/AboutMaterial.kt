@@ -50,7 +50,12 @@ import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
 
 @Composable
-fun AboutMaterial(onBack: () -> Unit) {
+fun AboutMaterial(
+    onBack: (() -> Unit)?,
+    onOpenSamples: () -> Unit = {},
+    onOpenUiStyle: () -> Unit = {},
+    uiStyleLabel: String = "",
+) {
     // 与消息气泡链接一致：走 ExternalLink（Custom Tabs/默认浏览器），并标记外跳预期，
     // 避免 QQ 的「即将离开 QQ 打开其他应用」确认框。
     val context = LocalContext.current
@@ -61,7 +66,7 @@ fun AboutMaterial(onBack: () -> Unit) {
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.about)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack) },
+                navigationIcon = { if (onBack != null) TopBarBackButton(onClick = onBack) },
                 colors = expressiveTopAppBarColors(),
                 windowInsets = WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Top + WindowInsetsSides.Horizontal
@@ -94,6 +99,39 @@ fun AboutMaterial(onBack: () -> Unit) {
                         modifier = Modifier.padding(20.dp),
                     )
                 }
+            }
+            item(key = "entries") {
+                SegmentedColumn(
+                    content = listOf(
+                        {
+                            SegmentedListItem(
+                                onClick = onOpenSamples,
+                                headlineContent = { Text("示例页面") },
+                                supportingContent = { Text("预览各页面在示例数据下的样子") },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                    )
+                                },
+                            )
+                        },
+                        {
+                            SegmentedListItem(
+                                onClick = onOpenUiStyle,
+                                headlineContent = { Text("界面风格") },
+                                supportingContent = { Text("在 Miuix 与 Material 3 Expressive 之间切换") },
+                                trailingContent = {
+                                    Text(
+                                        text = uiStyleLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        },
+                    ),
+                )
             }
             item(key = "github") {
                 SegmentedColumn(

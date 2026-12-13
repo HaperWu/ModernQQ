@@ -157,7 +157,13 @@ fun ModernQQRoot(
 
         LaunchedEffect(darkMode) { onDarkModeChanged(darkMode) }
 
-        val navigator = rememberNavigator(Route.Main)
+        // 独立 App（未注入 QQ）启动后只展示「关于」页；注入形态仍从会话列表开始。
+        val startRoute = if (io.github.haperwu.modernqq.data.source.AppDataSources.chatSource == null) {
+            Route.About
+        } else {
+            Route.Main
+        }
+        val navigator = rememberNavigator(startRoute)
         // 通知点击跳转：QqUiHook 从 Intent 里取出会话 id 后在这里消费并打开聊天页。
         val pendingChatId by
             io.github.haperwu.modernqq.data.source.NavigationRequests.requests.collectAsStateWithLifecycle()
