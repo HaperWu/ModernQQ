@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -55,6 +58,8 @@ fun AboutMaterial(
     onOpenSamples: () -> Unit = {},
     onOpenUiStyle: () -> Unit = {},
     uiStyleLabel: String = "",
+    styleExpanded: Boolean = false,
+    onPickUiStyle: (Int) -> Unit = {},
 ) {
     // 与消息气泡链接一致：走 ExternalLink（Custom Tabs/默认浏览器），并标记外跳预期，
     // 避免 QQ 的「即将离开 QQ 打开其他应用」确认框。
@@ -117,18 +122,36 @@ fun AboutMaterial(
                             )
                         },
                         {
-                            SegmentedListItem(
-                                onClick = onOpenUiStyle,
-                                headlineContent = { Text("界面风格") },
-                                supportingContent = { Text("在 Miuix 与 Material 3 Expressive 之间切换") },
-                                trailingContent = {
-                                    Text(
-                                        text = uiStyleLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                            )
+                            Box {
+                                SegmentedListItem(
+                                    onClick = onOpenUiStyle,
+                                    headlineContent = { Text("界面风格") },
+                                    supportingContent = { Text("在 Miuix 与 Material 3 Expressive 之间切换") },
+                                    trailingContent = {
+                                        Text(
+                                            text = uiStyleLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                )
+                                DropdownMenu(
+                                    expanded = styleExpanded,
+                                    onDismissRequest = onOpenUiStyle,
+                                ) {
+                                    listOf("Miuix", "Material").forEachIndexed { index, label ->
+                                        DropdownMenuItem(
+                                            text = { Text(label) },
+                                            trailingIcon = {
+                                                if ((uiStyleLabel == "Material") == (index == 1)) {
+                                                    Icon(Icons.Rounded.Check, contentDescription = null)
+                                                }
+                                            },
+                                            onClick = { onPickUiStyle(index) },
+                                        )
+                                    }
+                                }
+                            }
                         },
                     ),
                 )

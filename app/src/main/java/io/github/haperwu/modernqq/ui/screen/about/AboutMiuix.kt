@@ -51,7 +51,11 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopBarGlassButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
@@ -66,6 +70,8 @@ fun AboutMiuix(
     onOpenSamples: () -> Unit = {},
     onOpenUiStyle: () -> Unit = {},
     uiStyleLabel: String = "",
+    styleExpanded: Boolean = false,
+    onPickUiStyle: (Int) -> Unit = {},
 ) {
     // 与消息气泡链接一致：走 ExternalLink（Custom Tabs/默认浏览器），并标记外跳预期，
     // 避免 QQ 的「即将离开 QQ 打开其他应用」确认框。
@@ -144,11 +150,12 @@ fun AboutMiuix(
                             )
                         },
                         CardItem("uiStyle") {
-                            ArrowPreference(
+                            AboutDropdownPreference(
                                 title = "界面风格",
-                                summary = "在 Miuix 与 Material 3 Expressive 之间切换",
-                                endActions = { Text(text = uiStyleLabel) },
-                                onClick = onOpenUiStyle,
+                                items = listOf("Miuix", "Material"),
+                                selectedIndex = if (uiStyleLabel == "Material") 1 else 0,
+                                backdrop = backdrop,
+                                onSelectedIndexChange = onPickUiStyle,
                             )
                         },
                     ),
@@ -302,6 +309,36 @@ private fun ThirdPartyRowMiuix(title: String, license: String) {
             text = license,
             fontSize = 13.sp,
             color = colorScheme.onSurfaceVariantSummary,
+        )
+    }
+}
+
+/**
+ * 关于页「界面风格」下拉候选：与主题设置页「顶栏风格」同一套实现
+ * （backdrop 可用且设备支持 runtime shader → 玻璃下拉；否则 Overlay 弹层）。
+ */
+@Composable
+private fun AboutDropdownPreference(
+    title: String,
+    items: List<String>,
+    selectedIndex: Int,
+    backdrop: Backdrop?,
+    onSelectedIndexChange: (Int) -> Unit,
+) {
+    if (backdrop != null && isRuntimeShaderSupported()) {
+        GlassDropdownPreference(
+            title = title,
+            items = items,
+            selectedIndex = selectedIndex,
+            backdrop = backdrop,
+            onSelectedIndexChange = onSelectedIndexChange,
+        )
+    } else {
+        OverlayDropdownPreference(
+            title = title,
+            items = items,
+            selectedIndex = selectedIndex,
+            onSelectedIndexChange = onSelectedIndexChange,
         )
     }
 }

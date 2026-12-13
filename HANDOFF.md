@@ -1,3 +1,12 @@
+### 10:00 「界面风格」改为下拉候选（Miuix 玻璃下拉 / Material 锚定菜单）
+
+- 反馈：Miuix 下点「界面风格」弹出的是 M3 的 AlertDialog，像 MD3；要求做成主题设置页「顶栏风格」那种下拉。
+- 改法：
+  - `AboutMiuix.kt` 新增私有 `AboutDropdownPreference(title, items, selectedIndex, backdrop, onSelectedIndexChange)`，与 `ColorPaletteScreenMiuix.kt:895` 的 `ColorPaletteDropdownPreference`、`EditProfileMiuix.kt:404` 同一套实现：`backdrop != null && isRuntimeShaderSupported()` → `top.yukonga.miuix.kmp.glass.GlassDropdownPreference`，否则 `top.yukonga.miuix.kmp.preference.OverlayDropdownPreference`。页面 `backdrop` 来自 `rememberPageBackdrop(enableBlur)`，`Scaffold` 默认 `MiuixPopupHost` 正好是玻璃下拉需要的宿主。
+  - `AboutMaterial.kt` 用 `Box { SegmentedListItem(...); DropdownMenu(...) }`，两项带 `Icons.Rounded.Check`。
+  - `AboutScreen.kt` 删掉 `UiStyleDialog`（AlertDialog + RadioButton）与内联展开版本，只保留 `styleDialogVisible` 作为下拉开关 + `onPickUiStyle` 落库。
+- 踩坑记录：`top.yukonga.miuix.kmp.basic.DropdownImpl(text, optionSize, isSelected: Boolean, index: Int, onSelectedIndexChange)` 是**内联展平**组件，放进页面里只会渲染成左上角一个小胶囊，不是主题设置那种下拉；Miuix 图标集里没有 `Check`（只有 `Ok`），所以行内打勾用 `Text("✓")` 或在 dropdown 内部处理。
+
 ### 09:45 发版 v0.9.3（versionCode 19）
 
 - `app/build.gradle.kts` → `versionCode = 19` / `versionName = "0.9.3"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步。
