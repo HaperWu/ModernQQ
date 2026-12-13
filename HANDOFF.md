@@ -1,3 +1,11 @@
+### 08:38 更正：那条「[语音] 1"」文本气泡是 +1 产生的，不是跨端语音
+
+- 用户指出：08:05 那条蓝色 `[语音] 1"` 是**按「+1」**出来的，不是我此前推测的「跨端自发 PTT 结构不同」。原推测作废。
+- 真实原因：`QqBridge.sendPlusOne` 对非文本消息一律走 `forwardMessages(chatId, [msgId], [chatId])`，而转发链路对 PTT 只会产出**文本占位**（`[语音] 12"`），于是在本会话里又多了一条文本气泡。
+- 修复（`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 的 `sendPlusOne`）：新增 VOICE 分支——有本地文件就用 `sendVoiceElement(chatId, path, durationMs)` 原样重发一条真语音；拿不到文件（对方语音没下载）才退回 `forwardMessages`，并分别打 `plusOne: repeat voice …` / `plusOne: voice fallback via forward …`。
+- 仍未端到端验证：adb 下没法稳定触发语音气泡的 +1（见下），代码路径与 `sendVoiceElement` 本身在「录制发送」流程里已验证可用。
+- 顺带发现：冷启动后第一次播放语音时，`z(String,int)` 会抛 `NullPointerException … audioplayer.k.d()`（helper 内层 `k` 为空），靠 `invokePlay` 的 `u(String)` 兜底才成功（`ok=true via=u`）。后续可把 `k` 一并初始化，减少一次无效尝试。
+
 ### 08:16 语音：silk 与接收分支补齐验证
 
 用户提供了真 silk 样本 `/sdcard/a.silk`（358,085 B，文件头 `02 23 21 53 49 4c 4b 5f 56 33` = `\x02#!SILK_V3`）。

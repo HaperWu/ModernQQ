@@ -8482,8 +8482,35 @@ internal object QqBridge {
                     Log.i(TAG, "plusOne: text fallback via forward chat=$chatId msg=$msgId ok=$ok")
                 }
                 ok
+            } else if (source.type == ChatMessageType.VOICE) {
+                // 语音有本地文件时直接重发一条同样的语音；转发链路对 PTT 只会产出
+                // 「[语音] 1"」这种文本占位（用户实测），所以优先走 sendVoiceElement。
+                val path = source.mediaPath
+                val durationMs = (source.voiceSeconds * 1000).coerceAtLeast(1_000)
+                val pathUsable = !path.isNullOrBlank() &&
+                    java.io.File(path).let { it.isFile && it.length() > 0L }
+                var ok = false
+                if (pathUsable) {
+                    val (sent, code) = sendVoiceElement(chatId, path, durationMs)
+                    Log.i(
+                        TAG,
+                        "plusOne: repeat voice chat=$chatId msg=$msgId path=$path " +
+                            "durationMs=$durationMs ok=$sent code=$code",
+                    )
+                    ok = sent
+                }
+                if (!ok) {
+                    // 没有可用文件（对方语音还没下载 / 本机没有副本）时退回转发，避免点了完全没反应。
+                    ok = forwardMessages(chatId, listOf(msgId), listOf(chatId))
+                    Log.i(
+                        TAG,
+                        "plusOne: voice fallback via forward chat=$chatId msg=$msgId " +
+                            "pathUsable=$pathUsable ok=$ok",
+                    )
+                }
+                ok
             } else {
-                // 图片/文件/语音/视频/聊天记录/红包等无法用文本表达：转发到当前会话自身实现复读。
+                // 图片/文件/视频/聊天记录/红包等无法用文本表达：转发到当前会话自身实现复读。
                 val ok = forwardMessages(chatId, listOf(msgId), listOf(chatId))
                 Log.i(
                     TAG,
