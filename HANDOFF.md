@@ -1,3 +1,18 @@
+### 12:16 个人名片（推荐联系人）也改成「复用真机原始 JSON」
+
+- 现象：群名片修好后，用户反馈「之前个人名片也收不到」——`sendContactCard` 自造的 `com.tencent.contact.lua/view=contact` JSON 本机正常、对端收不到。
+- 做法与群名片同构：`describeArkElement` 解析到**非群名片**且 `rawData` 含 `show_pslcard` 的卡片时，按 `jumpUrl` 的 `uin=` 缓存原始 JSON 到 `nativeContactCardArk`（ConcurrentHashMap<Long,String>），日志 `nativeContactCardArk: cached uin=… len=…`。
+- `sendContactCard` 开头改成模板优先：
+  ```kotlin
+  nativeContactCardArk[uin]?.let { template ->
+      Log.i(TAG, "sendContactCard: reuse native template uin=$uin len=${template.length}")
+      return sendCardArk(chatId, cl, template)
+  }
+  ```
+  取不到才走原来的自建 JSON。
+- 真机：冷启后自动缓存 `uin=2909828061 len=717`（HaHa）、`2445076301 len=684`（自己）、`569146273 len=681`；在「名片 → 选择好友 → HaHa」发送得 `sendContactCard: reuse native template uin=2909828061 len=716`，会话里 12:16 出现该名片。
+- 待确认：对端设备是否能收到这条（12:16）。
+
 ### 11:44 群名片「对方收不到」：改用服务端签发的整段 ARK JSON
 
 - 根因（dex 实证）：带 `authSig` 的群名片 ARK **不是客户端拼的**，是服务端按模板 `ark_contact` 签发的。全部 35 个 dex 里 `qun.share` 出现 0 次、`wSourceSubID=40001` 0 次；客户端的 `authSig` 只被读取和拼 URL。缺它时接收侧命中 `"missing 'authSig' when join group"` 直接丢弃 —— 这就是「本机渲染、对方收不到」。

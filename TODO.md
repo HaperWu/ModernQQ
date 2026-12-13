@@ -420,3 +420,8 @@
 - 已改为「服务端签名优先」：`sendGroupCard` → `requestNativeGroupCardArk()` → `sendCardArk(nativeJson)`；签名有两个来源（hook `troopmanager.api.impl.a#onResult`、以及解析历史里已有的签名名片自动缓存）。
 - 待用户用**另一台设备**确认对方收到的确实是群名片卡片（本机渲染已正常，`sent native-signed ark` 日志已出现）。
 - 若签名过期/取不到，当前会退回自造 JSON（对方可能收不到），并在 UI 上保留「打开 QQ 群资料卡由宿主分享」的兜底。
+
+## 个人名片（推荐联系人）
+
+- 已改为「复用真机原始 JSON」：`nativeContactCardArk[uin]` 缓存 + `sendContactCard` 模板优先，取不到才自建（`12:16` 已用 716B 模板发给 HaHa）。
+- 待用户另一台设备确认收到；若仍收不到，说明个人名片同样有服务端签名/白名单，需要抓原生「推荐联系人」分享的 JSON 对比差异。

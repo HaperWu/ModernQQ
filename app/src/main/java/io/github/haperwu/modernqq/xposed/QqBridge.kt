@@ -4941,6 +4941,10 @@ internal object QqBridge {
         if (uin == 0L) return false
         return try {
             val display = name.ifBlank { uin.toString() }
+            nativeContactCardArk[uin]?.let { template ->
+                Log.i(TAG, "sendContactCard: reuse native template uin=$uin len=${template.length}")
+                return sendCardArk(chatId, cl, template)
+            }
             // 原生名片是 com.tencent.contact.lua / view=contact（不是 structmsg/news）：
             // 真机抓到的对端名片（群名片与个人名片）都是这个 app+view，meta.contact 里带
             // avatar / nickname / contact / tag / tagIcon / jumpUrl，config 里带 token、宽高 526x225。
@@ -5016,6 +5020,10 @@ internal object QqBridge {
      */
     /** 服务端签发的群名片 ARK（含 authSig / k / authKey），按群号缓存。 */
     private val nativeGroupCardArk = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 个人名片（推荐联系人）的真机原始 JSON，按 uin 缓存：本地造不出宿主认可的字段，收到过就复用。 */
+    private val nativeContactCardArk = java.util.concurrent.ConcurrentHashMap<Long, String>()
+
 
     /** 由 QqUiHook 的 CreateGroupProfileShareRsp.onResult hook 回调写入。 */
     fun onNativeGroupCardArk(resourceId: String, json: String) {
@@ -9744,6 +9752,17 @@ internal object QqBridge {
         }
         // 带 authSig 的群名片是服务端 0x9409 签发的：解析到就按群号缓存，
         // 之后 sendGroupCard 直接原样用它（本地造不出 authSig）。
+        // 个人名片：真机收到过的（含 avatar/nickname/contact/tag/jumpUrl 全套）按 uin 存一份，
+        // 之后 sendContactCard 直接复用，避免自造 JSON 被对端丢弃。
+        if (!rawData.contains("qun.share") && rawData.contains("show_pslcard")) {
+            runCatching {
+                val u = Regex("""[?&]uin=(\d+)""").find(rawData)?.groupValues?.get(1)?.toLongOrNull()
+                if (u != null && u > 0L) {
+                    nativeContactCardArk[u] = rawData
+                    Log.i(TAG, "nativeContactCardArk: cached uin=$u len=${rawData.length}")
+                }
+            }
+        }
         if (rawData.contains("qun.share") && rawData.contains("authSig")) {
             runCatching {
                 val uin = Regex("""[?&]uin=(\d+)""").find(rawData)?.groupValues?.get(1)
