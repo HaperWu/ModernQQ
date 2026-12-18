@@ -1,3 +1,11 @@
+### 12-19 01:59 新测试机（OnePlus 9 Pro / LE2120）
+
+- 设备序列号 `7d047e79`（旧机 `3B157N001GB00000` 已不在线）；Android 16（SDK 36），1440x3216，`wm density` 覆盖值 640；KernelSU + LSPosed（zygisk_lsposed），QQ 9.2.55（12840）。
+- 该机上另有 `io.github.jhl337.qqhook`，同样对 QQ 启用；目前 `Tencent` 目录属主仍是 QQ（u0_a370/10370），暂无抢属主问题。
+- 装法差异：`adb install -r` 在这台机上直接失败（`Failure [-99]`）；改成 `adb push … /data/local/tmp/mq.apk` + `pm install -r /data/local/tmp/mq.apk` 成功。
+- LSPosed 注册照旧：拉 `modules_config.db`（必须连 `-wal/-shm` 一起拉，否则表是空的）→ `tools/lspd_enable.py` → 推回并删 `-wal/-shm` → 重启。重启后需 `KEYCODE_WAKEUP` + 上滑解锁（电源键可唤醒），屏幕超时很短，建议 `settings put system screen_off_timeout 1800000`。
+- 验证：冷启 QQ 后 `logcat` 有 `ModernQQ:` 日志（注入成功），界面正常显示消息列表（8 个会话，头像/红点/时间都对），`FATAL EXCEPTION` 0。
+
 ### 12:47 v0.9.4 发版（versionCode 20）
 
 - 版本号：`app/build.gradle.kts` → `versionCode 20` / `versionName "0.9.4"`；`module.prop` → `version=0.9.4` / `versionCode=20`。
