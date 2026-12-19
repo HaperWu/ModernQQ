@@ -136,6 +136,7 @@ jobs:
           # 站点 assignLatestReleases 取首项取到的还是 10-0.6.0 之类。这里自己补上这一步。
           NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           EMPTY_TREE="4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+          export NOW EMPTY_TREE
           ORPHAN=$(python3 -c "
           import json,os,urllib.request
           api='https://api.github.com'; tok=os.environ['GH_TOKEN']
@@ -146,6 +147,7 @@ jobs:
           r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
           print(json.load(urllib.request.urlopen(r))['sha'])")
           echo "   orphan commit=$ORPHAN  date=$NOW"
+          export ORPHAN
           python3 -c "
           import json,os,urllib.request
           api='https://api.github.com'; tok=os.environ['GH_TOKEN']
@@ -153,7 +155,6 @@ jobs:
           r=urllib.request.Request(f\"{api}/repos/{os.environ['TARGET']}/git/refs/tags/{os.environ['BOT_TAG']}\",data=body,method='PATCH')
           r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
           urllib.request.urlopen(r); print('   tag 已移动')"
-          export ORPHAN NOW EMPTY_TREE
 
           echo "== 6. 同步模块仓库 README 的版本行 =="
           python3 - <<'PY' || true
