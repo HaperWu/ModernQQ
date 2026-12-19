@@ -1,3 +1,9 @@
+### 17:10 v0.9.9 发布与装机记录
+
+- 提交：`0c80c05 release: v0.9.9 (versionCode 25)`，tag `25-0.9.9`；`git ls-remote` 校验 main 与 tag 均指向 `0c80c05`。
+- 两仓库 release 均含 `ModernQQ-v0.9.9.apk`（4,828,073 B，sha256 `9e55cf2bd2d12053dd698a2610379c57b8f8245bd76bb1f150d2cec42315bb83`）：`HaperWu/ModernQQ`（`v0.9.9 (versionCode 25)`）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v0.9.9`）。
+- 装机（`7d047e79`）：`./tools/install_and_enable.sh 7d047e79` → `pm install -r` Success；`dumpsys package io.github.haperwu.modernqq` → `versionCode=25 versionName=0.9.9`；LSPosed 重注册（APK 路径 `/data/app/~~_Y5drcj-hKgV7DHqGCn19g==/io.github.haperwu.modernqq-3k19W799E_uVGrnI-PNZGg==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 手动 reboot（脚本末尾 rm wal/shm Permission denied 中止）；解锁冷启 QQ：`ModernQQ: onModuleLoaded process=com.tencent.mobileqq:MSF`、`onPackageReady entry pkg=com.tencent.mobileqq first=true`、`loadRecentChats: 8 conversations …`，截图会话列表正常；QQ 进程 `FATAL EXCEPTION` 0。
+
 ### 17:06 发版 v0.9.9（versionCode 25）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 25` / `versionName = "0.9.9"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.9` / `versionCode=25`。
