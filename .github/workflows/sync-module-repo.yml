@@ -63,6 +63,31 @@ jobs:
           echo "   APP_ID=$APP_ID  version=$VER  versionCode=$VC"
           echo "   target=$TARGET  bot_tag=$BOT_TAG  create_tag=$CREATE_TAG"
 
+          echo "== 1b. versionCode 跨位数时，把旧窄位 release 设为 draft =="
+          # 站点 fetchRestReleases 过滤 draft，且 REST /releases 按 tag 字符串降序：
+          # 一旦 versionCode 从 2 位跨到 3 位（99 → 100），'100-…' 会排到 '99-…' 之后，
+          # 站点取首项又会拿回旧版本。跨位时把窄位旧 release 全部 draft 掉即可。
+          python3 - <<'PY'
+          import json,os,urllib.request
+          api='https://api.github.com'; tok=os.environ['GH_TOKEN']; target=os.environ['TARGET']
+          width=len(os.environ['VC'])
+          def req(url, method='GET', body=None):
+              r=urllib.request.Request(url, data=json.dumps(body).encode() if body else None, method=method)
+              r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
+              return json.load(urllib.request.urlopen(r))
+          rels=req(f"{api}/repos/{target}/releases?per_page=100")
+          n=0
+          for rel in rels:
+              if rel.get('draft'): continue
+              tag=rel.get('tag_name') or ''
+              m=tag.split('-',1)[0]
+              if m.isdigit() and len(m) < width:
+                  req(f"{api}/repos/{target}/releases/{rel['id']}", 'PATCH', {'draft': True})
+                  n+=1
+                  print('   draft:', tag)
+          print(f'   已把 {n} 个窄位旧 release 设为 draft (当前 versionCode 位数={width})')
+          PY
+
           echo "== 2. 取源 release 的正式 APK =="
           REL=$(curl -s -H "Authorization: token $GH_TOKEN" "$API/repos/$SOURCE_REPO/releases/tags/$TAG")
           ASSET_NAME=$(printf '%s' "$REL" | python3 -c "import sys,json;d=json.load(sys.stdin);a=[x for x in d.get('assets',[]) if x['name'].endswith('-release.apk')] or [x for x in d.get('assets',[]) if x['name'].endswith('.apk')];print(a[0]['name'] if a else '')")
