@@ -1,3 +1,10 @@
+### 20:20 Material3TIM 迁移项目结束
+
+- 按用户要求结束 Material3TIM v0.3.0 → ModernQQ 迁移项目，不再继续后续验收与迭代。
+- 已发版内容：P0 随 v0.9.8（versionCode 24）、P1 随 v0.9.9（versionCode 25）、P2（多账号切换、频道页、超级表情/小黄脸点击播放动画、QqBridge 渐进拆分设计文档）及本地修复（群聊头像、撤销联系人页频道改动）随 v1.0.0（versionCode 26，commit `4f7fcf9`，tag `26-1.0.0`）提交发布；发布记录文档提交 `20c1dc8`。
+- 未迁/未启动项：拖动呼出键盘开关（依赖 `ImeInsetDragController` 输入区重构）、QqBridge 渐进拆分实现（仅 `docs/QqBridge渐进拆分.md` 设计文档，未动代码）、频道页联系人「特殊」分区（已按用户要求撤销）。`Material3TIM/` 参考目录保留只读，未删除。
+- 本轮仅更新 HANDOFF/TODO/迁移文档的项目状态，无源码改动。
+
 ### 20:06 发版 v1.0.0（versionCode 26）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 26` / `versionName = "1.0.0"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=1.0.0` / `versionCode=26`。

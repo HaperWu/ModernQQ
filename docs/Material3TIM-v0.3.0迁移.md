@@ -4,6 +4,10 @@
 - 差异规模：`git diff --stat ab6d869..404215d` → 125 files changed, 14,081 insertions(+), 1,725 deletions(-)；58 个 commit。
 - 原则：不整目录覆盖、不改包名/版本号/module.prop；按 ModernQQ 的命名/数据源/路由手工落点；两套 UI 同步。
 
+## 项目状态（2026-12-19 20:20 结束）
+
+项目已结束。P0 批次随 **v0.9.8**（versionCode 24）、P1 批次随 **v0.9.9**（versionCode 25）、P2 批次（多账号切换、频道页、超级表情/小黄脸点击动画、QqBridge 渐进拆分设计文档）及本地修复（群聊头像、撤销联系人页频道改动）随 **v1.0.0**（versionCode 26，commit `4f7fcf9`，tag `26-1.0.0`）提交发布。未迁移/未启动项：拖动呼出键盘开关（依赖输入区重构 `ImeInsetDragController`）、QqBridge 渐进拆分实现（仅 `docs/QqBridge渐进拆分.md` 设计文档，未动代码）、频道页联系人「特殊」分区（已按用户要求撤销）。未再继续此项目的验收与迭代，下表作为历史记录保留。
+
 ## 迁移评估表
 
 | 特性 | 上游提交/文件 | ModernQQ 当前对应实现 | 迁移价值 | 风险 | 影响文件 | 验收方式 | 优先级 |

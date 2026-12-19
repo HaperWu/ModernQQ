@@ -1,4 +1,6 @@
-## Material3TIM v0.3.0 → ModernQQ 迁移（2026-12-19 进行中，未提交）
+## Material3TIM v0.3.0 → ModernQQ 迁移（2026-12-19 20:20 项目结束；已随 v0.9.8–v1.0.0 发版提交）
+
+> 状态：项目已结束（2026-12-19 20:20）。P0 随 **v0.9.8**（versionCode 24）、P1 随 **v0.9.9**（versionCode 25）、P2（多账号切换、频道页、超级表情/小黄脸点击动画、QqBridge 渐进拆分设计文档）及本地修复（群聊头像、撤销联系人页频道改动）随 **v1.0.0**（versionCode 26，tag `26-1.0.0`）发版提交；未再继续后续验收与迭代。未迁/未启动项：拖动呼出键盘开关（依赖输入区重构 `ImeInsetDragController`）、QqBridge 渐进拆分实现（仅设计文档）；频道页联系人「特殊」分区已按用户要求撤销。以下清单作为历史记录保留。
 - [x] 修复：QQ>联系人>群聊 群聊行不显示头像（`GroupChatsMaterial/Miuix` 的 `ChatAvatar` 补 `avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath)`；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0，未提交）
 - [ ] 待用户点按验收：QQ → 联系人 → 群聊 群聊行显示群头像；Material/Miuix 两套；无头像群仍显示群图标占位
 - [x] P2-2 频道页完整迁移（`7a03720`/`fc2de04` + `openInTimBrowser`；新增 `ChannelEntryAvatar`、`ChannelWebContent`、`ChannelsScreen/Material/Miuix`，首页频道伪会话 + 置顶、设置「首页显示频道」、`QqBridge.openInTimBrowser`、`clearChannelWebAuthState`（联系人页改动已按用户要求撤销）；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0，未提交）
@@ -7,7 +9,7 @@
 - [x] P2-3 超级表情点击播放动画（`b3e71d0`）：`ChatPart/ChatMessage.faceServerId`；`EmojiSource.loadSystemFaceAnimDrawable` + `QqBridge.systemFaceAnimDrawable`（`QQSysFaceUtil.getFaceGifDrawable`）；`SuperEmojiAnimation` 改为静态 PNG 默认 + 点击 `LottieAnimatable` 播放一次；新增 `SystemFaceAnimation`（APNG/GIF 播放一次，1500ms 超时回退静态）；两套 `ChatDetail*` 表情气泡整块可点；compileDebugKotlin + assembleRelease 通过（APK 4,855,321 B，sha256 `959eada347a0837d23fa6fe1fa227285467183fb6580f0530bbf085385018975`），已装机 7d047e79，FATAL 0，未提交
 - [ ] P2-3 待用户点按验收：聊天里点超级表情气泡播放一次 Lottie 动画、播完回静态、再点可重播；点小黄脸播放一次 APNG/GIF、无动画资源保持静态；文字+表情混排气泡整块可点；Material/Miuix 两套
 - [x] P2-4 TimBridge 渐进拆分设计文档（`392e71f` docs）：新增 `docs/QqBridge渐进拆分.md`（背景/目标/硬约束/当前区块锚点/阶段 0-3 计划/风险应对/最小下一步）；只写文档，未动代码
-- [ ] P2-4 待确认后启动拆分：先抽阶段 1 无状态工具（`OidbReflect`/`ReflectUtils`/`BridgeLog`/`FaceParseUtils`）
+- [ ] P2-4 未启动（项目已结束）：QqBridge 渐进拆分实现，设计见 `docs/QqBridge渐进拆分.md`；阶段 1 预想抽取 `OidbReflect`/`ReflectUtils`/`BridgeLog`/`FaceParseUtils`
 - [x] QQ 宿主内「关于/设置」精简：`About*` 增加 `showStandaloneEntries`（示例页面/界面风格/隐藏桌面图标仅独立 App 显示）；`Settings*` 删除「关于」条目与 `onOpenAbout`；assembleRelease 通过并装机 7d047e79（FATAL 0，未提交）
 - [ ] 待用户点按验收：QQ → 我的 → 关于 不再显示 示例页面/界面风格/隐藏桌面图标；QQ → 我的 → 设置 不再显示 关于；独立 App 主界面保持三项
 
@@ -25,7 +27,7 @@
 - [x] P0-7 聊天页返回滚动错位/回到底部失效（`3a2a678` + `92a48a1`，新增 `ChatScrollStateStore.kt`，两套 UI 同步；compileDebugKotlin + assembleRelease 通过；未装机）
 - [x] P0-7 补齐（12-19 12:4x，未提交）：新增 `ChatAutoFollow.kt` + `ChatScrollAnimator.kt`；两套 UI 接 `rememberChatAutoFollow`，回底按钮用 `animateToBottomWithSpring`，FAB 增加 `newMessageCount` 徽标；`ChatScrollStateStore.kt` 移除旧辅助函数；Miuix 顶栏头像几何测量（同 `3a2a678`）已迁；compileDebugKotlin 通过
 - [ ] P0-7 待用户点按验收：新消息跟随、上滑后新消息角标、回底动画不瞬移、Miuix 顶栏头像不压返回键/标题过长省略（已装机 7d047e79，compileDebugKotlin + assembleRelease 通过，FATAL 0）
-- [ ] P0 依赖项：频道 Cookie/身份隔离（依赖 P2 频道页）、拖动呼出键盘开关（依赖输入区重构 `ImeInsetDragController`）
+- [x] P0 依赖项：频道 Cookie/身份隔离（随频道页 v1.0.0 完成）；- [ ] 拖动呼出键盘开关未迁（依赖输入区重构 `ImeInsetDragController`，项目结束时未启动）
 - [x] P1-1 多选消息逐条转发 / 合并转发（`01e9bd0` + `QqBridge.multiForwardMessages`；`Route.Forward.merged`；两套 UI 顶栏转发菜单；`strings_chat.xml` 两条；compileDebugKotlin + assembleRelease 通过；已装机 7d047e79，FATAL 0）
 - [ ] P1-1 待用户点按验收：多选转发菜单两项、合并转发对端收到聊天记录卡片、逐条转发同旧版、两套 UI 正常
 - [x] P1-2 AOSP 风格导航转场（`5a25a3d`）：`CrossActivityTransition.kt` 新增、`navTransitionStyle` 设置持久化、两套 UI 下拉、`NavDisplay` 按设置切换 `NavTransitions.MiuixDefault` / `CrossActivityTransition`；compileDebugKotlin + assembleRelease 通过；已装机 7d047e79，FATAL 0
@@ -54,7 +56,7 @@
 - [ ] P1-9/10/11 待用户点按验收：断网发送失败标记与重试、离线消息同步与缺口加载、模块通知样式/快捷回复/表情/常用语/点击跳转、原生通知去重、MiPush 离线推送跳转、:MSF 待机通知
 - [x] P2-1 多账号切换完整链路（`83e1854`..`c6201d9` + `6a9c864`）：`AccountEntry`、`AccountSource`（`listAccounts`/`switchAccount`/`resetAfterAccountSwitch`/`loadCurrentProfile`）、`QqBridge` 多账号桥接 + `QqAccountSource`、`UiHost` 注册、`BottomBarLongPress.kt` + 四处底栏长按透传、`GlassMenuEntry.contentColor`、`MainActivity` 账号菜单（Miuix Glass primary 高亮 / M3E ExpressiveMenu 不上色）、切号清 `LiveChats`/`LiveContacts`/`ChatMessagePreviewCache`/`LocalImageCache` + 轮询 profile + 宿主 recreate；`strings_settings.xml` 两条；compileDebugKotlin + assembleRelease 通过（APK 4,834,653 B，sha256 `d639e98949c554f0950974f3ab4afc5a6f87808224762a5c3668efa08366a61f`）；已装机 7d047e79，FATAL 0，未提交
 - [ ] P2-1 待用户点按验收：长按底栏「我的」弹账号菜单（M3E / Miuix 标准、Original/Glass/iOS-like 悬浮底栏）；当前账号 Miuix 高亮 primary、M3E 不上色；点其他账号切号并刷新会话/资料/回主界面；相同账号不切；独立 App 提示「多账号切换仅在 QQ 中可用」；日志 `accounts: list size=…` / `accounts: switch requested`
-- [ ] P2-2 频道页（`7a03720`/`fc2de04` 等，含 `clearChannelWebAuthState` 频道 WebView 鉴权清理）
+- [x] P2-2 频道页（`7a03720`/`fc2de04` 等，含 `clearChannelWebAuthState` 频道 WebView 鉴权清理；已随 v1.0.0 提交）
 - [x] P2-3 超级表情点击播放动画（`b3e71d0`，已实现，见上）
 - [x] P2-4 TimBridge 渐进拆分设计文档（`392e71f`，新增 `docs/QqBridge渐进拆分.md`）
 
