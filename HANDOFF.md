@@ -1,3 +1,9 @@
+### 10:59 v0.9.7 发布与装机记录
+
+- 提交：`269717b release: v0.9.7 (versionCode 23)`（已 rebase 到远端 main `e9ee432`），tag `23-0.9.7`；`git ls-remote` 校验 main 与 tag 均指向 `269717b`。
+- 两仓库 release 均含 `ModernQQ-v0.9.7.apk`（4,712,013 B，sha256 `942091aaafe94f7afb41d04debfbe6a866fa79d3ff6e840ce5d183ac25caa6c0`）：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+- 装机（`7d047e79`）：`pm install -r` → Success；`dumpsys package` → `versionCode=23 versionName=0.9.7`；LSPosed 重新注册（APK 路径 `/data/app/~~EjZ_aM6F1vgCiq0d_-GSew==/io.github.haperwu.modernqq-9-r8vnC8v3ME94v5Z9gyPg==/base.apk`，`wal checkpoint: ok`）→ 推回 db 删 wal/shm → reboot → 解锁 → 冷启 QQ；Compose UI 列表正常（截图 480x1072），`ModernQQ: compose lifecycle -> RESUMED`，`FATAL EXCEPTION` 0。
+
 ### 10:51 发版 v0.9.7（versionCode 23）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 23` / `versionName = "0.9.7"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.7` / `versionCode=23`。
