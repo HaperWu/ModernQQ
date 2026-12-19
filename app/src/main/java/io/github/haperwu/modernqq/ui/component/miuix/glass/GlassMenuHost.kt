@@ -34,6 +34,8 @@ data class GlassMenuEntry(
     val icon: ImageVector? = null,
     val isDanger: Boolean = false,
     val enabled: Boolean = true,
+    /** 自定义文字颜色；null 时用默认 onSurfaceContainer（当前账号等强调项可传 primary）。 */
+    val contentColor: androidx.compose.ui.graphics.Color? = null,
     val onClick: () -> Unit,
 )
 
@@ -231,7 +233,7 @@ private fun GlassMenuItem(entry: GlassMenuEntry, state: GlassMenuState) {
             state.hide()
             entry.onClick()
         },
-        contentColor = if (entry.isDanger) {
+        contentColor = entry.contentColor ?: if (entry.isDanger) {
             GlassMenuDangerColor
         } else {
             MiuixTheme.colorScheme.onSurfaceContainer

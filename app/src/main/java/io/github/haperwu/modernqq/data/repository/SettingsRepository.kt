@@ -25,6 +25,8 @@ interface SettingsRepository {
     /** 双击加一：聊天里每条气泡右侧显示 +1，双击气泡复读（与长按菜单 +1 相同）。 */
     /** 聊天页顶栏在聊天名称左侧显示圆形头像。 */
     var showChatTopBarAvatar: Boolean
+    /** 首页消息列表顶部显示「频道」入口卡片（默认关闭）。 */
+    var showChannelOnHome: Boolean
     var enableDoubleTapPlusOne: Boolean
     /** 是否显示顶部栏（Miuix 页面）。 */
     var showTopAppBar: Boolean

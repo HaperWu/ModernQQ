@@ -1,4 +1,13 @@
 ## Material3TIM v0.3.0 → ModernQQ 迁移（2026-12-19 进行中，未提交）
+- [x] 修复：QQ>联系人>群聊 群聊行不显示头像（`GroupChatsMaterial/Miuix` 的 `ChatAvatar` 补 `avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath)`；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0，未提交）
+- [ ] 待用户点按验收：QQ → 联系人 → 群聊 群聊行显示群头像；Material/Miuix 两套；无头像群仍显示群图标占位
+- [x] P2-2 频道页完整迁移（`7a03720`/`fc2de04` + `openInTimBrowser`；新增 `ChannelEntryAvatar`、`ChannelWebContent`、`ChannelsScreen/Material/Miuix`，首页频道伪会话 + 置顶、设置「首页显示频道」、`QqBridge.openInTimBrowser`、`clearChannelWebAuthState`（联系人页改动已按用户要求撤销）；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0，未提交）
+- [ ] P2-2 待用户点按验收：打开「首页显示频道」→ 消息页顶部频道卡片 → 点击进内嵌 WebView 频道页带登录态；长按仅置顶；频道页右上 QQ 内置浏览器按钮；无登录态提示与重试；返回键回退 H5 历史（联系人页改动已按用户要求撤销，恢复原样）
+- [x] 撤销联系人页频道改动：还原 `ContactsMaterial/Miuix/Pager.kt` 到 HEAD、删除 `contacts_special`；compile + assembleRelease 通过，未提交
+- [x] P2-3 超级表情点击播放动画（`b3e71d0`）：`ChatPart/ChatMessage.faceServerId`；`EmojiSource.loadSystemFaceAnimDrawable` + `QqBridge.systemFaceAnimDrawable`（`QQSysFaceUtil.getFaceGifDrawable`）；`SuperEmojiAnimation` 改为静态 PNG 默认 + 点击 `LottieAnimatable` 播放一次；新增 `SystemFaceAnimation`（APNG/GIF 播放一次，1500ms 超时回退静态）；两套 `ChatDetail*` 表情气泡整块可点；compileDebugKotlin + assembleRelease 通过（APK 4,855,321 B，sha256 `959eada347a0837d23fa6fe1fa227285467183fb6580f0530bbf085385018975`），已装机 7d047e79，FATAL 0，未提交
+- [ ] P2-3 待用户点按验收：聊天里点超级表情气泡播放一次 Lottie 动画、播完回静态、再点可重播；点小黄脸播放一次 APNG/GIF、无动画资源保持静态；文字+表情混排气泡整块可点；Material/Miuix 两套
+- [x] P2-4 TimBridge 渐进拆分设计文档（`392e71f` docs）：新增 `docs/QqBridge渐进拆分.md`（背景/目标/硬约束/当前区块锚点/阶段 0-3 计划/风险应对/最小下一步）；只写文档，未动代码
+- [ ] P2-4 待确认后启动拆分：先抽阶段 1 无状态工具（`OidbReflect`/`ReflectUtils`/`BridgeLog`/`FaceParseUtils`）
 - [x] QQ 宿主内「关于/设置」精简：`About*` 增加 `showStandaloneEntries`（示例页面/界面风格/隐藏桌面图标仅独立 App 显示）；`Settings*` 删除「关于」条目与 `onOpenAbout`；assembleRelease 通过并装机 7d047e79（FATAL 0，未提交）
 - [ ] 待用户点按验收：QQ → 我的 → 关于 不再显示 示例页面/界面风格/隐藏桌面图标；QQ → 我的 → 设置 不再显示 关于；独立 App 主界面保持三项
 
@@ -43,7 +52,11 @@
 - [x] P1-10 消息发送状态 / 离线同步（`7efb8ec` + `32d8f66`）：`ChatSendState`/`ChatMessage.sendState`、`requestMessageSync`/`loadNewerMessages`/`resendMessage`/`onHostUiAttached`/`resetSessionState`、失败重试标记与对话框、新消息缺口加载；两套 UI 同步；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0
 - [x] P1-11 通知接管（`7560401`/`b3444af`/`229124e`/`af39608` 等）：QqBridge 通知块 + 快捷回复/常用语/表情、`MiPushHook`/`MsfWakeHook`/`NativeNotifyHook`/`PushWarmupHook`/`ReplyReceiver`/`StandbyNotifyHook`、`QqFaceEmoji`、`NavigationRequests` push extras、QqUiHook/ModernQQModule 接线；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0
 - [ ] P1-9/10/11 待用户点按验收：断网发送失败标记与重试、离线消息同步与缺口加载、模块通知样式/快捷回复/表情/常用语/点击跳转、原生通知去重、MiPush 离线推送跳转、:MSF 待机通知
-- [ ] P2：多账号切换、频道页、超级表情动画、TimBridge 拆分设计文档
+- [x] P2-1 多账号切换完整链路（`83e1854`..`c6201d9` + `6a9c864`）：`AccountEntry`、`AccountSource`（`listAccounts`/`switchAccount`/`resetAfterAccountSwitch`/`loadCurrentProfile`）、`QqBridge` 多账号桥接 + `QqAccountSource`、`UiHost` 注册、`BottomBarLongPress.kt` + 四处底栏长按透传、`GlassMenuEntry.contentColor`、`MainActivity` 账号菜单（Miuix Glass primary 高亮 / M3E ExpressiveMenu 不上色）、切号清 `LiveChats`/`LiveContacts`/`ChatMessagePreviewCache`/`LocalImageCache` + 轮询 profile + 宿主 recreate；`strings_settings.xml` 两条；compileDebugKotlin + assembleRelease 通过（APK 4,834,653 B，sha256 `d639e98949c554f0950974f3ab4afc5a6f87808224762a5c3668efa08366a61f`）；已装机 7d047e79，FATAL 0，未提交
+- [ ] P2-1 待用户点按验收：长按底栏「我的」弹账号菜单（M3E / Miuix 标准、Original/Glass/iOS-like 悬浮底栏）；当前账号 Miuix 高亮 primary、M3E 不上色；点其他账号切号并刷新会话/资料/回主界面；相同账号不切；独立 App 提示「多账号切换仅在 QQ 中可用」；日志 `accounts: list size=…` / `accounts: switch requested`
+- [ ] P2-2 频道页（`7a03720`/`fc2de04` 等，含 `clearChannelWebAuthState` 频道 WebView 鉴权清理）
+- [x] P2-3 超级表情点击播放动画（`b3e71d0`，已实现，见上）
+- [x] P2-4 TimBridge 渐进拆分设计文档（`392e71f`，新增 `docs/QqBridge渐进拆分.md`）
 
 ## 语音（进行中）
 

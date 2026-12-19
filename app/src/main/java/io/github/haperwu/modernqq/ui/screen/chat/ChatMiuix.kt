@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatItem
+import io.github.haperwu.modernqq.ui.component.ChannelEntryAvatar
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
 import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.DataLineAvatar
@@ -131,6 +132,8 @@ fun ChatPagerMiuix(
         { chat ->
             if (chat.id == GroupAssistantChatId) {
                 navigator.push(Route.GroupAssistant)
+            } else if (chat.id == ChannelEntryChatId) {
+                navigator.push(Route.Channels)
             } else {
                 if (AppDataSources.hasLiveMessages) {
                     // 点击即预取（共享 in-flight 请求）：聊天页进入时直接 await，转场结束即可显示气泡。
@@ -578,7 +581,9 @@ private fun ChatRowContentMiuix(
                         .background(colorScheme.primary),
                 )
             }
-            if (chat.id == GroupAssistantChatId) {
+            if (chat.id == ChannelEntryChatId) {
+                ChannelEntryAvatar(modifier = Modifier.padding(end = 10.dp))
+            } else if (chat.id == GroupAssistantChatId) {
                 GroupAssistantAvatarMiuix(modifier = Modifier.padding(end = 10.dp))
             } else if (chat.dataLineKind != 0) {
                 DataLineAvatar(
@@ -594,6 +599,8 @@ private fun ChatRowContentMiuix(
                     // 本机改过的对方头像优先（与聊天信息页/聊天页顶栏共用同一张）。
                     avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
                     avatarIcon = chat.avatarIcon,
+                    // 首页消息列表不显示群聊右下角图标。
+                    showGroupMarker = false,
                     modifier = Modifier.padding(end = 10.dp),
                 )
             }

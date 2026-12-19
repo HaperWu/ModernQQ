@@ -67,6 +67,7 @@ fun BottomBarMiuix(
     backdrop: Backdrop,
     navigationBadge: NavigationBadgeState,
     modifier: Modifier,
+    onProfileLongPress: () -> Unit = {},
 ) {
     val mainState = LocalMainPagerState.current
     val enableFloatingBottomBar = LocalEnableFloatingBottomBar.current
@@ -91,7 +92,13 @@ fun BottomBarMiuix(
                 content = {
                     items.forEachIndexed { index, item ->
                         NavigationBarItem(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(
+                                if (index == BottomBarDestination.Profile.ordinal) {
+                                    Modifier.longPressTab(onProfileLongPress)
+                                } else {
+                                    Modifier
+                                },
+                            ),
                             icon = item.icon,
                             label = item.label,
                             selected = mainState.selectedPage == index,
@@ -148,6 +155,11 @@ fun BottomBarMiuix(
                 ) {
                     items.forEachIndexed { index, item ->
                         FloatingNavigationBarItem(
+                            modifier = if (index == BottomBarDestination.Profile.ordinal) {
+                                Modifier.longPressTab(onProfileLongPress)
+                            } else {
+                                Modifier
+                            },
                             selected = mainState.selectedPage == index,
                             onClick = { mainState.animateToPage(index) },
                             icon = item.icon,
@@ -176,7 +188,8 @@ fun BottomBarMiuix(
                     backdrop = if (enableFloatingBottomBarBlur) backdrop else null,
                     modifier = modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
+                        .padding(horizontal = 24.dp)
+                        .longPressTab(onProfileLongPress),
                 )
             }
 
@@ -203,7 +216,13 @@ fun BottomBarMiuix(
                             onClick = {
                                 activateTab(index)
                             },
-                            modifier = Modifier.defaultMinSize(minWidth = 76.dp)
+                            modifier = Modifier.defaultMinSize(minWidth = 76.dp).then(
+                                if (index == BottomBarDestination.Profile.ordinal) {
+                                    Modifier.longPressTab(onProfileLongPress)
+                                } else {
+                                    Modifier
+                                },
+                            )
                         ) {
                             // Icon and label take LocalContentColor so the FloatingBottomBar backdrop copy
                             // can recolor them to the accent tone inside the indicator pill.

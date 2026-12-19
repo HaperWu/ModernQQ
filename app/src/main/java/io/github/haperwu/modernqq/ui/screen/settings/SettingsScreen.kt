@@ -25,6 +25,7 @@ fun SettingPager(navigator: Navigator) {
         onSetUiModeIndex = { index -> viewModel.setUiMode(uiModeFromIndex(index)) },
         onSetDoubleTapPlusOne = { enabled -> viewModel.setDoubleTapPlusOne(enabled) },
         onSetShowChatTopBarAvatar = { enabled -> viewModel.setShowChatTopBarAvatar(enabled) },
+        onSetShowChannelOnHome = { enabled -> viewModel.setShowChannelOnHome(enabled) },
     )
 
     when (LocalUiMode.current) {

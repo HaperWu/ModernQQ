@@ -23,10 +23,10 @@
 | 机器人 Markdown 渲染、内联键盘、操作按钮 | `d27e32f`、`e8acd3b`..`44c4811`、`61b8a9e` | Markdown 渲染已迁（`d27e32f` 主体）；内联键盘已迁（12-19 15:07，`e8acd3b..61b8a9e` 全量合并：`RobotButtonItem`、`ELEMENT_TYPE_INLINE_KEYBOARD=17`、`clickRobotButton`、`isRobotUin`、两套 UI `RobotInlineKeyboard*` + 三处 SmartToy 图标；已装机待用户点按验收） | 中 | 中 | `ChatDetail*`、模型、新增组件 | 机器人消息渲染与按钮点击 | P1（已完成） |
 | 图文复合消息、多图展示、发送者身份徽标 | `8b13a8e` | `Message.kt:165` 有 `parts: List<ChatPart>`，无多图/身份徽标渲染 | 中 | 中 | `Message.kt`、`ChatDetail*` | 图文混排/多图/群身份徽标 | P1 |
 | 多选消息逐条转发/合并转发 | `01e9bd0` | 已完成 12-19 12:5x：`QqBridge.multiForwardMessages` + `ForwardScreen(merged)` + `Route.Forward.merged` + 两套 UI 顶栏转发菜单 + 两条 strings；compileDebugKotlin/assembleRelease 通过、已装机 | 中 | 中 | `ForwardScreen.kt`、`QqBridge.kt`、`AppDataSources.kt`、`Routes.kt`、`ModernQQRoot.kt`、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`、`strings_chat.xml` | 多选逐条转发、合并转发卡片（待用户点按验收） | 已完成（待验收） |
-| 多账号切换完整链路 | `83e1854`..`c6201d9` | 无 listAccounts/switchAccount | 高 | 高 | 底栏、`QqBridge.kt`、`AppDataSources.kt`、设置 | 长按底栏「我的」切换账号 | P2 |
-| 频道页完整迁移 | `7a03720`、`fc2de04` 等 | 无频道页（仅示例 `MyGuildsScreen`） | 高 | 高 | 多个新文件/路由/桥接 | 首页频道入口 + 频道页 + 登录态 | P2 |
-| 超级表情点击播放动画 | `b3e71d0` | 无 | 低-中 | 中 | `ChatDetail*` | 点击超级表情播放动画 | P2 |
-| TimBridge 渐进拆分设计 | `392e71f` docs | 无拆分；`QqBridge.kt` 单文件 | 中（设计） | 低（只写文档） | `docs/` | 输出设计文档 | P2 |
+| 多账号切换完整链路 | `83e1854`..`c6201d9` + `6a9c864` | 已完成 12-19 17:30：`AccountEntry`/`AccountSource`、`QqBridge.listAccounts/switchAccount/resetAfterAccountSwitch` + `QqAccountSource`、`BottomBarLongPress` + 四处底栏长按、`GlassMenuEntry.contentColor`、`MainActivity` 账号菜单与切号刷新；已装机 7d047e79，FATAL 0，待用户点按验收（`clearChannelWebAuthState` 随频道页迁移） | 高 | 高 | `Account.kt`、`AppDataSources.kt`、`QqBridge.kt`、`UiHost.kt`、`MainActivity.kt`、`BottomBar*.kt`、`LauncherFloatingBottomBar.kt`、`GlassMenuHost.kt`、`strings_settings.xml` | 长按底栏「我的」切换账号 | P2（已完成，待验收） |
+| 频道页完整迁移 | `7a03720`、`fc2de04` 等 | 已完成 12-19 18:20：`ChannelEntryAvatar`/`ChannelWebContent`/`ChannelsScreen|Material|Miuix`、首页频道伪会话 + 置顶、设置「首页显示频道」、`QqBridge.openInTimBrowser`（联系人页特殊分区改动已按用户要求撤销）、`clearChannelWebAuthState`；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0，待用户点按验收 | 高 | 高 | 多个新文件/路由/桥接 | 首页频道入口 + 频道页 + 登录态 | P2（已完成，待验收） |
+| 超级表情点击播放动画 | `b3e71d0` | 已完成 12-19 19:50：`faceServerId`、`systemFaceAnimDrawable`、`SuperEmojiAnimation` 点击播放一次、新增 `SystemFaceAnimation`、两套 `ChatDetail*` 气泡整块可点；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0，待验收 | 低-中 | 中 | `Message.kt`、`AppDataSources.kt`、`QqBridge.kt`、`SuperEmojiAnimation.kt`、`SystemFaceAnimation.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt` | 点超级表情/小黄脸播放一次动画 | P2（已完成，待验收） |
+| TimBridge 渐进拆分设计 | `392e71f` docs | 已完成 12-19 19:50：新增 `docs/QqBridge渐进拆分.md`（QqBridge 29,332 行 / 846 函数；三阶段计划、区块锚点、约束与验证门槛；未动代码） | 中（设计） | 低（只写文档） | `docs/QqBridge渐进拆分.md` | 输出设计文档 | P2（已完成） |
 
 ## 已完成批次（2026-12-19 12:4x）：3a2a678/92a48a1 未迁部分
 

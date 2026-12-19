@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import io.github.haperwu.modernqq.AppEnvironment
 import io.github.haperwu.modernqq.BuildConfig
+import io.github.haperwu.modernqq.data.model.AccountEntry
 import io.github.haperwu.modernqq.data.model.AddFriendGroup
 import io.github.haperwu.modernqq.data.model.AddFriendSearchResult
 import io.github.haperwu.modernqq.data.model.AddFriendSettingInfo
@@ -47,6 +48,7 @@ import io.github.haperwu.modernqq.data.model.GroupNotice
 import io.github.haperwu.modernqq.data.model.UserProfile
 import io.github.haperwu.modernqq.data.repository.LiveChats
 import io.github.haperwu.modernqq.data.repository.formatChatTimeLabel
+import io.github.haperwu.modernqq.data.source.AccountSource
 import io.github.haperwu.modernqq.data.source.AddFriendSource
 import io.github.haperwu.modernqq.data.source.AppUiState
 import io.github.haperwu.modernqq.data.source.AtTarget
@@ -5761,6 +5763,172 @@ internal object QqBridge {
      * 再 SwiftBrowserCookieMonster / TBS 原始 Cookie，最后才是 authCandidates / raw 兜底。
      * 失败返回 null（不抛给 UI）。
      */
+    /** 当前已登录账号列表（QQAccount 本地缓存，兼容 account.repository.d；旧版 fallback MobileQQ.sortAccountList）。 */
+    fun listAccounts(): List<AccountEntry>? {
+        if (!isHost) return null
+        val cl = hostClassLoader() ?: return null
+        val current = runCatching {
+            val runtime = appRuntime() ?: return@runCatching myUin.orEmpty()
+            (runtime.javaClass.getMethod("getCurrentAccountUin").invoke(runtime) as? String)
+                ?: myUin.orEmpty()
+        }.getOrDefault("")
+        // 账号缓存里的 nickname 可能为空（只存了 uin）；此时用 QQ 资料服务按 QQ 号补昵称。
+        val resolvedNames = HashMap<String, String>()
+        fun resolveAccountName(uin: String, cachedNick: String?): String {
+            cachedNick?.takeIf { it.isNotBlank() }?.let { return it }
+            resolvedNames[uin]?.let { return it }
+            val fromProfile = runCatching {
+                if (uin == current) {
+                    loadSelfProfile()?.name
+                } else {
+                    loadUserProfile(chatId = "", uid = "", uin = uin)?.name
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() && it != uin }
+            val name = fromProfile ?: uin
+            resolvedNames[uin] = name
+            return name
+        }
+        fun readQQAccount(raw: Any): AccountEntry? = runCatching {
+            val uin = (invokeGetter(raw, "getUin") as? String)?.trim().orEmpty()
+            if (uin.isBlank()) return@runCatching null
+            val type = (invokeGetter(raw, "getType") as? Number)?.toInt() ?: 1
+            // 1=正常登录账号；缓存里 type 缺失/0 也按登录账号处理，只有手机绑定/关联账号才跳过。
+            if (type != 1 && type != 0) return@runCatching null
+            val nickname = (invokeGetter(raw, "getNickname") as? String)
+                ?.takeIf { it.isNotBlank() }
+            AccountEntry(
+                name = resolveAccountName(uin, nickname),
+                uin = uin,
+                isCurrent = uin == current,
+            )
+        }.getOrNull()
+
+        fun readSimpleAccount(raw: Any): AccountEntry? = runCatching {
+            val uin = listOf("getUin", "getUinString", "getAccount")
+                .firstNotNullOfOrNull { name ->
+                    val value = invokeGetter(raw, name)
+                    when (value) {
+                        is String -> value.takeIf { it.isNotBlank() }
+                        is Number -> value.toLong().takeIf { it > 0L }?.toString()
+                        else -> null
+                    }
+                }.orEmpty()
+            if (uin.isBlank()) return@runCatching null
+            val nickname = listOf("getNickname", "getNickName", "getName")
+                .firstNotNullOfOrNull { name ->
+                    (invokeGetter(raw, name) as? String)?.takeIf { it.isNotBlank() }
+                }
+            AccountEntry(
+                name = resolveAccountName(uin, nickname),
+                uin = uin,
+                isCurrent = uin == current,
+            )
+        }.getOrNull()
+
+        return try {
+            val accounts = ArrayList<AccountEntry>()
+            runCatching {
+                val repo = Class.forName("com.tencent.mobileqq.account.repository.d", false, cl)
+                val instance = repo.getMethod("d").invoke(null)
+                val list = repo.getMethod("b").invoke(instance) as? List<*>
+                list.orEmpty().forEach { raw -> raw?.let { readQQAccount(it) }?.let(accounts::add) }
+            }
+            if (accounts.isEmpty()) {
+                runCatching {
+                    val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
+                    val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null)
+                    val field = mobileQQClass.getDeclaredField("sortAccountList").apply { isAccessible = true }
+                    val list = field.get(mobileQQ) as? List<*>
+                    list.orEmpty().forEach { raw -> raw?.let { readSimpleAccount(it) }?.let(accounts::add) }
+                }
+            }
+            var distinct = accounts.distinctBy { it.uin }
+                .sortedWith(compareByDescending<AccountEntry> { it.isCurrent })
+            if (distinct.isEmpty() && current.isNotBlank()) {
+                // 账号缓存还没落盘时至少给出当前账号，避免菜单直接空白。
+                val currentName = runCatching { loadSelfProfile()?.name }
+                    .getOrNull()?.takeIf { it.isNotBlank() && it != current } ?: current
+                distinct = listOf(AccountEntry(name = currentName, uin = current, isCurrent = true))
+                Log.i(TAG, "accounts: cache empty, fallback current only uin=${current.take(4)}")
+            }
+            Log.i(
+                TAG,
+                "accounts: list size=${distinct.size} current=${current.take(4)} " +
+                    "names=${distinct.joinToString { "${it.name.take(8)}/${it.uin.take(4)}" }}",
+            )
+            if (distinct.isEmpty()) null else distinct
+        } catch (t: Throwable) {
+            Log.w(TAG, "accounts: list failed ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
+    }
+
+    /** 请求 QQ 的内置多账号切换（QRoute IDirectLoginService.switchAccount）。 */
+    fun switchAccount(uin: String): Boolean {
+        if (!isHost || uin.isBlank()) return false
+        val cl = hostClassLoader() ?: return false
+        val current = runCatching {
+            val runtime = appRuntime() ?: return@runCatching myUin.orEmpty()
+            (runtime.javaClass.getMethod("getCurrentAccountUin").invoke(runtime) as? String)
+                ?: myUin.orEmpty()
+        }.getOrDefault("")
+        if (uin == current) {
+            Log.i(TAG, "accounts: switch skipped (already current uin=${uin.take(4)})")
+            return true
+        }
+        val (service, _) = qrouteApiClass("com.tencent.mobileqq.login.api.IDirectLoginService") ?: run {
+            Log.w(TAG, "accounts: switch unavailable (IDirectLoginService)")
+            return false
+        }
+        val callbackClass = runCatching {
+            Class.forName("com.tencent.mobileqq.login.api.a", false, cl)
+        }.getOrNull() ?: return false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val callback = java.lang.reflect.Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, _ ->
+            when (method.name) {
+                // com.tencent.mobileqq.login.api.a: a()=成功 / b()=失败
+                "a" -> latch.countDown()
+                "b" -> { failed.set(true); latch.countDown() }
+            }
+            Log.i(TAG, "accounts: switch callback ${method.name}")
+            defaultValueFor(method.returnType)
+        }
+        return runCatching {
+            val posted = mainHandler.post {
+                runCatching {
+                    service.javaClass
+                        .getMethod("switchAccount", String::class.java, callbackClass)
+                        .invoke(service, uin, callback)
+                        .also { Log.i(TAG, "accounts: switch requested uin=${uin.take(4)}") }
+                }.onFailure {
+                    failed.set(true)
+                    latch.countDown()
+                    Log.w(TAG, "accounts: switch invoke failed ${it.javaClass.simpleName} ${it.message}")
+                }
+            }
+            if (!posted) return@runCatching false
+            // 等回调确认失败；若 QQ 已开始切号/重启，回调可能来不及回来——超时按已发起处理。
+            val got = latch.await(1_500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (got) !failed.get() else true
+        }.getOrElse { t ->
+            Log.w(TAG, "accounts: switch failed ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    /** 切换账号后清掉宿主侧按账号隔离的缓存；UI 侧 LiveChats/LiveProfile 等另行清理。 */
+    fun resetAfterAccountSwitch() {
+        runCatching { resetSessionState() }
+        appRuntime = null
+        recentChatsCache = emptyList()
+        cachedBuddyReqs = emptyList()
+        buddyReqTimeByUid.clear()
+        suspiciousFetchedOnce = false
+        channelForceFreshAuth = true
+        Log.i(TAG, "accounts: session caches reset after switch")
+    }
+
     fun channelWebCookie(url: String): String? {
         if (!isHost) return null
         val cl = hostClassLoader() ?: return null
@@ -7401,6 +7569,45 @@ internal object QqBridge {
      * 其次 QRoute IJumpApi/bp.b JumpAction，最后系统 ACTION_VIEW。主线程执行；返回是否已拉起。
      * 阻塞部分很短（startActivity 调用），UI 可直接在主线程调；非主线程会 post 到主线程。
      */
+    /** 用 QQ 内置浏览器（QQBrowserDelegationActivity，TBS/X5，原生登录 Cookie）打开 URL。 */
+    fun openInTimBrowser(url: String): Boolean {
+        if (!isHost || url.isBlank()) return false
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return openInTimBrowserOnMain(url)
+        }
+        mainHandler.post {
+            runCatching { openInTimBrowserOnMain(url) }
+                .onFailure { Log.w(TAG, "openInTimBrowser failed: ${it.javaClass.simpleName} ${it.message}") }
+        }
+        return true
+    }
+
+    private fun openInTimBrowserOnMain(url: String): Boolean {
+        val cl = hostClassLoader() ?: return false
+        val activity = hostActivity() ?: return false
+        return runCatching {
+            val browser = Class.forName(
+                "com.tencent.mobileqq.activity.QQBrowserDelegationActivity",
+                false,
+                cl,
+            )
+            val intent = Intent(activity, browser).apply {
+                putExtra("fling_action_key", 2)
+                putExtra("fling_code_key", activity.hashCode())
+                putExtra("useDefBackText", true)
+                putExtra("param_force_internal_browser", true)
+                putExtra("url", url)
+            }
+            activity.startActivity(intent)
+            Log.i(TAG, "openInTimBrowser: QQBrowserDelegationActivity url=${url.take(120)}")
+            true
+        }.getOrElse { t ->
+            Log.w(TAG, "openInTimBrowser: delegation failed ${t.javaClass.simpleName} ${t.message}")
+            // 兜底：JumpActivity / JumpAction / ACTION_VIEW
+            runCatching { openArkUrlOnMain(url) }.getOrDefault(false)
+        }
+    }
+
     fun openArkUrl(url: String): Boolean {
         if (!isHost) return false
         if (url.isBlank()) {
@@ -11065,6 +11272,7 @@ internal object QqBridge {
             superEmojiImagePath = described.superEmojiImagePath,
             superEmojiWidth = described.superEmojiWidth,
             superEmojiHeight = described.superEmojiHeight,
+            faceServerId = described.faceServerId,
             fileSize = described.fileSize,
             showSenderName = isGroup && !isMe,
             senderAvatarPath = senderAvatarPath,
@@ -11172,6 +11380,8 @@ internal object QqBridge {
         val superEmojiImagePath: String? = null,
         val superEmojiWidth: Int = 0,
         val superEmojiHeight: Int = 0,
+        /** 系统小黄脸/超级表情 serverId（点击播放动画用）。 */
+        val faceServerId: Int = 0,
         /** 本条消息里的 @ 片段（TextElement 的 atType/atNtUid）。 */
         val atList: List<ChatAt> = emptyList(),
         /** 系统消息（灰条）的原始载荷快照，供「查看原文」展开。 */
@@ -12111,6 +12321,27 @@ internal object QqBridge {
 
     /** QQ 系统小黄脸静态图片缓存（localId -> png 路径）；QQ 静态表情是 APK 内资源，解码后缓存成文件。 */
     private val systemFacePathCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    /** 点击小黄脸时加载 QQ 的 APNG/GIF 动画 Drawable；没有动画资源返回 null。 */
+    fun systemFaceAnimDrawable(serverId: Int): android.graphics.drawable.Drawable? {
+        if (!isHost || serverId <= 0) return null
+        val cl = hostClassLoader() ?: return null
+        return runCatching {
+            val faceUtil = Class.forName(
+                "com.tencent.mobileqq.emoticon.QQSysFaceUtil",
+                false,
+                cl,
+            )
+            val localId = (faceUtil
+                .getMethod("convertToLocal", Int::class.javaPrimitiveType)
+                .invoke(null, serverId) as? Number)?.toInt() ?: serverId
+            faceUtil
+                .getMethod("getFaceGifDrawable", Int::class.javaPrimitiveType)
+                .invoke(null, localId) as? android.graphics.drawable.Drawable
+        }.onFailure {
+            Log.w(TAG, "sysFace: anim drawable failed serverId=$serverId ${it.javaClass.simpleName}")
+        }.getOrNull()
+    }
 
     private fun systemFacePngPath(serverId: Int): String? {
         if (serverId <= 0) return null
@@ -13131,6 +13362,7 @@ internal object QqBridge {
                                 superEmojiLottiePath = lottiePath,
                                 superEmojiImagePath = imagePath,
                                 faceDescription = faceText.ifBlank { "超级表情" },
+                                faceServerId = faceIndex,
                             ),
                         )
                     } else {
@@ -13149,6 +13381,7 @@ internal object QqBridge {
                                     elementId =
                                         (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L,
                                     isSystemFace = true,
+                                    faceServerId = faceIndex,
                                 ),
                             )
                         } else {
@@ -13511,6 +13744,7 @@ internal object QqBridge {
                             elementId = faceElementId,
                             superEmojiLottiePath = lottiePath,
                             superEmojiImagePath = imagePath,
+                            faceServerId = faceIndex,
                         )
                     }
                     val normalFaceIndex =
@@ -13526,6 +13760,7 @@ internal object QqBridge {
                             emojiImage = true,
                             mediaPath = facePath,
                             elementId = faceElementId,
+                            faceServerId = normalFaceIndex,
                         )
                     }
                     return ElementInfo(ChatMessageType.TEXT, faceText.ifBlank { "[表情]" })
@@ -28706,6 +28941,9 @@ internal class QqEmojiSource : EmojiSource {
 
     override fun loadSystemFaces(): List<SystemFaceItem>? = QqBridge.loadSystemFaces()
 
+    override fun loadSystemFaceAnimDrawable(serverId: Int): android.graphics.drawable.Drawable? =
+        QqBridge.systemFaceAnimDrawable(serverId)
+
     override fun loadFavoriteEmojis(): List<CustomEmoji>? = QqBridge.loadFavoriteEmojis()
 
     override fun refreshFavoriteEmojis(): List<CustomEmoji>? = QqBridge.refreshFavoriteEmojis()
@@ -28903,6 +29141,8 @@ internal class QqMessageSource : MessageSource {
 
     override fun channelWebCookie(url: String): String? = QqBridge.channelWebCookie(url)
 
+    override fun openInTimBrowser(url: String): Boolean = QqBridge.openInTimBrowser(url)
+
     override fun sendText(chatId: String, text: String): Boolean = QqBridge.sendTextMessage(chatId, text)
 
     override fun sendContactCard(chatId: String, contactUid: String, name: String): Boolean =
@@ -29067,6 +29307,13 @@ internal class QqMessageSource : MessageSource {
     )
 
     override fun canRecallOthers(chatId: String): Boolean = QqBridge.canRecallOthers(chatId)
+}
+
+internal class QqAccountSource : AccountSource {
+    override fun listAccounts(): List<AccountEntry>? = QqBridge.listAccounts()
+    override fun switchAccount(uin: String): Boolean = QqBridge.switchAccount(uin)
+    override fun resetAfterAccountSwitch() = QqBridge.resetAfterAccountSwitch()
+    override fun loadCurrentProfile(): UserProfile? = QqBridge.loadSelfProfile()
 }
 
 /**

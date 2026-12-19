@@ -21,6 +21,7 @@ import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,7 +29,10 @@ import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.ui.LocalMainPagerState
 
 @Composable
-fun BottomBarMaterial(navigationBadge: NavigationBadgeState) {
+fun BottomBarMaterial(
+    navigationBadge: NavigationBadgeState,
+    onProfileLongPress: () -> Unit = {},
+) {
     val mainPagerState = LocalMainPagerState.current
 
     val items = listOf(
@@ -46,6 +50,11 @@ fun BottomBarMaterial(navigationBadge: NavigationBadgeState) {
         items.forEachIndexed { index, (label, selectedIcon, unselectedIcon) ->
             val selected = mainPagerState.selectedPage == index
             ShortNavigationBarItem(
+                modifier = if (index == BottomBarDestination.Profile.ordinal) {
+                    Modifier.longPressTab(onProfileLongPress)
+                } else {
+                    Modifier
+                },
                 selected = selected,
                 onClick = {
                     // 已在目标页时也回调（animateToPage 内部处理：消息页重复点击 → 跳下一个未读会话）

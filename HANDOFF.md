@@ -1,3 +1,66 @@
+### 20:06 发版 v1.0.0（versionCode 26）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 26` / `versionName = "1.0.0"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=1.0.0` / `versionCode=26`。
+- 包含内容（自 v0.9.9 起 P2 全部批次）：
+  - 多账号切换完整链路（`83e1854`..`c6201d9` + `6a9c864`）：长按底栏「我的」账号菜单、切号刷新会话/资料/回主界面、底部三套悬浮底栏兼容、Material 与 Miuix 两套。
+  - 频道页完整迁移（`7a03720`/`fc2de04`/`01cce72`/`039ae69`）：首页「频道」伪会话入口（可本地置顶）、设置「首页显示频道」、自写 Compose 外壳 + 内嵌 WebView（按当前 uin 注入 Cookie、UA 追加 QQ 标识、无登录态提示与重试、右上用 QQ 内置浏览器打开、返回键回退 H5 历史、进频道清旧身份、切号清 WebView 鉴权）。
+  - 超级表情 / 小黄脸点击播放动画（`b3e71d0`）：默认静态，点击整块气泡播放一次 Lottie / APNG-GIF，播完回静态可重播。
+  - QqBridge 渐进拆分设计文档（`392e71f`）：`docs/QqBridge渐进拆分.md`。
+  - 修复：联系人页按用户要求撤销频道改动（恢复原样）；QQ>联系人>群聊 群聊行不显示头像。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 24s**；APK 4,855,301 B，sha256 `34ea97a13b24c63a3cb28d520df8077da638a4fe05740c49e0e2d98c95c5de1a`。
+
+### 19:55 P2 收尾：超级表情点击播放动画 + QqBridge 渐进拆分设计文档（未提交）
+
+- **超级表情/小黄脸点击播放动画（`b3e71d0`）**
+  - `data/model/Message.kt`：`ChatPart`/`ChatMessage` 各加 `faceServerId: Int = 0`。
+  - `data/source/AppDataSources.kt`：`EmojiSource.loadSystemFaceAnimDrawable(serverId): Drawable? = null`。
+  - `xposed/QqBridge.kt`：`ElementInfo.faceServerId`；`describeElementsWithParts`/`describeElements` 的超级表情与小黄脸解析写入 `faceServerId`；`buildMessage` 透传；新增 `systemFaceAnimDrawable`（`QQSysFaceUtil.convertToLocal` + `getFaceGifDrawable`，失败 `Log.w(TAG, "sysFace: anim drawable failed …")` 返回 null）；`QqEmojiSource` override。
+  - `ui/component/SuperEmojiAnimation.kt`：重写为「默认静态 PNG + `clickToPlay` 时 `LottieAnimatable` 播放一次（`playToken` 可由整个气泡触发）+ 再次点击可重播」；`ui/component/SystemFaceAnimation.kt` 新增（点击加载 APNG/GIF Drawable 播放一次，1500ms 超时回退静态 PNG）。
+  - `ui/screen/chat/ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：`InlinePartsBubble*` 增加 `facePlayToken`，系统小黄脸改走 `SystemFaceAnimation`、超级表情 `clickToPlay = true`；`SystemFaceBubble*` / `SuperEmojiBubble*` 外层整块 `Box.clickable(indication = null)` 递增 token 并传 `faceServerId = message.faceServerId`；两套同步。
+- **QqBridge 渐进拆分设计文档（`392e71f` docs）**：新增 `docs/QqBridge渐进拆分.md`（背景：`QqBridge.kt` 约 29,332 行 / 846 个函数声明；目标/非目标、硬约束、当前区块行号锚点表、阶段 0-3 拆分顺序、风险应对、最小下一步）。只写文档，未开始代码拆分。
+- **构建**：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 31s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 34s（APK 4,855,321 B，sha256 `959eada347a0837d23fa6fe1fa227285467183fb6580f0530bbf085385018975`）；版本未 bump（0.9.9/25），未 commit/push。
+- **装机 `7d047e79`**：`adb install -r` Success；新路径 `/data/app/~~TJH4q7mvXDRKcqX0TFy3dw==/io.github.haperwu.modernqq-ePEr-rgWnAYFFLo_TupLjA==/base.apk`；重新注册 LSPosed（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db → reboot；`dumpsys package` versionCode=25 / versionName=0.9.9；解锁冷启 QQ：`compose lifecycle -> RESUMED`，会话列表截图正常，QQ 进程 `FATAL EXCEPTION` 0。
+- **待用户点按验收**：聊天里点超级表情播放一次动画、播完回静态、再点可重播；点小黄脸播放一次 APNG/GIF、无资源保持静态；文字+表情混排整块可点；Material/Miuix 两套。日志关键字 `ModernQQ: sysFace: anim drawable failed`.
+
+### 19:35 修复：QQ>联系人>群聊 群聊行不显示头像（未提交）
+
+- 根因：`GroupChatsMaterial.kt` 与 `GroupChatsMiuix.kt` 的群聊行只传了 `name/seed/size/isGroup=true`，未像首页消息列表那样传 `avatarPath`，`ChatAvatar` 只能回退到群图标占位。
+- 修复：两处 `ChatAvatar` 调用补 `avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath)`（import `io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath`），与首页会话列表同源（本机已下载/缓存群头像优先，否则用 `chat.avatarPath`）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 2s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 5s（APK 4,850,861 B，sha256 `3b50da143bc5dca3332805a24cf6692f5d86b8e64d701087c4ade6dfc226d428`）；版本未 bump（0.9.9/25），未 commit/push。
+- 装机 `7d047e79`：`adb install -r` Success；新路径 `/data/app/~~JTOrFN4zdepnUo4sNHRrPA==/io.github.haperwu.modernqq-XaQQpyeSFfY3aVp-QJHo3g==/base.apk`；重新注册 LSPosed（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db → reboot；`versionCode=25 versionName=0.9.9`；解锁冷启 QQ：`compose lifecycle -> RESUMED`、`loadRecentChats: 8 conversations, avatars=7, c2cAvatars=5/6, groupAvatars=2/2`，会话列表截图正常，QQ 进程 `FATAL EXCEPTION` 0。
+- 待用户点按验收：QQ → 联系人 → 群聊，每行应显示群头像（与首页消息列表一致）；Material 与 Miuix 两套风格各看一遍；无头像的群仍显示群图标占位。
+
+### 19:18 撤销联系人页频道改动（用户要求，未提交）
+
+- 用 `git checkout HEAD --` 还原 `ContactsMaterial.kt` / `ContactsMiuix.kt` / `ContactsPager.kt`：联系人页恢复原样（快捷入口仍含「频道」→ 原宿主频道跳转逻辑 `onOpenGuild`/`MyGuilds`/原生频道 tab；无「特殊」分区；第四项仍非「公众号」）。
+- `strings.xml` 删除已无引用的 `contacts_special`；其余频道相关 strings（`profile_channels`/`channel_login_unavailable`/`channel_open_in_tim_browser`/`channel_retry`）保留，供频道页使用。
+- 频道页其余部分（`Channels*`/`ChannelEntryAvatar`/首页频道入口/设置「首页显示频道」/`QqBridge.openInTimBrowser`）保持不动。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 4s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 5s（APK 4,850,841 B，sha256 `e59120ab0b89d6dc2ae75799ee4c693cd6c7025576ebcdb4470a7e19b8c520e0`）；版本未 bump（0.9.9/25）。
+
+### 18:20 Material3TIM v0.3.0 → ModernQQ 迁移 P2-2：频道页完整迁移（`7a03720`/`fc2de04`/`01cce72`/`039ae69` 页面侧，未提交）
+
+- 新增：`ui/component/ChannelEntryAvatar.kt`（首页「频道」固定图标圆底头像，Material/Miuix 各取 `primaryContainer`/`onPrimaryContainer`）；`ui/screen/profile/ChannelWebContent.kt`（内嵌系统 WebView，`CHANNELS_URL="https://pd.qq.com/"`、`ChannelWebController`、`applyCookieHeaderToSystemWebView` 跳过 Path/Domain/Expires 属性并 host-only 写入、`clearChannelWebAuthState`/`clearChannelWebAuthStateAwait`、UA 补 ` QQ/8.9.85`、`channelWebCookie` 注入 + `skey/p_skey` 判定、无登录态显示 `channel_login_unavailable` + 「用 QQ 内置浏览器打开」/重试；页面内 BackHandler 优先回退 H5 历史）；`ChannelsScreen.kt`；`ChannelsMaterial.kt`（Material3 Scaffold/TopAppBar + `expressiveTopAppBarColors` + `TopBarBackButton` + 右上 OpenInBrowser 按钮）；`ChannelsMiuix.kt`（HyperTopAppBar/HyperTopBarGlassButton/MiuixIcons.Back + `LocalPageBackdrop`）。
+- 数据/桥接：`AppDataSources.kt` MessageSource 新增 `fun openInTimBrowser(url: String): Boolean = false`；`QqBridge.kt` 在 `openArkUrl` 前新增 `openInTimBrowser`/`openInTimBrowserOnMain`（`QQBrowserDelegationActivity` + `fling_action_key=2`/`fling_code_key=activity.hashCode()`/`useDefBackText`/`param_force_internal_browser`/`url`，失败回退 `openArkUrlOnMain`）；`QqMessageSource.openInTimBrowser` override。
+- 设置：`SettingsRepository` 加 `var showChannelOnHome: Boolean`；`SettingsRepositoryImpl` 加 `const val KEY_SHOW_CHANNEL_ON_HOME = "show_channel_on_home"`（默认 false）；`SettingsUiState` 加字段与 `SettingsScreenActions.onSetShowChannelOnHome`；`SettingsViewModel` 映射 + `setShowChannelOnHome`；`SettingsScreen`/`SettingsMaterial`（`SegmentedSwitchItem` + `Icons.Filled.Forum`）/`SettingsMiuix`（`CardItem("showChannelOnHome")` + `SwitchPreference`）接线；strings_settings 新增 `settings_show_channel_on_home(_summary)`。
+- 会话首页：`ChatViewModel.kt` 新增 `ChannelEntryChatId="modernqq_channels_entry"`、`channelEntryChat`、`dedupeChatsById`、`withChannelEntry`（未置顶时排最前；置顶时排置顶组末尾）、`channelEntryPrefs` 用 `modernqq_host` key `home_channel_entry_pinned`；`showChannelOnHome` 读 `SettingsRepositoryImpl` 并监听 prefs 变更；`composeHomeChats` 接入 allChats 初始/实时/刷新；`setPinned` 对频道伪会话本地持久化置顶；`onCleared` 注销监听。
+- 列表/点击：`ChatMaterial.kt`/`ChatMiuix.kt` 点击 `ChannelEntryChatId → navigator.push(Route.Channels)`；头像分支优先 `ChannelEntryAvatar`；`ChatAvatar` 调用传 `showGroupMarker = false`；`ChatCardActionMenu` 对频道伪会话只返回置顶/取消置顶项；`ChatAvatar.kt` 加 `showGroupMarker: Boolean = true` 并 `if (isGroup && showGroupMarker)`。
+- 路由/联系人：`Routes.kt` 加 `Channels`；`ModernQQRoot.kt` 注册 `entry<Route.Channels> { ChannelsScreen() }` 并支持 qa 深链 `channels`；`ContactsMaterial/Miuix` 快捷入口移除「频道」改「公众号」（`Campaign`/`Promotions`），新增「特殊」分区（频道 / 群助手，Material `SegmentedColumn` + `SegmentedListItem`；Miuix `Text` + `groupedCardItems`/`CardItem` + `ArrowPreference`）；`ContactsPager.kt`、两套联系人页去掉 `onOpenGuild` 参数与宿主频道跳转逻辑；strings.xml 增 `contacts_special/profile_channels/channel_login_unavailable/channel_open_in_tim_browser/channel_retry`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 42s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 44s（APK 4,852,977 B，sha256 `e916c5e6327c593a925a3a2d57c63eda1b919273213e60407f70ec936af49689`）；版本未 bump（0.9.9/25），未 commit/push。
+- 装机 `7d047e79`：`adb install -r` Success；新路径 `/data/app/~~xtxx4JKyPteLEw5Vkyt-RA==/io.github.haperwu.modernqq-yKBgTY2CA9A4W2tV4ZwYhQ==/base.apk`；`adb shell su -c 'cat /data/adb/lspd/config/modules_config.db'` 拉 db → `lspd_enable.py` 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 + `adb reboot`；`versionCode=25 versionName=0.9.9`；解锁冷启 QQ：`onModuleLoaded process=com.tencent.mobileqq:MSF`、`onPackageReady entry pkg=com.tencent.mobileqq first=true`、`loadRecentChats: 8 conversations …`，截图会话列表正常；QQ 进程 `FATAL EXCEPTION` 0。
+- 待用户点按验收：设置里打开「首页显示频道」→ 消息列表顶部出现「频道」卡片（图标头像、无群角标），点击进入内置 WebView 频道页并带登录态；长按频道卡片只出现置顶/取消置顶；联系人页「特殊」分区有「频道」「群助手」两项（频道→频道页；群助手→群助手页），「群聊/分组/公众号/新的朋友」快捷入口不变；频道页右上按钮可用 QQ 内置浏览器打开；无登录态时显示提示与重试/内置浏览器按钮；返回键先回退 H5 历史。
+
+### 17:30 Material3TIM v0.3.0 → ModernQQ 迁移 P2-1：多账号切换完整链路（`83e1854`..`c6201d9` + `6a9c864`，未提交）
+
+- 数据层：新增 `data/model/Account.kt`（`AccountEntry(name, uin, isCurrent)`、`displayName = "${name.ifBlank { uin }}($uin)"`）；`data/source/AppDataSources.kt` 新增 `interface AccountSource`（`listAccounts()`/`switchAccount(uin)`/`resetAfterAccountSwitch()`/`loadCurrentProfile()` 默认实现）、`@Volatile var accountSource: AccountSource?`、`hasLiveAccounts`。
+- 桥接：`QqBridge.kt` 新增 `listAccounts()`（`com.tencent.mobileqq.account.repository.d` 的 `d()`/`b()` 读 QQAccount 缓存，type 1/0 保留，昵称空时用 `loadSelfProfile()`/`loadUserProfile()` 按 uin 补齐；fallback `mqq.app.MobileQQ.sMobileQQ.sortAccountList`；缓存为空时回退当前账号；日志 `accounts: list size=…`）、`switchAccount(uin)`（`qrouteApiClass("com.tencent.mobileqq.login.api.IDirectLoginService")` + `com.tencent.mobileqq.login.api.a` Proxy，`mainHandler.post` 调用，1.5s 等回调 a()=成功/b()=失败，超时按已发起处理，相同 uin 直接 true）、`resetAfterAccountSwitch()`（`resetSessionState()` + `appRuntime = null` + 清 `recentChatsCache`/`cachedBuddyReqs`/`buddyReqTimeByUid`/`suspiciousFetchedOnce` + `channelForceFreshAuth = true`；ModernQQ 无 `processedFriendRequests` 字段未迁）；文件末尾新增 `internal class QqAccountSource : AccountSource`。`UiHost.kt` install 注册 `AppDataSources.accountSource = QqAccountSource()`。
+- 底栏长按：新增 `ui/component/bottombar/BottomBarLongPress.kt`（`Modifier.longPressTab(onLongPress)`，Initial pass + longPressTimeout，长按后消费后续事件）；`BottomBar.kt`/`BottomBarMaterial.kt`/`BottomBarMiuix.kt`（标准 NavigationBarItem、Original FloatingNavigationBarItem、GlassNavigationBar 整体 modifier、iOS-like FloatingBottomBarItem）/`LauncherFloatingBottomBar.kt` 透传 `onProfileLongPress`。
+- 菜单：`ui/component/miuix/glass/GlassMenuHost.kt` 的 `GlassMenuEntry` 新增 `contentColor: Color? = null`，`GlassMenuItem` 用 `entry.contentColor ?: if (entry.isDanger) GlassMenuDangerColor else onSurfaceContainer`（`6a9c864`：Miuix 当前账号高亮 primary，M3E 不做文字上色）。
+- UI：`ui/MainActivity.kt` MainScreen 新增多账号状态与回调（`accountScope`/`accountSource`/`GlassMenuState`/`rememberGlassPopupAnchor`/`rootSize`/`navBottomPx`/`bottomBarHeightPx`、锚点 = `(rootSize.width*5/6, rootSize.height-navBottomPx-80.dp)`）；`onSelectAccount`（切号→`LiveChats.update(null)`/`LiveContacts.update(null)`/`ChatMessagePreviewCache.clear()`/`LocalImageCache.clear()`→`resetAfterAccountSwitch()`→20×600ms 轮询 `loadCurrentProfile()` 直到 `timId == uin`→`LiveProfile.update`→`LiveChats.refresh()`→`findHostActivity(localView.context)?.recreate()`）；`onProfileLongPress`（无 `accountSource` Toast `account_switch_unavailable`；Miuix `GlassMenuHost` 当前账号 primary、`contentColor`；M3E `OffsetAnchoredExpressiveMenu` + `SelectableDropdownMenuItem`）；根布局包 `Box(...onGloballyPositioned { rootSize = it.size })`，Miuix 1dp `glassPopupAnchor(..., cornerRadius = 24.dp, floating = true)` + `GlassMenuHost(accountGlassMenu)`；`strings_settings.xml` 新增 `account_switch_unavailable`、`account_switch_failed`。`findHostActivity` 在 ModernQQ 是顶层普通函数（非 Context 扩展），调用写 `findHostActivity(localView.context)`。
+- 未迁子项：`clearChannelWebAuthState()`（频道页 P2 未迁，频道 WebView Cookie/localStorage 清理随频道页处理）；ModernQQ 无 `processedFriendRequests`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 28s（APK 4,834,653 B，sha256 `d639e98949c554f0950974f3ab4afc5a6f87808224762a5c3668efa08366a61f`）；版本未 bump（0.9.9/25），未 commit/push。
+- 装机 `7d047e79`：脚本第 4/6 步拉取 db 为空（su cp 未生效），改用 `su -c 'cat /data/adb/lspd/config/modules_config.db' > /tmp/modernqq-lspd/modules_config.db` 后手动 `python3 tools/lspd_enable.py …` → modules/state(1,0)/scope(`com.tencent.mobileqq`)/wal checkpoint ok；推回 db、删 wal/shm 报 Permission denied 后手动 `adb reboot`；`dumpsys package io.github.haperwu.modernqq` → `versionCode=25 versionName=0.9.9`；解锁冷启 QQ：`ModernQQ: onPackageReady entry pkg=com.tencent.mobileqq first=true`、`onModuleLoaded process=com.tencent.mobileqq:MSF`、`loadRecentChats: 8 conversations …`，截图会话列表正常；QQ 进程 `FATAL EXCEPTION` 0。
+- 待用户点按验收：长按底栏「我的」（M3E / Miuix 标准、Original/Glass/iOS-like 悬浮底栏）弹出账号菜单；当前账号在 Miuix Glass 里高亮 primary、M3E 不上色；点击其他账号后切号、资料/会话刷新并回到主界面；相同账号不切换；独立 App 长按提示「多账号切换仅在 QQ 中可用」；未找到账号时菜单显示「未找到可切换账号」；日志 `accounts: list size=…` / `accounts: switch requested`。
+
 ### 17:10 v0.9.9 发布与装机记录
 
 - 提交：`0c80c05 release: v0.9.9 (versionCode 25)`，tag `25-0.9.9`；`git ls-remote` 校验 main 与 tag 均指向 `0c80c05`。

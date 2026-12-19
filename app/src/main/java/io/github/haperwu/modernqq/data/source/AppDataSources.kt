@@ -1,5 +1,6 @@
 package io.github.haperwu.modernqq.data.source
 
+import io.github.haperwu.modernqq.data.model.AccountEntry
 import io.github.haperwu.modernqq.data.model.ChatInfoData
 import io.github.haperwu.modernqq.data.model.GroupAssistantData
 import io.github.haperwu.modernqq.data.model.GroupNotice
@@ -271,6 +272,9 @@ interface MessageSource {
 
     /** 读取 QQ 内置浏览器（TBS/X5）里指定 URL 的登录 Cookie，用于我们自己的 WebView 复用登录态。 */
     fun channelWebCookie(url: String): String? = null
+
+    /** 用 QQ 内置浏览器（TBS/X5，原生登录态）打开指定 URL；失败返回 false。 */
+    fun openInTimBrowser(url: String): Boolean = false
 
     /** 请求 QQ 内核拉取离线消息（登录后/下拉刷新时调用，对应 QQ 自己的 startMsgSync）。 */
     fun requestMessageSync() {}
@@ -567,6 +571,12 @@ interface EmojiSource {
     /** 阻塞加载 QQ 系统小黄脸列表（静态内置表情）；失败返回 null。必须在后台线程调用。 */
     fun loadSystemFaces(): List<io.github.haperwu.modernqq.data.model.SystemFaceItem>? = null
 
+    /**
+     * 加载 QQ 小黄脸的动画 Drawable（APNG/GIF 版本）；没有动画资源/失败返回 null。
+     * 阻塞，必须在 IO 线程调用。
+     */
+    fun loadSystemFaceAnimDrawable(serverId: Int): android.graphics.drawable.Drawable? = null
+
     /** 阻塞加载收藏表情；失败返回 null。必须在后台线程调用。 */
     fun loadFavoriteEmojis(): List<CustomEmoji>?
 
@@ -729,6 +739,21 @@ interface VoicePlaybackSource {
  * 原生 QQ 界面切换（仅宿主模式）。
  * 我们的 Compose 界面是盖在 QQ decorView 上的覆盖层；切到原生时隐藏覆盖层。
  */
+/** 多账号：列出 QQ 已登录账号并切换。宿主未实现时返回 null/false。 */
+interface AccountSource {
+    /** 已登录账号列表；当前账号标记 isCurrent=true。 */
+    fun listAccounts(): List<AccountEntry>? = null
+
+    /** 请求 QQ 切换到指定 QQ 号；返回值表示切换请求是否已发起/成功。 */
+    fun switchAccount(uin: String): Boolean = false
+
+    /** 切换成功后清掉宿主侧按账号隔离的缓存（会话/资料/预览等）。 */
+    fun resetAfterAccountSwitch() {}
+
+    /** 重新读取当前账号资料（切换账号后头像/昵称刷新用）。 */
+    fun loadCurrentProfile(): UserProfile? = null
+}
+
 interface NativeUiSource {
     /** 切换到 QQ 原生界面；成功返回 true。 */
     fun switchToNativeUi(): Boolean = false
@@ -813,9 +838,15 @@ object AppDataSources {
     @Volatile
     var nativeUiSource: NativeUiSource? = null
 
+    @Volatile
+    var accountSource: AccountSource? = null
+
     /** 是否运行在宿主（QQ）进程、使用真实数据。 */
     val hasLiveDataSource: Boolean
         get() = chatSource != null
+
+    val hasLiveAccounts: Boolean
+        get() = accountSource != null
 
     val hasLiveMessages: Boolean
         get() = messageSource != null

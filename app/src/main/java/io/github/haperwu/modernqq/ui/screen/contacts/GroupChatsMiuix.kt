@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
+import io.github.haperwu.modernqq.ui.component.rememberContactAvatarPath
 import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.CardItem
@@ -214,6 +215,7 @@ private fun GroupChatRowMiuix(
             seed = chat.avatarSeed,
             size = 48.dp,
             isGroup = true,
+            avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

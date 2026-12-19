@@ -9,6 +9,9 @@ import io.github.haperwu.modernqq.ui.theme.ColorSpecVersion
 
 private const val SETTINGS_PREFS = "settings"
 
+/** 首页「频道」入口卡片显示开关（设置页与 ChatViewModel 共享）。 */
+const val KEY_SHOW_CHANNEL_ON_HOME = "show_channel_on_home"
+
 class SettingsRepositoryImpl : SettingsRepository {
 
     private val prefs by lazy {
@@ -79,6 +82,10 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var showChatTopBarAvatar: Boolean
         get() = prefs.getBoolean("show_chat_top_bar_avatar", true)
         set(value) = prefs.edit { putBoolean("show_chat_top_bar_avatar", value) }
+
+    override var showChannelOnHome: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_CHANNEL_ON_HOME, false)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_CHANNEL_ON_HOME, value) }
 
     override var showTopAppBar: Boolean
         get() = prefs.getBoolean("show_top_app_bar", true)

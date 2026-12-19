@@ -114,10 +114,18 @@ fun BottomBar(
     backdrop: Backdrop,
     navigationBadge: NavigationBadgeState,
     modifier: Modifier = Modifier,
+    onProfileLongPress: () -> Unit = {},
 ) {
     when (LocalUiMode.current) {
-        UiMode.Miuix -> BottomBarMiuix(blurBackdrop, backdrop, navigationBadge, modifier)
-        UiMode.Material -> BottomBarMaterial(navigationBadge)
+        UiMode.Miuix -> BottomBarMiuix(
+            blurBackdrop,
+            backdrop,
+            navigationBadge,
+            modifier,
+            onProfileLongPress,
+        )
+
+        UiMode.Material -> BottomBarMaterial(navigationBadge, onProfileLongPress)
     }
 }
 

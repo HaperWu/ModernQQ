@@ -18,4 +18,8 @@
     <string name="settings_launcher_floating_toolbar_summary">使用 Launcher3 微件页同款可滚动悬浮底栏（图标随选中项出现）</string>
     <string name="settings_chat_top_bar_avatar">聊天页顶栏头像</string>
     <string name="settings_chat_top_bar_avatar_summary">在聊天名称左侧显示群/用户圆形头像</string>
+    <string name="settings_show_channel_on_home">首页显示频道</string>
+    <string name="settings_show_channel_on_home_summary">在消息页顶部显示「频道」入口（默认关闭）</string>
+    <string name="account_switch_unavailable">多账号切换仅在 QQ 中可用</string>
+    <string name="account_switch_failed">切换账号失败</string>
 </resources>

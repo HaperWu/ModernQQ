@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
@@ -28,6 +31,9 @@ import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerDefaults.pageNestedScrollConnection
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -37,9 +43,13 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -47,21 +57,36 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.haperwu.modernqq.BuildConfig
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.repository.ChatRepository
+import io.github.haperwu.modernqq.data.model.AccountEntry
 import io.github.haperwu.modernqq.data.repository.LiveChats
+import io.github.haperwu.modernqq.data.repository.LiveContacts
+import io.github.haperwu.modernqq.data.repository.LiveProfile
 import io.github.haperwu.modernqq.data.source.AppDataSources
+import io.github.haperwu.modernqq.ui.component.LocalImageCache
 import io.github.haperwu.modernqq.ui.component.bottombar.BottomBar
+import io.github.haperwu.modernqq.ui.component.material.OffsetAnchoredExpressiveMenu
+import io.github.haperwu.modernqq.ui.component.miuix.glass.GlassMenuEntry
+import io.github.haperwu.modernqq.ui.component.miuix.glass.GlassMenuHost
+import io.github.haperwu.modernqq.ui.component.miuix.glass.GlassMenuState
 import io.github.haperwu.modernqq.ui.component.bottombar.LauncherFloatingBottomBar
 import io.github.haperwu.modernqq.ui.component.bottombar.MainPagerState
 import io.github.haperwu.modernqq.ui.component.bottombar.NavigationBadgeState
@@ -75,6 +100,8 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.navigation3.rememberNavigator
 import io.github.haperwu.modernqq.ui.screen.about.AboutScreen
 import io.github.haperwu.modernqq.ui.screen.chat.ChatDetailScreen
+import io.github.haperwu.modernqq.ui.screen.chat.ChatMessagePreviewCache
+import io.github.haperwu.modernqq.ui.screen.chat.findHostActivity
 import io.github.haperwu.modernqq.ui.screen.chat.ChatInfoScreen
 import io.github.haperwu.modernqq.ui.screen.chat.ChatPager
 import io.github.haperwu.modernqq.ui.screen.colorpalette.ColorPaletteScreen
@@ -105,7 +132,9 @@ import io.github.haperwu.modernqq.ui.viewmodel.MainActivityViewModel
 import io.github.haperwu.modernqq.ui.viewmodel.MainPagerConfig
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -208,6 +237,123 @@ fun MainScreen(
     val pagerMode = PagerInterceptionMode.entries.getOrElse(pagerInterceptionMode) {
         PagerInterceptionMode.Native
     }
+
+    // ---- 多账号切换：长按底栏「我的」 ----
+    val accountScope = rememberCoroutineScope()
+    val localContext = LocalContext.current
+    val localView = LocalView.current
+    val accountSource = AppDataSources.accountSource
+    var showAccountSwitcher by remember { mutableStateOf(false) }
+    var switchAccounts by remember { mutableStateOf<List<AccountEntry>>(emptyList()) }
+    // Miuix 走现有 GlassMenuHost（与聊天卡片长按菜单同一套）；M3E 走 OffsetAnchoredExpressiveMenu。
+    val accountGlassMenu = remember { GlassMenuState() }
+    val accountMenuOwner = remember { Any() }
+    val accountMiuixHighlightColor = MiuixTheme.colorScheme.primary
+    val menuDensity = LocalDensity.current
+    val accountGlassAnchor = rememberGlassPopupAnchor()
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    val navBottomPx = with(menuDensity) {
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().roundToPx()
+    }
+    val bottomBarHeightPx = with(menuDensity) { 80.dp.roundToPx() }
+    // 弹菜单锚点：底栏「我的」标签上方中心。展开后菜单底边贴在底栏顶部，不会飘到半空。
+    val menuAnchorX = if (rootSize.width > 0) rootSize.width * 5 / 6 else 0
+    val menuAnchorY = if (rootSize.height > 0) {
+        (rootSize.height - navBottomPx - bottomBarHeightPx).coerceAtLeast(0)
+    } else {
+        0
+    }
+    val onSelectAccount: (AccountEntry) -> Unit = select@ { account ->
+        showAccountSwitcher = false
+        if (account.isCurrent) return@select
+        accountScope.launch {
+            val started = withContext(Dispatchers.IO) {
+                runCatching { accountSource?.switchAccount(account.uin) == true }.getOrDefault(false)
+            }
+            if (!started) {
+                Toast.makeText(
+                    localContext,
+                    R.string.account_switch_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            // 立即清掉旧账号的会话/预览缓存；资料等新账号 profile 轮询到再替换，
+            // 避免短暂显示独立 App 的示例头像。
+            LiveChats.update(null)
+            LiveContacts.update(null)
+            ChatMessagePreviewCache.clear()
+            LocalImageCache.clear()
+            withContext(Dispatchers.IO) {
+                runCatching { accountSource?.resetAfterAccountSwitch() }
+            }
+            // QQ 切换是异步的：轮询到新账号资料后刷新，再重建宿主 Activity 让所有页面重新取数。
+            var newProfile: io.github.haperwu.modernqq.data.model.UserProfile? = null
+            for (attempt in 0 until 20) {
+                delay(600L)
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching { accountSource?.loadCurrentProfile() }.getOrNull()
+                }
+                // 必须等到目标账号的资料，不能把旧账号的 profile 当成切换结果。
+                if (loaded != null && loaded.timId == account.uin) {
+                    newProfile = loaded
+                    break
+                }
+            }
+            if (newProfile != null) LiveProfile.update(newProfile)
+            withContext(Dispatchers.IO) { runCatching { LiveChats.refresh() } }
+            runCatching { findHostActivity(localView.context)?.recreate() }
+        }
+    }
+
+    val onProfileLongPress: () -> Unit = {
+        if (accountSource == null) {
+            Toast.makeText(
+                localContext,
+                R.string.account_switch_unavailable,
+                Toast.LENGTH_SHORT,
+            ).show()
+        } else {
+            accountScope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching { accountSource.listAccounts() }.getOrNull().orEmpty()
+                }
+                if (uiMode == UiMode.Miuix) {
+                    val entries = if (loaded.isEmpty()) {
+                        listOf(
+                            GlassMenuEntry(
+                                label = "未找到可切换账号",
+                                enabled = false,
+                                onClick = {},
+                            ),
+                        )
+                    } else {
+                        loaded.map { account ->
+                            GlassMenuEntry(
+                                label = account.displayName,
+                                contentColor = if (account.isCurrent) {
+                                    accountMiuixHighlightColor
+                                } else {
+                                    null
+                                },
+                                onClick = { onSelectAccount(account) },
+                            )
+                        }
+                    }
+                    accountGlassMenu.show(
+                        owner = accountMenuOwner,
+                        anchor = accountGlassAnchor,
+                        entries = entries,
+                        backdrop = null,
+                        onDismiss = { },
+                    )
+                } else {
+                    switchAccounts = loaded
+                    showAccountSwitcher = true
+                }
+            }
+        }
+    }
     val interceptPagerGestures = pagerMode == PagerInterceptionMode.CrossAxis
 
     val enableNavigationBadge = LocalEnableNavigationBadge.current
@@ -265,6 +411,11 @@ fun MainScreen(
     CompositionLocalProvider(
         LocalMainPagerState provides mainPagerState
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { rootSize = it.size },
+        ) {
         val contentReady = rememberContentReady()
         // 新 API：pagerGestureOverride 需要与 HorizontalPager 共用同一个 flingBehavior。
         val pagerFlingBehavior = flingBehavior(
@@ -393,6 +544,7 @@ fun MainScreen(
                                 selectedPage = mainPagerState.selectedPage,
                                 onSelectPage = { mainPagerState.animateToPage(it) },
                                 modifier = Modifier.align(Alignment.BottomCenter),
+                                onProfileLongPress = onProfileLongPress,
                             )
                         }
                     } else {
@@ -404,6 +556,7 @@ fun MainScreen(
                                 backdrop = backdrop,
                                 navigationBadge = navigationBadge,
                                 modifier = Modifier.align(Alignment.BottomCenter),
+                                onProfileLongPress = onProfileLongPress,
                             )
                         }
                     }
@@ -422,6 +575,59 @@ fun MainScreen(
                     pagerContent(innerPadding.calculateBottomPadding())
                 }
             }
+        }
+
+        when (uiMode) {
+            // 必须常驻组合、用 expanded 控制显隐，否则收起时 composable 被直接移除，退出动画会丢失。
+            UiMode.Material -> OffsetAnchoredExpressiveMenu(
+                expanded = showAccountSwitcher,
+                onDismissRequest = { showAccountSwitcher = false },
+                anchorOffset = IntOffset(menuAnchorX, menuAnchorY),
+            ) {
+                if (switchAccounts.isEmpty()) {
+                    SelectableDropdownMenuItem(
+                        text = { Text("未找到可切换账号") },
+                        selected = false,
+                        enabled = false,
+                        shapes = MenuDefaults.itemShape(index = 0, count = 1),
+                        onClick = {},
+                    )
+                } else {
+                    switchAccounts.forEachIndexed { index, account ->
+                        SelectableDropdownMenuItem(
+                            text = {
+                                // M3E 不做当前账号文字上色；当前账号颜色区分只在 Miuix Glass 菜单里。
+                                Text(text = account.displayName)
+                            },
+                            selected = account.isCurrent,
+                            shapes = MenuDefaults.itemShape(
+                                index = index,
+                                count = switchAccounts.size,
+                            ),
+                            onClick = {
+                                showAccountSwitcher = false
+                                onSelectAccount(account)
+                            },
+                        )
+                    }
+                }
+            }
+
+            UiMode.Miuix -> {
+                // 1dp morph 锚点：位置=底栏「我的」上方中心，GlassTransformPopup 从这里展开。
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(menuAnchorX, menuAnchorY) }
+                        .size(1.dp)
+                        .glassPopupAnchor(
+                            anchor = accountGlassAnchor,
+                            cornerRadius = 24.dp,
+                            floating = true,
+                        ),
+                )
+                GlassMenuHost(accountGlassMenu)
+            }
+        }
         }
     }
 }

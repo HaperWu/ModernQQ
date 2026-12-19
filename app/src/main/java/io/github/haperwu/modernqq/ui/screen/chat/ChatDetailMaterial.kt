@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.activity.compose.BackHandler
@@ -201,6 +202,7 @@ import io.github.haperwu.modernqq.data.model.ChatSendState
 import io.github.haperwu.modernqq.data.model.ChatPartKind
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
 import io.github.haperwu.modernqq.ui.component.SuperEmojiAnimation
+import io.github.haperwu.modernqq.ui.component.SystemFaceAnimation
 import io.github.haperwu.modernqq.ui.component.DataLineAvatar
 import io.github.haperwu.modernqq.ui.component.ime.ChatImeController
 import io.github.haperwu.modernqq.ui.component.ime.rememberKeyboardHeightDp
@@ -1645,6 +1647,7 @@ private fun InlinePartsBubbleMaterial(
     position: ChatBubblePosition,
     uriHandler: androidx.compose.ui.platform.UriHandler,
     parts: List<ChatPart> = message.parts,
+    facePlayToken: Int = 0,
 ) {
     val annotated = remember(parts) {
         buildAnnotatedString {
@@ -1666,17 +1669,18 @@ private fun InlinePartsBubbleMaterial(
             }
         }
     }
-    val inlineContent = remember(parts) {
+    val inlineContent = remember(parts, facePlayToken) {
         parts.mapIndexedNotNull { index, part ->
             if (part.kind != ChatPartKind.IMAGE) return@mapIndexedNotNull null
             val content: (@Composable () -> Unit)? = when {
                 part.isSystemFace && part.imagePath != null -> {
                     {
-                        AnimatedOrStaticImage(
-                            path = part.imagePath,
+                        SystemFaceAnimation(
+                            imagePath = part.imagePath,
+                            serverId = part.faceServerId,
                             contentDescription = null,
-                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
+                            playToken = facePlayToken,
                         )
                     }
                 }
@@ -1688,6 +1692,8 @@ private fun InlinePartsBubbleMaterial(
                             contentDescription = part.faceDescription,
                             fallbackText = "🙂",
                             modifier = Modifier.fillMaxSize(),
+                            clickToPlay = true,
+                            playToken = facePlayToken,
                         )
                     }
                 }
@@ -2084,24 +2090,34 @@ private fun SystemFaceBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    InlinePartsBubbleMaterial(
-        message = message,
-        container = container,
-        content = content,
-        position = position,
-        uriHandler = remember(context) { openLinkHandler(context) },
-        parts = listOf(
-            ChatPart(
-                kind = ChatPartKind.IMAGE,
-                imagePath = message.imagePath,
-                imageWidth = 1,
-                imageHeight = 1,
-                emojiImage = true,
-                isSystemFace = true,
+    var facePlayToken by remember(message.id) { mutableIntStateOf(0) }
+    Box(
+        modifier = Modifier.clickable(
+            indication = null,
+            interactionSource = remember { MutableInteractionSource() },
+        ) { facePlayToken += 1 },
+    ) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        InlinePartsBubbleMaterial(
+            message = message,
+            container = container,
+            content = content,
+            position = position,
+            uriHandler = remember(context) { openLinkHandler(context) },
+            facePlayToken = facePlayToken,
+            parts = listOf(
+                ChatPart(
+                    kind = ChatPartKind.IMAGE,
+                    imagePath = message.imagePath,
+                    imageWidth = 1,
+                    imageHeight = 1,
+                    emojiImage = true,
+                    isSystemFace = true,
+                    faceServerId = message.faceServerId,
+                ),
             ),
-        ),
-    )
+        )
+    }
 }
 
 /** 超级表情：与混排完全一致的行内渲染（单独一个表情也同高）。 */
@@ -2112,26 +2128,35 @@ private fun SuperEmojiBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    InlinePartsBubbleMaterial(
-        message = message,
-        container = container,
-        content = content,
-        position = position,
-        uriHandler = remember(context) { openLinkHandler(context) },
-        parts = listOf(
-            ChatPart(
-                kind = ChatPartKind.IMAGE,
-                imageWidth = 1,
-                imageHeight = 1,
-                emojiImage = true,
-                isSuperEmoji = true,
-                superEmojiLottiePath = message.superEmojiLottiePath,
-                superEmojiImagePath = message.superEmojiImagePath,
-                faceDescription = message.content,
+    var facePlayToken by remember(message.id) { mutableIntStateOf(0) }
+    Box(
+        modifier = Modifier.clickable(
+            indication = null,
+            interactionSource = remember { MutableInteractionSource() },
+        ) { facePlayToken += 1 },
+    ) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        InlinePartsBubbleMaterial(
+            message = message,
+            container = container,
+            content = content,
+            position = position,
+            uriHandler = remember(context) { openLinkHandler(context) },
+            facePlayToken = facePlayToken,
+            parts = listOf(
+                ChatPart(
+                    kind = ChatPartKind.IMAGE,
+                    imageWidth = 1,
+                    imageHeight = 1,
+                    emojiImage = true,
+                    isSuperEmoji = true,
+                    superEmojiLottiePath = message.superEmojiLottiePath,
+                    superEmojiImagePath = message.superEmojiImagePath,
+                    faceDescription = message.content,
+                ),
             ),
-        ),
-    )
+        )
+    }
 }
 
 /** 通话记录气泡：语音/视频通话图标 + QQ 原生文案（如「通话时长 01:23」「对方已取消」）。 */

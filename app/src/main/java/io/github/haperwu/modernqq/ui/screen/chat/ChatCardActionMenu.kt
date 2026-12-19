@@ -218,13 +218,16 @@ private fun chatCardMenuEntries(
 ): List<ChatCardMenuEntry> {
     val pinned = chat.isPinned
     val unread = chat.unreadCount > 0
+    val pinEntry = ChatCardMenuEntry(
+        label = stringResource(if (pinned) R.string.chat_card_unpin else R.string.chat_card_pin),
+        icon = if (pinned) unpinIcon else pinIcon,
+        isDelete = false,
+        onClick = { onAction(if (pinned) ChatCardAction.Unpin else ChatCardAction.Pin) },
+    )
+    // 频道入口是本地伪会话：只提供置顶/取消置顶（标已读/删除对假会话无意义）。
+    if (chat.id == ChannelEntryChatId) return listOf(pinEntry)
     return listOf(
-        ChatCardMenuEntry(
-            label = stringResource(if (pinned) R.string.chat_card_unpin else R.string.chat_card_pin),
-            icon = if (pinned) unpinIcon else pinIcon,
-            isDelete = false,
-            onClick = { onAction(if (pinned) ChatCardAction.Unpin else ChatCardAction.Pin) },
-        ),
+        pinEntry,
         ChatCardMenuEntry(
             label = stringResource(if (unread) R.string.chat_card_mark_read else R.string.chat_card_mark_unread),
             icon = if (unread) markReadIcon else markUnreadIcon,

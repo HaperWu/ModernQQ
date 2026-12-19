@@ -48,6 +48,8 @@ fun ChatAvatar(
     avatarPath: String? = null,
     /** 没有真实头像时用内置图标代替首字渐变（"guild" = QQ频道，"associated" = 关联QQ账号）。 */
     avatarIcon: String? = null,
+    /** 是否在头像右下角画群聊图标（首页消息列表已按需求关闭）。 */
+    showGroupMarker: Boolean = true,
 ) {
     // 按显示尺寸解码：列表 40~48dp 只需 ~144px，避免小头像全按 256px 解码占内存/带宽。
     val avatarMaxDimension = (size.value * 3).toInt().coerceIn(96, 256)
@@ -123,7 +125,7 @@ fun ChatAvatar(
             }
         }
 
-        if (isGroup) {
+        if (isGroup && showGroupMarker) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

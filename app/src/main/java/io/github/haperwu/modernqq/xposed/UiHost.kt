@@ -201,6 +201,7 @@ internal object UiHost {
         // 第 3 步：把真实 QQ 数据接入 UI（会话列表 → 之后的消息/联系人/发送）。
         QqBridge.install()
         io.github.haperwu.modernqq.data.source.AppDataSources.nativeUiSource = QqNativeUiSource
+        io.github.haperwu.modernqq.data.source.AppDataSources.accountSource = QqAccountSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.chatSource = QqChatSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.messageSource = QqMessageSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.contactSource = QqContactSource()

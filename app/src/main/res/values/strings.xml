@@ -54,6 +54,12 @@
     <string name="contacts_guild">频道</string>
     <string name="contacts_guild_open_failed">未能打开频道页面</string>
 
+    <!-- ========== 频道页 ========== -->
+    <string name="profile_channels">频道</string>
+    <string name="channel_login_unavailable">频道登录态不可用</string>
+    <string name="channel_open_in_tim_browser">用 QQ 内置浏览器打开</string>
+    <string name="channel_retry">重试</string>
+
     <!-- ========== 我的页 ========== -->
     <string name="profile">我的</string>
     <string name="profile_signature">这个人很懒，什么都没有留下</string>

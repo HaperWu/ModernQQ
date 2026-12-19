@@ -179,6 +179,11 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object MyGuilds : Route
 
+    /** 频道页（内嵌官方频道 H5，复用 QQ 内置浏览器登录态）。 */
+    @Parcelize
+    @Serializable
+    data object Channels : Route
+
     @Parcelize
     @Serializable
     data object OfficialAccounts : Route

@@ -261,6 +261,7 @@ fun LauncherFloatingBottomBar(
     selectedPage: Int,
     onSelectPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onProfileLongPress: () -> Unit = {},
 ) {
     val tabs = BottomBarDestination.entries.mapIndexed { index, destination ->
         @Composable {
@@ -270,6 +271,11 @@ fun LauncherFloatingBottomBar(
                 contentDescription = stringResource(destination.label),
                 selected = index == selectedPage,
                 onClick = { onSelectPage(index) },
+                modifier = if (index == BottomBarDestination.Profile.ordinal) {
+                    Modifier.longPressTab(onProfileLongPress)
+                } else {
+                    Modifier
+                },
                 badgeCount = if (index == BottomBarDestination.Chat.ordinal) {
                     navigationBadge.unreadChatCount
                 } else {

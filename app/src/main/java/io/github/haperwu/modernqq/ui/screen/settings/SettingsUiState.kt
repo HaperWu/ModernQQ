@@ -26,6 +26,8 @@ data class SettingsUiState(
     val enableDoubleTapPlusOne: Boolean = false,
     /** 聊天页顶栏名称左侧显示头像。 */
     val showChatTopBarAvatar: Boolean = true,
+    /** 首页消息列表顶部显示「频道」入口卡片（默认关闭）。 */
+    val showChannelOnHome: Boolean = false,
     /** 是否显示顶栏（Miuix 页面通用）。 */
     val showTopAppBar: Boolean = true,
     /** 顶栏风格：0=Original（普通 TopAppBar），1=Glass（GlassTopAppBar）。 */
@@ -53,4 +55,5 @@ data class SettingsScreenActions(
     val onSetUiModeIndex: (Int) -> Unit,
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,
     val onSetShowChatTopBarAvatar: (Boolean) -> Unit,
+    val onSetShowChannelOnHome: (Boolean) -> Unit,
 )
