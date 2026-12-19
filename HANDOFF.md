@@ -8,6 +8,8 @@
   - QqBridge 渐进拆分设计文档（`392e71f`）：`docs/QqBridge渐进拆分.md`。
   - 修复：联系人页按用户要求撤销频道改动（恢复原样）；QQ>联系人>群聊 群聊行不显示头像。
 - 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 24s**；APK 4,855,301 B，sha256 `34ea97a13b24c63a3cb28d520df8077da638a4fe05740c49e0e2d98c95c5de1a`。
+- 提交与发布：`4f7fcf9 release: v1.0.0 (versionCode 26)`，tag `26-1.0.0`；`git ls-remote` 校验 main 与 tag 均指向 `4f7fcf9`。两仓库 release 均含 `ModernQQ-v1.0.0.apk`（4,855,301 B，sha256 `34ea97a13b24c63a3cb28d520df8077da638a4fe05740c49e0e2d98c95c5de1a`）：`HaperWu/ModernQQ`（`v1.0.0 (versionCode 26)`）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.0`）。
+- 装机 `7d047e79`：`adb install -r` Success；`dumpsys package` → `versionCode=26 versionName=1.0.0`；新 APK 路径 `/data/app/~~Gsi-xWJPjOjEgvZsKcn_BQ==/io.github.haperwu.modernqq-1XKHrNjCT0vX2V3ftsx7Jg==/base.apk`；`lspd_enable.py` 重新注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db → reboot；解锁冷启 QQ：`loadRecentChats: 8 conversations, avatars=7, c2cAvatars=5/6, groupAvatars=2/2`，会话列表截图正常，QQ 进程 `FATAL EXCEPTION` 0。
 
 ### 19:55 P2 收尾：超级表情点击播放动画 + QqBridge 渐进拆分设计文档（未提交）
 
