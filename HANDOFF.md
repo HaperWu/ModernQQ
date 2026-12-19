@@ -1,3 +1,9 @@
+### 12:25 v0.9.8 发布与装机记录
+
+- 提交：`e74de12 release: v0.9.8 (versionCode 24)`（已 rebase 到远端 main `d9ad243`），tag `24-0.9.8`；`git ls-remote` 校验 main 与 tag 均指向 `e74de12`。
+- 两仓库 release 均含 `ModernQQ-v0.9.8.apk`（4,712,373 B，sha256 `43b0eafc4a02edbf6b82b65f3c76dc5582027643a9c4763f62f15f12d5c468ea`）：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+- 装机（`7d047e79`）：`pm install -r` → Success；`dumpsys package` → `versionCode=24 versionName=0.9.8`；LSPosed 重新注册（APK 路径 `/data/app/~~5q9YjcBey1QEqAvuhjcPNw==/io.github.haperwu.modernqq-kcscxOR1ISV56YtVjd1sxw==/base.apk`，`wal checkpoint: ok`）→ 推回 db 删 wal/shm → reboot → 解锁 → 冷启 QQ；Compose UI 列表正常（截图 480x1072，8 个会话），`ModernQQ: loadRecentChats: 8 conversations …`，`FATAL EXCEPTION` 0。
+
 ### 12:21 发版 v0.9.8（versionCode 24）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 24` / `versionName = "0.9.8"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.8` / `versionCode=24`。
