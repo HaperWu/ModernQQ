@@ -1,7 +1,10 @@
 package io.github.haperwu.modernqq.ui.screen.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -18,15 +21,26 @@ import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -141,6 +155,47 @@ fun SettingPagerMaterial(
                             onCheckedChange = actions.onSetShowChannelOnHome,
                         )
                     },
+                    {
+                        SegmentedDropdownItem(
+                            icon = Icons.Filled.Notifications,
+                            title = stringResource(id = R.string.settings_notification_mode),
+                            summary = stringResource(id = R.string.settings_notification_mode_summary),
+                            items = listOf(
+                                stringResource(R.string.settings_notification_mode_modernqq),
+                                stringResource(R.string.settings_notification_mode_native),
+                            ),
+                            selectedIndex = uiState.notificationMode,
+                            onItemSelected = { index ->
+                                actions.onSetNotificationMode(index)
+                                if (index == 0) actions.onOpenNotificationOptions()
+                            },
+                        )
+                    },
+                    {
+                        if (uiState.notificationMode == 0) {
+                            SegmentedListItem(
+                                onClick = actions.onOpenNotificationOptions,
+                                headlineContent = {
+                                    Text(stringResource(id = R.string.settings_notification_options))
+                                },
+                                supportingContent = {
+                                    Text(stringResource(id = R.string.settings_notification_options_summary))
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = null,
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                    )
+                                },
+                            )
+                        }
+                    },
                 ),
             )
             Text(
@@ -156,4 +211,6 @@ fun SettingPagerMaterial(
             )
         }
     }
+
 }
+

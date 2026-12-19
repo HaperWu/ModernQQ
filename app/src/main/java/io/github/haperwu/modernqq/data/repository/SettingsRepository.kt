@@ -48,4 +48,16 @@ interface SettingsRepository {
     var pageScale: Float
     /** 隐藏桌面图标（独立 App 的 activity-alias 启停）。 */
     var hideDesktopIcon: Boolean
+    /** 通知方式：0=ModernQQ 接管通知（默认），1=QQ 原生通知。 */
+    var notificationMode: Int
+    /** ModernQQ 通知保留的历史消息条数（3/5/7/10，默认 5）。 */
+    var notificationHistoryLimit: Int
+    /** ModernQQ 通知是否带内联「回复」按钮/输入框。 */
+    var notificationQuickReply: Boolean
+    /** ModernQQ 通知是否显示为系统气泡（需系统允许气泡）。 */
+    var notificationBubbles: Boolean
+    /** 群聊通知中是否显示发送者 QQ 头像。 */
+    var notificationSenderAvatars: Boolean
+    /** 在通知里回复后清除收到的历史消息，只保留自己发送的消息。 */
+    var notificationClearHistory: Boolean
 }

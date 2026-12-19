@@ -22,6 +22,7 @@ internal object ReplyReceiver {
     internal const val ACTION_REPLY = "io.github.haperwu.modernqq.action.REPLY"
     internal const val INPUT_KEY = "m3tim_reply_input"
     internal const val EXTRA_CHAT_ID = "m3tim_reply_chat_id"
+    internal const val EXTRA_REVISION = "m3tim_reply_revision"
 
     private const val TAG = "ModernQQ"
 
@@ -51,7 +52,12 @@ internal object ReplyReceiver {
                 handle(context, intent)
             }
         }
-        val filter = IntentFilter(ACTION_REPLY)
+        // 通知 action 的 Intent 带 data=modernqq://reply/<chatKey>/<hash>；
+        // 动态 receiver 的 IntentFilter 必须声明同样的 scheme/authority 才能匹配到广播。
+        val filter = IntentFilter(ACTION_REPLY).apply {
+            addDataScheme("modernqq")
+            addDataAuthority("reply", null)
+        }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
                 app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -75,50 +81,68 @@ internal object ReplyReceiver {
         val results = RemoteInput.getResultsFromIntent(intent) ?: return
         val text = results.getCharSequence(INPUT_KEY)?.toString()?.trim().orEmpty()
         val chatId = intent.getStringExtra(EXTRA_CHAT_ID).orEmpty()
+        val revision = intent.getStringExtra(EXTRA_REVISION).orEmpty()
         if (text.isBlank() || chatId.isBlank()) {
             Log.w(TAG, "reply: empty text/chatId")
             return
         }
+        if (!QqBridge.replyRouteMatches(chatId, intent.data)) {
+            Log.w(TAG, "reply: rejected mismatched route chat=$chatId data=${intent.data}")
+            return
+        }
         Log.i(TAG, "reply: received chat=$chatId len=${text.length}")
         Thread({
-            // 后台进程可能没有 UI 初始化过，先补 install + 会话 Contact。
-            QqBridge.install()
-            val ready = QqBridge.prepareReplyChat(chatId)
-            val trimmed = text.trim()
-            val decoded = QqBridge.decodeQuickChoice(trimmed)
-            val clean = decoded?.first
-                ?: io.github.haperwu.modernqq.data.model.QqFaceEmoji.stripChoiceMarks(trimmed)
-            // 只有「编码标记残留但解不开」时才按 Unicode 反查表情；
-            // 用户自己写的纯 emoji 快捷回复必须原样发文本，不能被猜成 QQ 表情。
-            val brokenMark = decoded == null && clean != trimmed
-            Log.i(
-                TAG,
-                "reply: choice id=${decoded?.second ?: 0} brokenMark=$brokenMark " +
-                    "clean=${clean.take(20)}",
-            )
-            // 单个 [表情] 选择项：直接发 FaceElement，不要当普通文本发出去。
-            val singleFace = clean.length > 2 &&
-                clean.startsWith("[") &&
-                clean.endsWith("]") &&
-                !clean.substring(1, clean.length - 1).contains('[')
-            val uniqueFace = if (brokenMark) {
-                QqBridge.uniqueFaceNameForUnicode(clean)
-            } else {
-                null
-            }
-            val ok = ready && when {
-                decoded != null -> QqBridge.sendQuickFaceByServerId(chatId, decoded.second)
-                uniqueFace != null -> QqBridge.sendQuickFace(chatId, uniqueFace)
-                singleFace -> QqBridge.sendQuickFace(chatId, clean) ||
-                    QqBridge.sendTextMessage(
-                        chatId,
-                        QqBridge.quickFaceFallbackText(clean),
-                    )
-                else -> QqBridge.sendTextMessage(chatId, clean)
-            }
-            Log.i(TAG, "reply: send chat=$chatId ok=$ok")
-            if (ok) {
-                runCatching { QqBridge.onQuickReplySent(chatId, text) }
+            var sent = false
+            try {
+                // 后台进程可能没有 UI 初始化过，先补 install + 会话 Contact。
+                QqBridge.install()
+                val ready = QqBridge.prepareReplyChat(chatId)
+                val trimmed = text.trim()
+                val decoded = QqBridge.decodeQuickChoice(trimmed)
+                val clean = decoded?.first
+                    ?: io.github.haperwu.modernqq.data.model.QqFaceEmoji.stripChoiceMarks(trimmed)
+                // 只有「编码标记残留但解不开」时才按 Unicode 反查表情；
+                // 用户自己写的纯 emoji 快捷回复必须原样发文本，不能被猜成 QQ 表情。
+                val brokenMark = decoded == null && clean != trimmed
+                Log.i(
+                    TAG,
+                    "reply: choice id=${decoded?.second ?: 0} brokenMark=$brokenMark " +
+                        "clean=${clean.take(20)}",
+                )
+                // 单个 [表情] 选择项：直接发 FaceElement，不要当普通文本发出去。
+                val singleFace = clean.length > 2 &&
+                    clean.startsWith("[") &&
+                    clean.endsWith("]") &&
+                    !clean.substring(1, clean.length - 1).contains('[')
+                val uniqueFace = if (brokenMark) {
+                    QqBridge.uniqueFaceNameForUnicode(clean)
+                } else {
+                    null
+                }
+                val ok = ready && when {
+                    decoded != null -> QqBridge.sendQuickFaceByServerId(chatId, decoded.second)
+                    uniqueFace != null -> QqBridge.sendQuickFace(chatId, uniqueFace)
+                    singleFace -> QqBridge.sendQuickFace(chatId, clean) ||
+                        QqBridge.sendTextMessage(
+                            chatId,
+                            QqBridge.quickFaceFallbackText(clean),
+                        )
+                    else -> QqBridge.sendTextMessage(chatId, clean)
+                }
+                sent = ok
+                Log.i(TAG, "reply: send chat=$chatId ok=$ok")
+                if (ok) {
+                    runCatching { QqBridge.onQuickReplySent(chatId, text, revision) }
+                        .onFailure { Log.w(TAG, "reply: echo update failed: ${it.message}") }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "reply: failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}", t)
+            } finally {
+                // 发送失败/超时也要重建一次通知，否则系统内联回复会一直停在「发送中」。
+                if (!sent) {
+                    runCatching { QqBridge.refreshNotificationAfterReplyFailure(chatId) }
+                        .onFailure { Log.w(TAG, "reply: repost failed: ${it.message}") }
+                }
             }
         }, "m3tim-reply").apply { isDaemon = true }.start()
     }

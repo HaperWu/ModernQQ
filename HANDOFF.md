@@ -1,3 +1,106 @@
+### 00:45 发版 v1.0.1（versionCode 27）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 27` / `versionName = "1.0.1"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=1.0.1` / `versionCode=27`。
+- 包含内容（自 v1.0.0 起未提交改动）：
+  - shadereply QQ 通知进化增量迁移：群聊发送者头像（QQ 原生头像，失败回退会话头像）、通知历史从系统活跃通知恢复、回复回显去重、Shortcut 原地更新、快捷回复 Intent data 路由、revision 防错回复。
+  - 通知设置：`notification_mode`（ModernQQ 通知 / QQ 原生通知）、独立子页 `Route.NotificationOptions` + `NotificationOptionsScreen.kt`（历史条数 3/5/7/10、快捷回复、通知气泡、群聊发送者头像、回复后清除历史）；QqBridge 门控 `onNotificationModeChanged`/`onNotificationSettingsChanged` 与 `NativeNotifyHook` 开关。
+  - 修复：通知快捷回复发不出去/一直转圈（ReplyReceiver IntentFilter 补齐 data scheme+authority、失败刷新通知结束 spinner）；聊天页「回到底部」按钮滑动隐藏停滑 1s 再显示（`ChatAutoFollow.kt`）；移除通知快捷回复上方 emoji 候选条。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 19s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 14s；APK 4,880,861 B，sha256 `fd1323f8659ebca02b94ec54b61b6456714db3eb822ce807d377723c9aebe0de`。
+- 提交与发布：`release: v1.0.1 (versionCode 27)`，tag `27-1.0.1`；两仓库 release 均含 `ModernQQ-v1.0.1.apk`（4,880,861 B）：`HaperWu/ModernQQ`（`v1.0.1 (versionCode 27)`）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.1`）。
+
+### 00:40 通知设置子菜单改为独立子页面（未提交）
+
+- 用户要求：「改成打开子页面」（原 `AlertDialog`/`GlassDialog` 弹窗改为独立路由子页）。
+- 改动：
+  - `app/src/main/java/io/github/haperwu/modernqq/ui/navigation3/Routes.kt`：新增 `Route.NotificationOptions`（`data object`）。
+  - 新增 `app/src/main/java/io/github/haperwu/modernqq/ui/screen/settings/NotificationOptionsScreen.kt`：`NotificationOptionsScreen()` 入口 + `NotificationOptionsMaterial`（`ExpressiveScaffold` + `LargeFlexibleTopAppBar` 返回按钮 + `SegmentedColumn`：`FilterChip` 选 3/5/7/10 + 4 个 `SegmentedSwitchItem`）与 `NotificationOptionsMiuix`（`Scaffold` + `HyperTopAppBar` 返回 + `groupedCardItems`：`CardItem("historyLimit")` 内 `TextButton` 选条数 + 4 个 `SwitchPreference`）；底部说明复用 `settings_notification_options_summary`。
+  - `ModernQQRoot.kt`：注册 `entry<Route.NotificationOptions>(swipeDismiss = swipeDismiss) { NotificationOptionsScreen() }`。
+  - `SettingsUiState.kt`：`SettingsScreenActions` 新增 `onOpenNotificationOptions`；`SettingsScreen.kt`：`onOpenNotificationOptions = { navigator.push(Route.NotificationOptions) }`。
+  - `SettingsMaterial.kt` / `SettingsMiuix.kt`：删除 `showNotificationOptions` 状态、`NotificationOptionsDialogMaterial/Miuix` 与 `NotificationSwitchRowMaterial/Miuix`；「通知方式」下拉选 ModernQQ（index 0）时调 `actions.onOpenNotificationOptions()`；常驻「通知选项」入口行改为 `actions.onOpenNotificationOptions`。
+  - `strings_settings.xml`：删除已无引用的 `settings_notification_done`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 23s（删除字符串后复跑 1s）；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 20s；APK 4,880,861 B，sha256 `c429903f1d86f601f185ba2c735ac9063a7a435761cab833cf87836cc99a236c`。版本未 bump（1.0.0/26），未 commit/push。
+- 装机验证（`7d047e79`）：`adb install -r` Success（APK 路径 `/data/app/~~Jf3lngKJooPHdExKClK54A==/io.github.haperwu.modernqq-0hEn6xwBxQ1bNYK8TBcgzg==/base.apk`）；`exec-out su -c "cat …"` 拉 db+wal+shm → `lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、`su -c 'cp …; rm -f …-wal …-shm'` → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=26 versionName=1.0.0`；解锁冷启 QQ：`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/sp1c.png`。
+- 待用户点按验收：QQ → 我的 → 设置 →「通知方式」选「ModernQQ 通知」直接打开「通知选项」子页（带返回）；子页内 3/5/7/10 与四个开关生效；设置页「通知选项」入口进入同一子页；Material/Miuix 两套；返回键回设置页。
+
+### 00:30 「ModernQQ 通知」子菜单：通知设置选项（未提交）
+
+- 用户要求：设置「通知方式」选「ModernQQ 通知」时弹出子菜单，定义通知设置选项（用户：「是子菜单」「是设置选项」）。
+- 改动：
+  - `SettingsRepository.kt` / `SettingsRepositoryImpl.kt`：新增 `notification_history_limit`（3/5/7/10，默认 5）、`notification_quick_reply`（默认 true）、`notification_bubbles`（默认 true）、`notification_sender_avatars`（默认 true）、`notification_clear_history`（默认 false）；`NOTIFICATION_HISTORY_LIMITS`、`DEFAULT_NOTIFICATION_HISTORY_LIMIT`、`KEY_NOTIFICATION_*`。
+  - `SettingsUiState.kt` / `SettingsViewModel.kt` / `SettingsScreen.kt`：5 项状态 + 5 个 setter；任一变更后调 `QqBridge.onNotificationSettingsChanged()`。
+  - 两套设置 UI：`SettingsMaterial.kt`（`AlertDialog` + `FilterChip` + 4 个 `NotificationSwitchRowMaterial` + 完成按钮；通知方式下拉 index==0 时弹窗；ModernQQ 模式下新增常驻「通知选项」入口行 `Icons.Filled.Tune`）；`SettingsMiuix.kt`（`GlassDialog` + `GlassDialogButton(role=Primary/Normal)` + 4 个 `NotificationSwitchRowMiuix`；`listOfNotNull` 条件 `CardItem("notificationOptions")` + `ArrowPreference`）。
+  - `strings_settings.xml`：`settings_notification_options(_summary)`、`settings_notification_history_limit(_summary)`、`settings_notification_quick_reply(_summary)`、`settings_notification_bubbles(_summary)`、`settings_notification_sender_avatars(_summary)`、`settings_notification_clear_history(_summary)`、`settings_notification_done`。
+  - `QqBridge.kt`：`readNotificationSettingInt/Bool`（HostSettingsPrefs → `modernqq_host.xml` 正则 → remote prefs 三级读取）、`notificationHistoryLimit()`、`isNotificationQuickReplyEnabled()`、`isNotificationBubblesEnabled()`、`isNotificationSenderAvatarsEnabled()`、`isNotificationClearHistoryEnabled()`、`onNotificationSettingsChanged()`（`repostActiveNotifications(force = true)`）。门控：`restoreNotifyLines` 与 `appendNotifyLine` 用历史条数；`onQuickReplySent` 清历史时只留 `isMe` 并 `mergeNotifyLines`；`buildMessagingStyle` 群聊 `loadSenderFaceIcon` 受头像开关门控；`maybePostMessageNotification` 气泡与回复动作、`postMiPushNotification` 回复动作受开关门控。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 22s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 22s；APK 4,883,061 B，sha256 `82c3c6701a080002fac63405bf7e447ba7e85f8b0ac3875b068a5e1a3bd99dbb`。版本未 bump（1.0.0/26），未 commit/push。
+- 装机验证（`7d047e79`）：`adb install -r` Success（APK 路径 `/data/app/~~92AA5kO_6yVpyuPO_p_aMA==/io.github.haperwu.modernqq-O_D2jRVz34mqgIrXCl-0xw==/base.apk`）；`exec-out su -c "cat …"` 拉 db+wal+shm → `lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、`su -c 'cp …; rm -f …-wal …-shm'` → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=26 versionName=1.0.0`；解锁冷启 QQ：`loadRecentChats: 8 conversations …`、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/so1c.png`。
+- 待用户点按验收：QQ「我的 → 设置」→「通知方式」选「ModernQQ 通知」弹出设置选项子菜单；历史条数 3/5/7/10、快捷回复、气泡、群聊发送者头像、回复后清历史开关生效；关闭快捷回复后通知无「回复」动作；关闭气泡后不再浮动气泡；关闭清历史时回复保留收到历史；Material/Miuix 两套；切「QQ 原生通知」后这些入口隐藏。
+
+### 23:50 设置新增「通知方式」：ModernQQ 通知 / QQ 原生通知（未提交）
+
+- 用户要求：「通知接管 通知方式应支持在设置中选择」。
+- 新增设置 `notification_mode`（`SettingsRepositoryImpl.KEY_NOTIFICATION_MODE = "notification_mode"`，Int：0 = ModernQQ 通知/接管，默认；1 = QQ 原生通知）。
+- 改动：
+  - `app/src/main/res/values/strings_settings.xml`：`settings_notification_mode` / `_summary` / `_modernqq` / `_native` 四条。
+  - `app/src/main/java/io/github/haperwu/modernqq/data/repository/SettingsRepository.kt`：`var notificationMode: Int`；`SettingsRepositoryImpl.kt` 实现（`getInt(..., 0).coerceIn(0, 1)` / `putInt(..., value.coerceIn(0, 1))`）。
+  - `SettingsUiState.kt`：`SettingsUiState.notificationMode = 0`、`SettingsScreenActions.onSetNotificationMode: (Int) -> Unit`；`SettingsViewModel.kt`：`refresh()` 映射 + `setNotificationMode(mode)`（写 repo → 更新 state → `runCatching { QqBridge.onNotificationModeChanged() }`）；`SettingsScreen.kt` 透传。
+  - 两套设置 UI 同步：`SettingsMaterial.kt` 用 `SegmentedDropdownItem`（`Icons.Filled.Notifications`），`SettingsMiuix.kt` 用 `MiuixDropdownPreference`，位置都在「首页显示频道」之后。
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：`NOTIFICATION_MODE_KEY`、`isNotificationTakeoverEnabled()`、`readNotificationModeSetting()`（① `AppEnvironment.context.getSharedPreferences("settings")` 主进程 HostSettingsPrefs → ② 直接解析 `dataDir/shared_prefs/modernqq_host.xml` 里的 `<int name="notification_mode" …/>`（:MSF 等无 AppEnvironment 进程）→ ③ `ModernQQModule.instance.getRemotePreferences("settings")` → 默认 0）、`onNotificationModeChanged()`（切原生：取消模块通知并清空 `lastNotifyRecord/notifyLines/notifyCurrentRevisions/notifyAggByChat/notifiedMsgIds`；切回接管：`repostActiveNotifications(force = true)`）。
+  - 门控：`shouldSuppressNativeChatNotify()`、`shouldHoldNativeChatNotify()` 加 `isNotificationTakeoverEnabled()`；`repostActiveNotifications`、`cleanupNativeChatNotifications`、`onNativeChatNotification`、`enqueueMessageNotification`、`maybePostMessageNotification` 开头 `if (!isNotificationTakeoverEnabled()) return`；`postMiPushNotification` 返回 false；`buildStandbyNotification` 返回 null。`NativeNotifyHook.kt` 的 standby 匹配加 `if (QqBridge.isNotificationTakeoverEnabled())`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 27s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 24s；APK 4,861,733 B，sha256 `2e8db0be7ac33e6ed48b8d2bf0b1c24ed2691516a79d8072f1ff71c3e1b85be2`。版本未 bump（1.0.0/26），未 commit/push。
+- 装机验证（`7d047e79`）：`adb install -r` Success（新 APK 路径 `/data/app/~~rJB1E7ApIhMV05T9Ojyr-Q==/io.github.haperwu.modernqq-pc7PhI-H26vKj_UtZzURoA==/base.apk`）；`adb exec-out su -c "cat …"` 拉 db+wal+shm → `lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、`su -c 'cp …; rm -f …-wal …-shm'` → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=26 versionName=1.0.0`；解锁冷启 QQ，焦点 `SplashActivity`，`FATAL_QQ=0`；截图 `/tmp/nm1c.png` 会话列表正常。
+- 待用户点按验收：QQ「我的 → 设置」显示「通知方式」下拉；选「QQ 原生通知」后现有模块通知被清掉、新消息由 QQ 原生通知显示；选回「ModernQQ 通知」恢复接管。
+
+### 23:31 修复通知快捷回复发不出去、一直转圈（未提交）
+
+- 用户反馈：「回复发不出去 一直在转圈」。截屏显示锁屏通知内联回复框已填「ok」并停在发送中 spinner。
+- 根因：本次 shadereply 迁移给回复广播 `Intent` 加了 `data = modernqq://reply/<conversationKey>/<chatIdHash>`，而 `ReplyReceiver.register` 动态注册的 `IntentFilter(ACTION_REPLY)` 没有声明 data scheme/authority，广播匹配不到接收器，`handle()` 从未执行 → 既不发送也不更新通知，系统内联回复一直转圈。
+- 改动：
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/ReplyReceiver.kt`：`register` 的 filter 补 `addDataScheme("modernqq"); addDataAuthority("reply", null)`；`m3tim-reply` 线程体整段 `try/catch/finally`（异常 `Log.e`），以 `sent` 记录发送结果；成功后才 `onQuickReplySent`（`.onFailure` 打日志）；`finally` 中 `!sent` 时调 `QqBridge.refreshNotificationAfterReplyFailure(chatId)`。
+  - `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：新增 `internal fun refreshNotificationAfterReplyFailure(chatId)`，取 `lastNotifyRecord[chatId]` 经 `notifyExecutor` 调 `maybePostMessageNotification(chatId, record)`（失败 `Log.w` 不抛出），让发送失败/超时/异常时系统结束 spinner、可重试。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 37s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 25s；APK 4,859,417 B，sha256 `c22e7bf5490a575edf7019a28a476b6f9703ab8bf7aca5dc52c3732fcdd17133`。版本未 bump（1.0.0/26），未 commit/push。
+- 装机验证（`7d047e79`）：`adb install -r` Success（APK 路径 `/data/app/~~Eb1RlqcuL8C-2OiV2WOcCg==/io.github.haperwu.modernqq-0jV49IvLi784V2AjamFpoA==/base.apk`）；脚本内 db 拉取因 su 引号失效失败，改 `adb exec-out su -c "cat …"` 拉取 db+wal+shm → `lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、`su -c 'cp …; rm -f …-wal …-shm'` → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=26 versionName=1.0.0`；冷启 QQ 日志：`onPackageReady entry pkg=com.tencent.mobileqq first=true`、`reply: receiver registered`、`FATAL_QQ=0`；截图 `/tmp/rf1c.png` 会话列表正常。
+- 待用户点按验收：锁屏/通知栏点「回复」或「浮窗回复」输入文字发送（QQ 发得出去且 spinner 结束、通知更新）；发送失败或超时（如断网）时 spinner 结束可重试，不出现未捕获异常。
+
+### 22:02 通知快捷回复去掉 emoji 候选条（未提交）
+
+- 用户要求：把快捷回复上面的 emoji 删掉（群聊通知「浮窗回复 / 回复」按钮上方那一排小黄脸候选）。
+- 改动：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 的 `replyAction`：移除 `quickReplyTexts()` / `quickReplyFaces()` 构造 `choices` 的整段逻辑以及 `RemoteInput.Builder(...).setChoices(...)`，RemoteInput 只保留 `setLabel("回复")`；`ReplyReceiver` 仍按文本结果发送。原有的快捷回复候选收集（`rememberQuickReplyFace`）与 prefs 未动。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 12s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 15s；APK 4,858,965 B，sha256 `fed005e5c210868e109ec47ecc93ff77fe3d269b0dc496dc3c35049665eb0c70`。版本未 bump（1.0.0/26），未 commit/push。
+- 装机验证（`7d047e79`）：`adb install -r` Success；重注册 LSPosed（db 拉取需 `su -c chmod 644 /data/local/tmp/modules_config.db*` 后 `adb pull`）→ 推回 db、删 wal/shm → reboot；`dumpsys package` → `versionCode=26 versionName=1.0.0`；解锁冷启 QQ：`compose lifecycle -> RESUMED`、`msfWake: cancel chain (app foreground)`、`FATAL_QQ=0`；截图 `/tmp/noc2.png` 会话列表正常。
+- 说明：单聊通知「通知栏上没有回复按钮」问题仍未修复（证据：QQ 单聊通知 id=1882839504 确有 1 个 action「回复」+ MessagingStyle 3 条 + isGroupConversation=false + shortcut valid；用户展开后看得到与否仍待确认，ColorOS 展开 53s 仍反馈无按钮，待继续排查）。
+
+### 21:50 聊天页「回到底部」按钮：滑动时隐藏、停滑 1s 后再出现（未提交）
+
+- 用户要求：滑动时不显示回到底部的按钮，停止滑动 1 秒后再出现。
+- 改动：`app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatAutoFollow.kt`
+  - `ChatAutoFollowState` 新增 `scrollInProgress`、`scrollIdle` 两个私有参数；`bottomButtonVisible = !nearBottom && !suppressBottomButton && !scrollInProgress && scrollIdle`。
+  - `rememberChatAutoFollow` 新增 `snapshotFlow { listState.isScrollInProgress }` 收集到 `scrollInProgress`；`LaunchedEffect(scrollInProgress)`：滑动中置 `scrollIdle=false`，停止后 `delay(1_000)` 再置 `true`。
+  - 两套 UI（`ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`）共用该状态机，无需分别改；顶部 `@我` 箭头不受影响。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 6s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 10s；APK 4,857,309 B，sha256 `0af9e77995e3f5d8f8fe391d0ffb95c050d6c0bea91e95bdaca31d7905fcaf85`。版本未 bump（1.0.0/26），未 commit/push。
+- 装机验证（`7d047e79`）：`adb install -r` Success；新 APK 路径 `/data/app/~~3u3exS6ESKe_ZrwlAGupaA==/io.github.haperwu.modernqq-RNrbMIMPVSEd03pJ_4ceyQ==/base.apk`；LSPosed 重注册 + 重启；`dumpsys package` → `versionCode=26 versionName=1.0.0`；解锁冷启 QQ：`loadRecentChats: 8 conversations …`、`notify: post …` 正常、`FATAL_QQ=0`；截图 `/tmp/sb2.png` 会话列表正常。
+
+### 21:10 增量迁移 shadereply QQ 通知进化（未提交）
+
+参考：`https://github.com/Xinhuaaa/shadereply` commit `b5f9796c08ed4a01d80a0fbbbca465f3f8ab59fa` 的 `src/main/kotlin/io/shadereply/QQNotifications.kt`（已落 `/tmp/QQNotifications.kt` 对照）。仅迁 QQ 通知进化，不迁 SystemUI 手势/动画/模糊；ModernQQ 已有 MessagingStyle / 快捷回复 RemoteInput / 常用语 / 小黄脸 / largeIcon / ensureNotifyChannel / ShortcutId / 5 条历史 / msgId 去重不重复做。
+
+- **a 群聊发送者头像**：`QqBridge.kt` 新增 `loadSenderFaceIcon(uin)`（反射 `mqq.app.MobileQQ.sMobileQQ.peekAppRuntime()` → `QQAppInterface.getFaceBitmap(String, boolean)` → `Icon.createWithBitmap`，失败 `Log.w(TAG, "notify: sender face icon failed uin=…")` 返回 null）；`buildMessagingStyle` 非 me 行：群聊 `loadSenderFaceIcon(line.senderUin) ?: personIcon(chatId, line)`，私聊 `personIcon(chatId, line) ?: loadSenderFaceIcon(line.senderUin)`；me 行 person key 改为 `"me"`。
+- **b 回复回显去重**：新增 `normalizeNotifyLine` / `notifySameBubble`（空白归一 + QQ 首行截断比较）/ `mergeNotifyLines`；`appendNotifyLine` 改为从 `restoreNotifyLines(chatId)` 恢复历史后，按 msgId 更新或按 ECHO_WINDOW 600s 回显规则合并（对方 keyed 的己方回显丢弃、己方重复回显保留本地）；`isNotifyEcho` 在 `maybePostMessageNotification` 中对 120s 内、正文等同于刚发文字的己方回显预览 `Log.i(TAG, "notify: skip echo chat=…")` 后 return。
+- **c 历史恢复**：新增 `restoreNotifyLines(chatId)`，从 `NotificationManager.activeNotifications` 按 `EXTRA_CONVERSATION`（`notifyConversationKey`=SHA-256 前 16 字节）取最新通知，读取 `Notification.EXTRA_MESSAGES` 的 Bundle（text/time/sender_person/extras），恢复 `senderUid/senderUin/isMe/imagePath/msgId`，取最后 5 条；通知构建后在 extras 写 `CONVERSATION` + `REVISION`；`notifyLines` 首次访问用恢复结果初始化。消息 Bundle 写入 `senderUid/senderUin/isMe/msgId/imagePath`。
+- **d Shortcut 原地更新**：`ensureConversationUi` 改用平台 `ShortcutManager`：SplashActivity `getAliasIntent(context)`（反射失败退回 `Intent(context, SplashActivity)`）+ `key_peerId/key_peerUin/key_chat_type/entrance=6/key_notification_click_action=true/key_chat_name` + `EXTRA_CHAT_ID`；按 existing 的 `isEnabled/shortLabel/extras iconVersion` 判断过期：`updateShortcuts(listOf(info))` 或 `pushDynamicShortcut(info)`，不再每次重建；长按入口/长标签/图标版本/Person（SDK≥29）保留。
+- **e click intent 处理**：shortcut chat intent 经 `BaseAIOUtils.g(Intent, IntArray(0))` 反射准备（失败 `Log.w(TAG, "notify: shortcut intent prepare failed …")` 用原 intent）并设 `action = com.tencent.mobileqq.action.MAINACTIVITY`。
+- **f revision 路由防错回复**：新增 `notifyCurrentRevisions`（200 清空）与 `replyAction(context, chatId, revision)` 的 `data = notifyReplyUri(chatId)`（`modernqq://reply/<conversationKey>/<chatIdHash>`）与 `EXTRA_REVISION`；`ReplyReceiver.EXTRA_REVISION` 透传 `onQuickReplySent(chatId, text, revision)`；`replyRouteMatches` 校验 intent.data；`onQuickReplySent` 在 `notifyCurrentRevisions[chatId]` 存在且不等于 revision 时 `Log.i(TAG, "notify: quick reply superseded chat=…")` 跳过重发；`maybePostMessageNotification` 的 revision 由 override 或 UUID 生成并随通知 extras 记录；`postMiPushNotification` 同样写入 revision + 记录 current。
+- **构建**：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 15s；APK 4,859,509 B，sha256 `9b5327ee2453a4257f6ddf5faa4577fb4d890a67d79ea2caa289757dafa1c325`。版本未 bump（1.0.0/26），未 commit/push。
+- 改动文件：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`（+422/-42）、`app/src/main/java/io/github/haperwu/modernqq/xposed/ReplyReceiver.kt`（+8/-2）。
+- **装机与取证**（`7d047e79`，未 commit）：
+  - `adb install -r` Success；新 APK 路径 `/data/app/~~z59S2L_mvfivBjzeuUOANA==/io.github.haperwu.modernqq-VjfyasCQ02BBxD8A1UrAIA==/base.apk`；`dumpsys package` → `versionCode=26 versionName=1.0.0`。
+  - `tools/install_and_enable.sh` 因 `su cp` 到 `/data/local/tmp` 后文件属主 root 600、`adb pull` Permission denied 而非 0 字节；手动 `su -c 'cp … && chmod 644 …'` 拉取 db(+wal+shm) → `lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、`rm -f` 设备 -wal/-shm → `reboot` → `sys.boot_completed=1`。
+  - 解锁后 `am force-stop com.tencent.mobileqq` → `am start SplashActivity`：`loadRecentChats: 8 conversations, avatars=7, c2cAvatars=5/6, groupAvatars=2/2`，`FATAL_QQ=0`。
+  - 21:12/21:16 收到真实群消息后的模块日志：`notify: post chat=tim_2_961114239 title=PenOSCrack 交流群 … channel=m3tim_messages`；`held native handled by module` 正常。无 `sender face icon failed` / `shortcut intent prepare failed` 日志。
+  - `dumpsys notification --noredact`：QQ 通知（id=-482623420）extras 含 `modernqq.notify.conversation=modernqq.c5b8745cc6b8008bb3a88aa23ecb4850`、`modernqq.notify.revision=<uuid>`；`Notification.EXTRA_MESSAGES` 5 条 Bundle 均含 `sender_person` 与 `modernqq.notify.{is_me,sender_uid,sender_uin,msg_id}`；通知 `shortcut=m3tim_chat_-482623420 found valid? true`。
+  - `dumpsys shortcut`：`m3tim_chat_-482623420` 为动态长按快捷方式，activity=`com.tencent.mobileqq/.activity.SplashActivity`，label=`PenOSCrack 交流群`，extras `modernqq.shortcut.icon_version=3`，persons 有 Person，intents 为 `act=com.tencent.mobileqq.action.MAINACTIVITY … /PersistableBundle[{open_chatfragment=true, entrance=6, key_notification_click_action=true, m3tim_chat_id=tim_2_961114239, key_peerUin=961114239, key_peerId=961114239, key_chat_name=PenOSCrack 交流群, key_chat_type=2}]`，bitmapPath 存在（30251 B）。
+  - `cmd statusbar expand-notifications` + `uiautomator dump /sdcard/ui.xml`：通知文本含 `PenOSCrack 交流群`、`[X5]INFC`、`在官网下载`、`浮窗回复`、`回复`；screencap `/tmp/sr4.png` 显示 5 条 MessagingStyle 群消息、每条带不同发送者 QQ 头像（[x7p]、[X5]INFC、LumeY 等）+ 表情快捷回复按钮（未模拟点击）。
+  - 未做：快捷回复回显去重 / 旧 revision 拒绝 / shortcut 原位更新的用户点按验收（需要用户从通知栏点「回复」实测）。
+
 ### 20:20 Material3TIM 迁移项目结束
 
 - 按用户要求结束 Material3TIM v0.3.0 → ModernQQ 迁移项目，不再继续后续验收与迭代。

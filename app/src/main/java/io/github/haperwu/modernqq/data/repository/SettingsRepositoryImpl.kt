@@ -11,6 +11,20 @@ private const val SETTINGS_PREFS = "settings"
 
 /** 首页「频道」入口卡片显示开关（设置页与 ChatViewModel 共享）。 */
 const val KEY_SHOW_CHANNEL_ON_HOME = "show_channel_on_home"
+/** 通知方式：0=ModernQQ 接管通知（默认），1=QQ 原生通知（设置页与 QqBridge 共享）。 */
+const val KEY_NOTIFICATION_MODE = "notification_mode"
+/** ModernQQ 通知历史消息条数（可选 3/5/7/10，默认 5）。 */
+const val KEY_NOTIFICATION_HISTORY_LIMIT = "notification_history_limit"
+/** ModernQQ 通知是否带内联「回复」按钮/输入框（默认开）。 */
+const val KEY_NOTIFICATION_QUICK_REPLY = "notification_quick_reply"
+/** ModernQQ 通知是否显示为系统气泡（默认开，仍受系统气泡偏好约束）。 */
+const val KEY_NOTIFICATION_BUBBLES = "notification_bubbles"
+/** 群聊通知显示发送者 QQ 头像（默认开）。 */
+const val KEY_NOTIFICATION_SENDER_AVATARS = "notification_sender_avatars"
+/** 通知内回复后清除收到的历史消息（默认关）。 */
+const val KEY_NOTIFICATION_CLEAR_HISTORY = "notification_clear_history"
+val NOTIFICATION_HISTORY_LIMITS = intArrayOf(3, 5, 7, 10)
+const val DEFAULT_NOTIFICATION_HISTORY_LIMIT = 5
 
 class SettingsRepositoryImpl : SettingsRepository {
 
@@ -130,6 +144,37 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var hideDesktopIcon: Boolean
         get() = prefs.getBoolean("hide_desktop_icon", false)
         set(value) = prefs.edit { putBoolean("hide_desktop_icon", value) }
+
+    override var notificationMode: Int
+        get() = prefs.getInt(KEY_NOTIFICATION_MODE, 0).coerceIn(0, 1)
+        set(value) = prefs.edit { putInt(KEY_NOTIFICATION_MODE, value.coerceIn(0, 1)) }
+
+    override var notificationHistoryLimit: Int
+        get() = prefs.getInt(KEY_NOTIFICATION_HISTORY_LIMIT, DEFAULT_NOTIFICATION_HISTORY_LIMIT).let {
+            if (it in NOTIFICATION_HISTORY_LIMITS) it else DEFAULT_NOTIFICATION_HISTORY_LIMIT
+        }
+        set(value) = prefs.edit {
+            putInt(
+                KEY_NOTIFICATION_HISTORY_LIMIT,
+                if (value in NOTIFICATION_HISTORY_LIMITS) value else DEFAULT_NOTIFICATION_HISTORY_LIMIT,
+            )
+        }
+
+    override var notificationQuickReply: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATION_QUICK_REPLY, true)
+        set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_QUICK_REPLY, value) }
+
+    override var notificationBubbles: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATION_BUBBLES, true)
+        set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_BUBBLES, value) }
+
+    override var notificationSenderAvatars: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATION_SENDER_AVATARS, true)
+        set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_SENDER_AVATARS, value) }
+
+    override var notificationClearHistory: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATION_CLEAR_HISTORY, false)
+        set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_CLEAR_HISTORY, value) }
 }
 
 /** 监听 UI 相关设置项的变化。 */

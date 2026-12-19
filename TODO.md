@@ -1,3 +1,70 @@
+## 发版 v1.0.1（2026-12-20 00:45）
+
+- [x] 版本号 1.0.1 / 27（app/build.gradle.kts、module.prop）
+- [x] compileDebugKotlin BUILD SUCCESSFUL in 19s；assembleRelease BUILD SUCCESSFUL in 1m 14s（APK 4,880,861 B，sha256 `fd1323f8659ebca02b94ec54b61b6456714db3eb822ce807d377723c9aebe0de`）
+- [x] release commit + tag `27-1.0.1` + 两仓库 GitHub release（`ModernQQ-v1.0.1.apk`）
+- [ ] 装机验证 `7d047e79` + HANDOFF 装机记录 + docs commit push
+
+## 通知设置子菜单改独立子页面（2026-12-20 00:40；未提交）
+
+- [x] 新增 `Route.NotificationOptions` + `NotificationOptionsScreen.kt`（Material `ExpressiveScaffold`/`SegmentedColumn`/`FilterChip`/`SegmentedSwitchItem`；Miuix `Scaffold`/`groupedCardItems`/`TextButton`/`SwitchPreference`），`ModernQQRoot` 注册路由
+- [x] `SettingsScreenActions` 新增 `onOpenNotificationOptions`；两套设置页删除弹窗（`NotificationOptionsDialog*`/`NotificationSwitchRow*`），通知方式选 ModernQQ 与常驻「通知选项」入口都 push 子页
+- [x] 删除无引用的 `settings_notification_done`
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 23s；assembleRelease BUILD SUCCESSFUL in 1m 20s（APK 4,880,861 B，sha256 `c429903f1d86f601f185ba2c735ac9063a7a435761cab833cf87836cc99a236c`）
+- [x] 装机验证 `7d047e79`：`versionCode=26`/`1.0.0`，LSPosed 重注册 + 重启，冷启 QQ 正常，`FATAL_QQ=0`
+- [ ] 待用户点按验收：选「ModernQQ 通知」打开子页；子页 5 项设置生效；两套 UI；返回键回设置页
+
+## 「ModernQQ 通知」子菜单设置选项（2026-12-20 00:30；未提交）
+
+- [x] 5 项通知设置：`notification_history_limit`（3/5/7/10，默认 5）、`notification_quick_reply`(true)、`notification_bubbles`(true)、`notification_sender_avatars`(true)、`notification_clear_history`(false)；repo/impl/UiState/ViewModel/Screen/strings
+- [x] 两套 UI 子菜单：Material `AlertDialog`+`FilterChip`+Switch；Miuix `GlassDialog`+`GlassDialogButton`+Switch；通知方式下拉选「ModernQQ 通知」时弹窗；ModernQQ 模式下常驻「通知选项」入口
+- [x] QqBridge 门控：历史条数（restore/append/onQuickReplySent）、快捷回复动作（maybePost/postMiPush）、气泡（maybePost）、群聊发送者头像（buildMessagingStyle）、清历史（onQuickReplySent）；`onNotificationSettingsChanged()` 重建通知
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 22s；assembleRelease BUILD SUCCESSFUL in 1m 22s（APK 4,883,061 B，sha256 `82c3c6701a080002fac63405bf7e447ba7e85f8b0ac3875b068a5e1a3bd99dbb`）
+- [x] 装机验证 `7d047e79`：`versionCode=26`/`1.0.0`，LSPosed 重注册 + 重启，冷启 QQ 正常，`FATAL_QQ=0`
+- [ ] 待用户点按验收：选择「ModernQQ 通知」弹出子菜单；各项开关/条数生效；Material/Miuix 两套；切「QQ 原生通知」后入口隐藏
+
+## 设置新增「通知方式」（2026-12-19 23:50；未提交）
+
+- [x] 设置页新增 `notification_mode`（0=ModernQQ 通知/接管，默认；1=QQ 原生通知）：两套 UI（Material `SegmentedDropdownItem` + Miuix `MiuixDropdownPreference`）、SettingsRepository/UiState/ViewModel/Screen、strings
+- [x] QqBridge 门控：`shouldSuppressNativeChatNotify`/`shouldHoldNativeChatNotify`、`repostActiveNotifications`/`cleanupNativeChatNotifications`/`onNativeChatNotification`/`enqueueMessageNotification`/`maybePostMessageNotification`/`postMiPushNotification`/`buildStandbyNotification` 按 `isNotificationTakeoverEnabled()` 分流；`readNotificationModeSetting()` 兼容 :MSF 无 AppEnvironment；`onNotificationModeChanged()` 切换时清理或重发
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 27s；assembleRelease BUILD SUCCESSFUL in 1m 24s（APK 4,861,733 B，sha256 `2e8db0be7ac33e6ed48b8d2bf0b1c24ed2691516a79d8072f1ff71c3e1b85be2`）
+- [x] 装机验证 `7d047e79`：`versionCode=26`/`1.0.0`，LSPosed 重注册 + 重启，冷启 QQ 正常，`FATAL_QQ=0`
+- [ ] 待用户点按验收：设置页显示「通知方式」；切到 QQ 原生通知后新消息走原生通知、模块通知消失；切回 ModernQQ 通知恢复接管
+
+## 通知快捷回复发送失败/一直转圈修复（2026-12-19 23:31；未提交）
+
+- [x] 修复 `ReplyReceiver` 动态 IntentFilter 缺 data scheme/authority 导致 `modernqq://reply/...` 广播无人接收（`addDataScheme("modernqq"); addDataAuthority("reply", null)`）；线程体 try/catch/finally 失败时 `QqBridge.refreshNotificationAfterReplyFailure` 重建通知结束 spinner
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 37s；assembleRelease BUILD SUCCESSFUL in 1m 25s（APK 4,859,417 B，sha256 `c22e7bf5490a575edf7019a28a476b6f9703ab8bf7aca5dc52c3732fcdd17133`）
+- [x] 装机验证 `7d047e79`：`versionCode=26`/`1.0.0`，LSPosed 重注册 + 重启，日志 `reply: receiver registered`、`FATAL_QQ=0`
+- [ ] 待用户点按验收：通知「回复/浮窗回复」能发出、spinner 结束；失败时结束 spinner 并可重试；无崩溃
+
+## 通知快捷回复 emoji 候选条（2026-12-19 22:02；未提交）
+
+- [x] 删除通知 RemoteInput 的快捷回复 emoji/choices（`QqBridge.replyAction` 移除 `quickReplyTexts()`/`quickReplyFaces()` choices 构造与 `setChoices`；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0）
+- [x] 装机验证 `7d047e79`：`versionCode=26`、重注册 LSPosed、重启冷启 QQ、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`
+- [ ] 待用户点按验收：群聊通知的「浮窗回复 / 回复」按钮上方不再出现 emoji 候选条；点「回复」仍可输入文字发送
+- [ ] 单聊通知栏回复按钮问题：QQ 单聊通知 record（id=1882839504）已含 `actions=[回复]`、MessagingStyle 3 条、`isGroupConversation=false`、`shortcut=m3tim_chat_1882839504 found valid? true`；用户反馈展开后仍无回复按钮（airtimeExpandedMs=53839），待定位 ColorOS 会话通知模板原因
+
+## 聊天页回到底部按钮交互（2026-12-19 21:50；未提交）
+
+- [x] 滑动时隐藏「回到底部」按钮，停止滑动 1 秒后再出现（`ChatAutoFollow.kt` 新增 `scrollInProgress`/`scrollIdle`；M3E/Miuix 共用；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0）
+- [x] 装机验证 `7d047e79`：`versionCode=26`、LSPosed 重注册、重启冷启 QQ、`loadRecentChats`/`notify: post` 正常、`FATAL_QQ=0`
+- [ ] 待用户点按验收：聊天页向上滑动中按钮隐藏；停止滑动约 1 秒后按钮出现（仍距底超过两气泡时）；滑回底部后按钮不出现
+
+## shadereply QQ 通知进化增量迁移（2026-12-19 21:10；未提交，待装机验收）
+
+> 参考：`Xinhuaaa/shadereply` @ `b5f9796c08ed4a01d80a0fbbbca465f3f8ab59fa` `QQNotifications.kt`。只迁 QQ 通知进化；不改 SystemUI/手势/动画/模糊；已有能力不重复实现。
+
+- [x] a 群聊发送者头像：`QqBridge.loadSenderFaceIcon`（`MobileQQ.sMobileQQ.peekAppRuntime()` → `QQAppInterface.getFaceBitmap(uin,true)`），接入 `buildMessagingStyle` 群聊/私聊 Person icon 兜底
+- [x] b 回复回显去重：`appendNotifyLine` 用 `restoreNotifyLines` + `normalizeNotifyLine`/`notifySameBubble`/`mergeNotifyLines`；`maybePostMessageNotification` 的 `isNotifyEcho` 120s 守卫 + `notify: skip echo`
+- [x] c 历史恢复：`restoreNotifyLines` 从 activeNotifications 的 CONVERSATION extra + EXTRA_MESSAGES 恢复最多 5 条；通知 extras 写 CONVERSATION/REVISION
+- [x] d Shortcut 原地更新：平台 `ShortcutManager`，`getAliasIntent` + QQ extras + `BaseAIOUtils.g`，stale 时 `updateShortcuts`/`pushDynamicShortcut`，保留 shortcut 设置
+- [x] e click intent 处理：shortcut intent 走 `BaseAIOUtils.g(Intent, IntArray(0))` 后设 MAINACTIVITY action
+- [x] f revision 路由防错回复：reply Intent data `modernqq://reply/...` + `EXTRA_REVISION`；`notifyCurrentRevisions`；`ReplyReceiver` 校验 `replyRouteMatches` 并透传 revision；`onQuickReplySent` 陈旧 revision 跳过
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 11s；assembleRelease BUILD SUCCESSFUL in 1m 15s（APK 4,859,509 B，sha256 `9b5327ee2453a4257f6ddf5faa4577fb4d890a67d79ea2caa289757dafa1c325`）
+- [x] 装机验证 `7d047e79`（2026-12-19 21:12-21:17）：安装 + LSPosed 重注册 + 重启冷启 QQ；`notify: post` 正常、无 `sender face icon failed` / `shortcut intent prepare failed`；dumpsys 确认 conversation/revision extras、EXTRA_MESSAGES 5 条带 sender_person+extras、shortcut `m3tim_chat_-482623420` 含新 intents/persons/icon_version=3；screencap `/tmp/sr4.png` 显示 5 条群消息各带发送者头像 + 快捷回复按钮；`FATAL_QQ=0`
+- [ ] 待用户点按验收：群消息通知显示发送者 QQ 头像；快捷回复后不出现「我回一条 + QQ 回显一条」双气泡；进程重启后通知仍有历史；Shortcut 不反复重建；点通知/Shortcut 进入正确会话；旧 revision 回复不会覆盖新通知
+
 ## Material3TIM v0.3.0 → ModernQQ 迁移（2026-12-19 20:20 项目结束；已随 v0.9.8–v1.0.0 发版提交）
 
 > 状态：项目已结束（2026-12-19 20:20）。P0 随 **v0.9.8**（versionCode 24）、P1 随 **v0.9.9**（versionCode 25）、P2（多账号切换、频道页、超级表情/小黄脸点击动画、QqBridge 渐进拆分设计文档）及本地修复（群聊头像、撤销联系人页频道改动）随 **v1.0.0**（versionCode 26，tag `26-1.0.0`）发版提交；未再继续后续验收与迭代。未迁/未启动项：拖动呼出键盘开关（依赖输入区重构 `ImeInsetDragController`）、QqBridge 渐进拆分实现（仅设计文档）；频道页联系人「特殊」分区已按用户要求撤销。以下清单作为历史记录保留。

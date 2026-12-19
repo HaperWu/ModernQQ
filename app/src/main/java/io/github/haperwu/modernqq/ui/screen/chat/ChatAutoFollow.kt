@@ -32,12 +32,16 @@ internal class ChatAutoFollowState(
     val canScrollForward: Boolean,
     private val nearBottom: Boolean,
     private val suppressBottomButton: Boolean,
+    /** 列表正在拖动或惯性滑动。 */
+    private val scrollInProgress: Boolean = false,
+    /** 停止滑动后已稳定满 1 秒。 */
+    private val scrollIdle: Boolean = true,
     /** 用户向上滚开后，下面新增（尚未看到）的新消息数量。 */
     val newMessagesBelowCount: Int,
 ) {
-    /** 「回到最底部」按钮是否应显示：离真正底部超过「两个气泡高度」才显示。 */
+    /** 「回到最底部」按钮是否应显示：离真正底部超过「两个气泡高度」、非跟随动画，且滑动停止 1 秒后才显示。 */
     val bottomButtonVisible: Boolean
-        get() = !nearBottom && !suppressBottomButton
+        get() = !nearBottom && !suppressBottomButton && !scrollInProgress && scrollIdle
 }
 
 /**
@@ -118,9 +122,23 @@ internal fun rememberChatAutoFollow(
     var scrollAnchor by remember(chatId) {
         mutableStateOf(ChatScrollAnchor(count = -1, lastId = null, atBottom = true))
     }
+    var scrollInProgress by remember(chatId) { mutableStateOf(false) }
+    var scrollIdle by remember(chatId) { mutableStateOf(true) }
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.canScrollForward }.collect { canScrollForward = it }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrollInProgress = it }
+    }
+    // 滑动过程中隐藏「回到底部」按钮；停止滑动 1 秒后再出现。
+    LaunchedEffect(scrollInProgress) {
+        if (scrollInProgress) {
+            scrollIdle = false
+        } else {
+            kotlinx.coroutines.delay(1_000)
+            scrollIdle = true
+        }
     }
     LaunchedEffect(listState) {
         snapshotFlow { listState.isNearBottom(latestMessages.value) }.collect { nearBottom = it }
@@ -203,6 +221,8 @@ internal fun rememberChatAutoFollow(
         canScrollForward = canScrollForward,
         nearBottom = nearBottom,
         suppressBottomButton = suppressBottomButton,
+        scrollInProgress = scrollInProgress,
+        scrollIdle = scrollIdle,
         newMessagesBelowCount = newMessagesBelowCount,
     )
 }

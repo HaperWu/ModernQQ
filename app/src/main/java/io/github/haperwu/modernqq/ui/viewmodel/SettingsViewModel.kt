@@ -59,6 +59,12 @@ class SettingsViewModel(
                     navigationRailStyle = repo.navigationRailStyle,
                     pageScale = repo.pageScale,
                     hideDesktopIcon = repo.hideDesktopIcon,
+                    notificationMode = repo.notificationMode,
+                    notificationHistoryLimit = repo.notificationHistoryLimit,
+                    notificationQuickReply = repo.notificationQuickReply,
+                    notificationBubbles = repo.notificationBubbles,
+                    notificationSenderAvatars = repo.notificationSenderAvatars,
+                    notificationClearHistory = repo.notificationClearHistory,
                 )
             }
         }
@@ -72,6 +78,56 @@ class SettingsViewModel(
     fun setShowChannelOnHome(enabled: Boolean) {
         repo.showChannelOnHome = enabled
         _uiState.update { it.copy(showChannelOnHome = enabled) }
+    }
+
+    /**
+     * 通知方式：0=ModernQQ 接管通知（默认），1=QQ 原生通知。
+     * 宿主进程里切换后通知 QqBridge 立刻清理/刷新已发出的模块通知。
+     */
+    fun setNotificationMode(mode: Int) {
+        val value = mode.coerceIn(0, 1)
+        repo.notificationMode = value
+        _uiState.update { it.copy(notificationMode = value) }
+        runCatching { io.github.haperwu.modernqq.xposed.QqBridge.onNotificationModeChanged() }
+    }
+
+    private fun notifyOptionsChanged() {
+        runCatching { io.github.haperwu.modernqq.xposed.QqBridge.onNotificationSettingsChanged() }
+    }
+
+    fun setNotificationHistoryLimit(limit: Int) {
+        val value = if (limit in io.github.haperwu.modernqq.data.repository.NOTIFICATION_HISTORY_LIMITS) {
+            limit
+        } else {
+            io.github.haperwu.modernqq.data.repository.DEFAULT_NOTIFICATION_HISTORY_LIMIT
+        }
+        repo.notificationHistoryLimit = value
+        _uiState.update { it.copy(notificationHistoryLimit = value) }
+        notifyOptionsChanged()
+    }
+
+    fun setNotificationQuickReply(enabled: Boolean) {
+        repo.notificationQuickReply = enabled
+        _uiState.update { it.copy(notificationQuickReply = enabled) }
+        notifyOptionsChanged()
+    }
+
+    fun setNotificationBubbles(enabled: Boolean) {
+        repo.notificationBubbles = enabled
+        _uiState.update { it.copy(notificationBubbles = enabled) }
+        notifyOptionsChanged()
+    }
+
+    fun setNotificationSenderAvatars(enabled: Boolean) {
+        repo.notificationSenderAvatars = enabled
+        _uiState.update { it.copy(notificationSenderAvatars = enabled) }
+        notifyOptionsChanged()
+    }
+
+    fun setNotificationClearHistory(enabled: Boolean) {
+        repo.notificationClearHistory = enabled
+        _uiState.update { it.copy(notificationClearHistory = enabled) }
+        notifyOptionsChanged()
     }
 
     fun setDoubleTapPlusOne(enabled: Boolean) {

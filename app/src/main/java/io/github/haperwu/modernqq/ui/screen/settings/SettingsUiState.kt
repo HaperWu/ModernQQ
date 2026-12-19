@@ -47,6 +47,18 @@ data class SettingsUiState(
     val pageScale: Float = 1.0f,
     /** 隐藏桌面图标（独立 App 入口 alias）。 */
     val hideDesktopIcon: Boolean = false,
+    /** 通知方式：0=ModernQQ 接管通知（默认），1=QQ 原生通知。 */
+    val notificationMode: Int = 0,
+    /** ModernQQ 通知历史消息条数（3/5/7/10）。 */
+    val notificationHistoryLimit: Int = 5,
+    /** ModernQQ 通知内联回复。 */
+    val notificationQuickReply: Boolean = true,
+    /** ModernQQ 通知显示为系统气泡。 */
+    val notificationBubbles: Boolean = true,
+    /** 群聊通知发送者 QQ 头像。 */
+    val notificationSenderAvatars: Boolean = true,
+    /** 通知内回复后清除收到的历史消息。 */
+    val notificationClearHistory: Boolean = false,
 )
 
 @Immutable
@@ -56,4 +68,11 @@ data class SettingsScreenActions(
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,
     val onSetShowChatTopBarAvatar: (Boolean) -> Unit,
     val onSetShowChannelOnHome: (Boolean) -> Unit,
+    val onOpenNotificationOptions: () -> Unit,
+    val onSetNotificationMode: (Int) -> Unit,
+    val onSetNotificationHistoryLimit: (Int) -> Unit,
+    val onSetNotificationQuickReply: (Boolean) -> Unit,
+    val onSetNotificationBubbles: (Boolean) -> Unit,
+    val onSetNotificationSenderAvatars: (Boolean) -> Unit,
+    val onSetNotificationClearHistory: (Boolean) -> Unit,
 )

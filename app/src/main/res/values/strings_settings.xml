@@ -20,6 +20,22 @@
     <string name="settings_chat_top_bar_avatar_summary">在聊天名称左侧显示群/用户圆形头像</string>
     <string name="settings_show_channel_on_home">首页显示频道</string>
     <string name="settings_show_channel_on_home_summary">在消息页顶部显示「频道」入口（默认关闭）</string>
+    <string name="settings_notification_mode">通知方式</string>
+    <string name="settings_notification_mode_summary">选择聊天通知由 ModernQQ 接管，或使用 QQ 原生通知</string>
+    <string name="settings_notification_mode_modernqq">ModernQQ 通知</string>
+    <string name="settings_notification_mode_native">QQ 原生通知</string>
+    <string name="settings_notification_options">通知选项</string>
+    <string name="settings_notification_options_summary">历史条数、内联回复、悬浮气泡、群聊头像、回复后清历史</string>
+    <string name="settings_notification_history_limit">历史消息条数</string>
+    <string name="settings_notification_history_limit_summary">通知中保留的最近消息条数</string>
+    <string name="settings_notification_quick_reply">快捷回复</string>
+    <string name="settings_notification_quick_reply_summary">在通知上提供「回复」按钮，直接回复消息</string>
+    <string name="settings_notification_bubbles">悬浮气泡</string>
+    <string name="settings_notification_bubbles_summary">将通知显示为系统气泡（需系统开启气泡）</string>
+    <string name="settings_notification_sender_avatars">群聊发送者头像</string>
+    <string name="settings_notification_sender_avatars_summary">群聊通知中显示发送者 QQ 头像</string>
+    <string name="settings_notification_clear_history">回复后清除历史</string>
+    <string name="settings_notification_clear_history_summary">在通知里回复后只保留自己发送的消息</string>
     <string name="account_switch_unavailable">多账号切换仅在 QQ 中可用</string>
     <string name="account_switch_failed">切换账号失败</string>
 </resources>

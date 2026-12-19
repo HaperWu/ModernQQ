@@ -26,6 +26,13 @@ fun SettingPager(navigator: Navigator) {
         onSetDoubleTapPlusOne = { enabled -> viewModel.setDoubleTapPlusOne(enabled) },
         onSetShowChatTopBarAvatar = { enabled -> viewModel.setShowChatTopBarAvatar(enabled) },
         onSetShowChannelOnHome = { enabled -> viewModel.setShowChannelOnHome(enabled) },
+        onOpenNotificationOptions = { navigator.push(Route.NotificationOptions) },
+        onSetNotificationMode = { mode -> viewModel.setNotificationMode(mode) },
+        onSetNotificationHistoryLimit = { limit -> viewModel.setNotificationHistoryLimit(limit) },
+        onSetNotificationQuickReply = { enabled -> viewModel.setNotificationQuickReply(enabled) },
+        onSetNotificationBubbles = { enabled -> viewModel.setNotificationBubbles(enabled) },
+        onSetNotificationSenderAvatars = { enabled -> viewModel.setNotificationSenderAvatars(enabled) },
+        onSetNotificationClearHistory = { enabled -> viewModel.setNotificationClearHistory(enabled) },
     )
 
     when (LocalUiMode.current) {

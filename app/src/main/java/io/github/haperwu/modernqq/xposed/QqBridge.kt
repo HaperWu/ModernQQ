@@ -27064,13 +27064,176 @@ internal object QqBridge {
         return msgListenerRegistered
     }
 
+    /** 通知方式设置键：0=ModernQQ 接管通知（默认），1=QQ 原生通知。 */
+    private const val NOTIFICATION_MODE_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_MODE
+
+    /**
+     * 是否由 ModernQQ 接管聊天通知（设置页「通知方式」= ModernQQ 通知）。
+     *
+     * 读取顺序：
+     * 1) 主进程挂载 UI 后 [AppEnvironment.context] 是 ModuleContext → HostSettingsPrefs；
+     * 2) :MSF 等进程 AppEnvironment 未初始化，直接读 QQ 私有目录里的 modernqq_host.xml；
+     * 3) 最后回落到模块 App 的远端偏好（独立 App 里改的开关）。
+     * 任何一步失败都按默认（接管）处理，保持既有行为。
+     */
+    internal fun isNotificationTakeoverEnabled(): Boolean = runCatching {
+        readNotificationModeSetting() == 0
+    }.getOrDefault(true)
+
+    private fun readNotificationModeSetting(): Int {
+        runCatching {
+            AppEnvironment.context
+                .getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt(NOTIFICATION_MODE_KEY, 0)
+        }.getOrNull()?.let { return it }
+        runCatching {
+            val app = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication")
+                .invoke(null) as? Context ?: return@runCatching null
+            val dir = app.applicationInfo?.dataDir ?: return@runCatching null
+            val file = java.io.File(dir, "shared_prefs/${HostPaths.HOST_PREFS}.xml")
+            if (!file.exists()) return@runCatching null
+            Regex("""<int name="${Regex.escape(NOTIFICATION_MODE_KEY)}" value="(-?\d+)"\s*/>""")
+                .find(file.readText())?.groupValues?.get(1)?.toIntOrNull()
+        }.getOrNull()?.let { return it }
+        return runCatching {
+            ModernQQModule.instance
+                ?.getRemotePreferences("settings")
+                ?.getInt(NOTIFICATION_MODE_KEY, 0)
+        }.getOrNull() ?: 0
+    }
+
+    private const val NOTIFICATION_HISTORY_LIMIT_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_HISTORY_LIMIT
+    private const val NOTIFICATION_QUICK_REPLY_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_QUICK_REPLY
+    private const val NOTIFICATION_BUBBLES_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_BUBBLES
+    private const val NOTIFICATION_SENDER_AVATARS_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_SENDER_AVATARS
+    private const val NOTIFICATION_CLEAR_HISTORY_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_CLEAR_HISTORY
+
+    /** 与 [readNotificationModeSetting] 相同的三级读取链：HostSettingsPrefs → modernqq_host.xml → 模块远端偏好。 */
+    private fun readNotificationSettingInt(key: String, defaultValue: Int): Int {
+        runCatching {
+            AppEnvironment.context
+                .getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt(key, defaultValue)
+        }.getOrNull()?.let { return it }
+        runCatching {
+            val app = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication")
+                .invoke(null) as? Context ?: return@runCatching null
+            val dir = app.applicationInfo?.dataDir ?: return@runCatching null
+            val file = java.io.File(dir, "shared_prefs/${HostPaths.HOST_PREFS}.xml")
+            if (!file.exists()) return@runCatching null
+            Regex("""<int name="${Regex.escape(key)}" value="(-?\d+)"\s*/>""")
+                .find(file.readText())?.groupValues?.get(1)?.toIntOrNull()
+        }.getOrNull()?.let { return it }
+        return runCatching {
+            ModernQQModule.instance
+                ?.getRemotePreferences("settings")
+                ?.getInt(key, defaultValue)
+        }.getOrNull() ?: defaultValue
+    }
+
+    private fun readNotificationSettingBool(key: String, defaultValue: Boolean): Boolean {
+        runCatching {
+            AppEnvironment.context
+                .getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean(key, defaultValue)
+        }.getOrNull()?.let { return it }
+        runCatching {
+            val app = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication")
+                .invoke(null) as? Context ?: return@runCatching null
+            val dir = app.applicationInfo?.dataDir ?: return@runCatching null
+            val file = java.io.File(dir, "shared_prefs/${HostPaths.HOST_PREFS}.xml")
+            if (!file.exists()) return@runCatching null
+            Regex("""<boolean name="${Regex.escape(key)}" value="(true|false)"\s*/>""")
+                .find(file.readText())?.groupValues?.get(1)?.toBooleanStrictOrNull()
+        }.getOrNull()?.let { return it }
+        return runCatching {
+            ModernQQModule.instance
+                ?.getRemotePreferences("settings")
+                ?.getBoolean(key, defaultValue)
+        }.getOrNull() ?: defaultValue
+    }
+
+    /** ModernQQ 通知保留的历史消息条数（只接受 3/5/7/10，其他值回落 5）。 */
+    internal fun notificationHistoryLimit(): Int {
+        val value = runCatching { readNotificationSettingInt(NOTIFICATION_HISTORY_LIMIT_KEY, 5) }.getOrDefault(5)
+        return when (value) {
+            3, 5, 7, 10 -> value
+            else -> 5
+        }
+    }
+
+    internal fun isNotificationQuickReplyEnabled(): Boolean =
+        runCatching { readNotificationSettingBool(NOTIFICATION_QUICK_REPLY_KEY, true) }.getOrDefault(true)
+
+    internal fun isNotificationBubblesEnabled(): Boolean =
+        runCatching { readNotificationSettingBool(NOTIFICATION_BUBBLES_KEY, true) }.getOrDefault(true)
+
+    internal fun isNotificationSenderAvatarsEnabled(): Boolean =
+        runCatching { readNotificationSettingBool(NOTIFICATION_SENDER_AVATARS_KEY, true) }.getOrDefault(true)
+
+    internal fun isNotificationClearHistoryEnabled(): Boolean =
+        runCatching { readNotificationSettingBool(NOTIFICATION_CLEAR_HISTORY_KEY, false) }.getOrDefault(false)
+
+    /** 设置页改了通知子选项后调用：按新选项重建已有模块通知。 */
+    internal fun onNotificationSettingsChanged() {
+        if (!isHost) return
+        if (!isNotificationTakeoverEnabled()) return
+        runCatching { repostActiveNotifications(force = true) }.onFailure {
+            Log.w(TAG, "notify: refresh after settings failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
+    /**
+     * 设置里切换「通知方式」后调用：切到 QQ 原生通知时清理已发出的模块通知并重置内存状态，
+     * 让后续通知完全由 QQ 原生发出；切回 ModernQQ 时刷新当前会话通知。
+     */
+    internal fun onNotificationModeChanged() {
+        if (!isHost) return
+        runCatching {
+            if (isNotificationTakeoverEnabled()) {
+                repostActiveNotifications(force = true)
+                return
+            }
+            val context = notifyContext() ?: return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                as? android.app.NotificationManager ?: return
+            manager.activeNotifications.orEmpty().forEach { item ->
+                if (item.packageName == context.packageName &&
+                    item.notification.channelId == NOTIFY_CHANNEL_ID
+                ) {
+                    manager.cancel(item.tag, item.id)
+                }
+            }
+            lastNotifyRecord.clear()
+            notifyLines.clear()
+            notifyCurrentRevisions.clear()
+            notifyAggByChat.clear()
+            notifiedMsgIds.clear()
+            Log.i(TAG, "notify: mode switched to native, cleared module notifications")
+        }.onFailure {
+            Log.w(TAG, "notify: mode switch failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
     internal fun shouldSuppressNativeChatNotify(): Boolean =
         isHost &&
             !UiHost.isNativeUiMode() &&
+            isNotificationTakeoverEnabled() &&
             android.os.SystemClock.uptimeMillis() - lastModuleNotifyAt < 20_000L
 
     internal fun shouldHoldNativeChatNotify(): Boolean =
-        isHost && !UiHost.isNativeUiMode()
+        isHost &&
+            !UiHost.isNativeUiMode() &&
+            isNotificationTakeoverEnabled()
 
     internal fun moduleHandledSince(at: Long): Boolean =
         lastModuleHandleAt >= at || lastModuleNotifyAt >= at
@@ -27097,6 +27260,7 @@ internal object QqBridge {
 
     /** 重新发布当前内存里记录的会话通知（映射/样式更新后刷新旧通知）。 */
     internal fun repostActiveNotifications(force: Boolean = false) {
+        if (!isNotificationTakeoverEnabled()) return
         if (!force && repostedOnce) return
         repostedOnce = true
         lastNotifyRecord.entries.take(8).forEach { (chatId, record) ->
@@ -27111,6 +27275,7 @@ internal object QqBridge {
     }
 
     internal fun cleanupNativeChatNotifications() {
+        if (!isNotificationTakeoverEnabled()) return
         val context = notifyContext() ?: return
         val manager = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE)
             as? android.app.NotificationManager ?: return
@@ -27226,6 +27391,20 @@ internal object QqBridge {
     }
 
     private const val NOTIFY_CHANNEL_ID = "m3tim_messages"
+    private const val NOTIFY_EXTRA_CONVERSATION = "modernqq.notify.conversation"
+    private const val NOTIFY_EXTRA_REVISION = "modernqq.notify.revision"
+    private const val NOTIFY_EXTRA_SENDER_UID = "modernqq.notify.sender_uid"
+    private const val NOTIFY_EXTRA_SENDER_UIN = "modernqq.notify.sender_uin"
+    private const val NOTIFY_EXTRA_IS_ME = "modernqq.notify.is_me"
+    private const val NOTIFY_EXTRA_IMAGE_PATH = "modernqq.notify.image_path"
+    private const val NOTIFY_EXTRA_MSG_ID = "modernqq.notify.msg_id"
+    private const val NOTIFY_SHORTCUT_ICON_VERSION = "modernqq.shortcut.icon_version"
+    private const val NOTIFY_ECHO_WINDOW_MS = 600_000L
+    private const val NOTIFY_ECHO_GUARD_MS = 120_000L
+    private const val NOTIFY_MAIN_ACTION = "com.tencent.mobileqq.action.MAINACTIVITY"
+    private const val NOTIFY_SELF_NAME = "我"
+    private const val NOTIFY_SELF_PREFIX = "我："
+    private const val NOTIFY_SELF_PREFIX_TIGHT = "我:"
 
     /** TIM 原生聊天通知 channel（模块接管后由 m3tim_messages 替代）。 */
     private val NATIVE_CHAT_CHANNELS = setOf(
@@ -27289,17 +27468,214 @@ internal object QqBridge {
     )
 
     private val notifyLines = ConcurrentHashMap<String, MutableList<NotifyLine>>()
+    private val notifyCurrentRevisions = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var notifyEchoChatId: String? = null
+
+    @Volatile
+    private var notifyEchoText: String? = null
+
+    @Volatile
+    private var notifyEchoAt: Long = 0L
     private val notifyPersonIcons = ConcurrentHashMap<String, android.graphics.drawable.Icon>()
     private val notifiedPicDebug = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     private val nativeImageByTitle = ConcurrentHashMap<String, android.graphics.Bitmap>()
     private val lastNotifyRecord = ConcurrentHashMap<String, Any>()
     private val notifyMsgIdToChat = ConcurrentHashMap<Long, String>()
 
+    private fun notifyConversationKey(chatId: String): String = runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(chatId.toByteArray(Charsets.UTF_8))
+        "modernqq." + digest.take(16).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }.getOrElse { "modernqq.$chatId" }
+
+    private fun notifyReplyUri(chatId: String): android.net.Uri = android.net.Uri.Builder()
+        .scheme("modernqq")
+        .authority("reply")
+        .appendPath(notifyConversationKey(chatId))
+        .appendPath((chatId.hashCode() and 0x7fffffff).toString())
+        .build()
+
+    internal fun replyRouteMatches(chatId: String, data: android.net.Uri?): Boolean =
+        data == null || runCatching { data == notifyReplyUri(chatId) }.getOrDefault(false)
+
+    /** chatId = tim_<chatType>_<peerUid|peerUin>；返回聊天类型、peerId、peerUin。 */
+    private fun notifyChatPeerParts(chatId: String): Triple<Int, String, Long> {
+        val rest = chatId.removePrefix("tim_")
+        val split = rest.indexOf('_')
+        if (split <= 0) return Triple(0, rest, 0L)
+        val chatType = rest.substring(0, split).toIntOrNull() ?: 0
+        val peer = rest.substring(split + 1)
+        return Triple(chatType, peer, peer.toLongOrNull() ?: 0L)
+    }
+
+    private val notifyWhitespace = Regex("""\s+""")
+
+    /** QQ 首行截断 + 空白归一后的气泡文本比较（回显去重用）。 */
+    private fun notifySameBubble(a: String, b: String): Boolean {
+        val left = a.replace(notifyWhitespace, " ").trim()
+        val right = b.replace(notifyWhitespace, " ").trim()
+        if (left == right) return true
+        val shorterRaw = if (a.length < b.length) a else b
+        val longerRaw = if (a.length < b.length) b else a
+        val shorter = shorterRaw.replace(notifyWhitespace, " ").trim()
+        val first = longerRaw.substringBefore('\n').replace(notifyWhitespace, " ").trim()
+        return shorter.isNotEmpty() && shorter == first
+    }
+
+    /** QQ 里自己发的消息可能显示为发送者「我」但 key 不是 me；统一成 [isMe] 便于去重。 */
+    private fun normalizeNotifyLine(line: NotifyLine): NotifyLine =
+        if (!line.isMe && line.sender == NOTIFY_SELF_NAME) {
+            line.copy(sender = NOTIFY_SELF_NAME, senderUid = "", senderUin = 0L, isMe = true)
+        } else {
+            line
+        }
+
+    /** 本地插入的「我」回复与 QQ 回显（可能被标成对方气泡）只保留一条。 */
+    private fun mergeNotifyLines(lines: List<NotifyLine>): List<NotifyLine> {
+        val merged = ArrayList<NotifyLine>(lines.size)
+        for (raw in lines) {
+            val line = normalizeNotifyLine(raw)
+            val last = merged.lastOrNull()
+            val lastMine = last?.isMe == true
+            val echo = last != null &&
+                line.isMe != lastMine &&
+                notifySameBubble(last.text, line.text) &&
+                kotlin.math.abs(line.at - last.at) < NOTIFY_ECHO_WINDOW_MS
+            if (echo) {
+                if (line.isMe) merged[merged.size - 1] = line
+                continue
+            }
+            merged.add(line)
+        }
+        return merged
+    }
+
+    /** 群聊发送者头像：QQ 运行时 getFaceBitmap(uin, true)；失败返回 null 由本地头像兜底。 */
+    private fun loadSenderFaceIcon(uin: Long): android.graphics.drawable.Icon? {
+        if (uin <= 0L) return null
+        val cl = hostClassLoader() ?: return null
+        return runCatching {
+            val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
+            val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null)
+                ?: return@runCatching null
+            val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
+                ?: return@runCatching null
+            val appInterface = Class.forName(
+                "com.tencent.mobileqq.app.QQAppInterface",
+                false,
+                cl,
+            )
+            if (!appInterface.isInstance(runtime)) return@runCatching null
+            val bitmap = appInterface.getMethod(
+                "getFaceBitmap",
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+            ).invoke(runtime, uin.toString(), true) as? android.graphics.Bitmap
+            bitmap?.takeUnless { it.isRecycled }?.let {
+                android.graphics.drawable.Icon.createWithBitmap(it)
+            }
+        }.onFailure {
+            Log.w(
+                TAG,
+                "notify: sender face icon failed uin=$uin " +
+                    "${it.javaClass.simpleName} ${it.message}",
+            )
+        }.getOrNull()
+    }
+
+    /** 从系统 activeNotifications 的 MessagingStyle 消息恢复会话历史（进程重启后仍可用）。 */
+    private fun restoreNotifyLines(chatId: String): List<NotifyLine> = runCatching {
+        val context = notifyContext() ?: return@runCatching emptyList()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+            as? android.app.NotificationManager ?: return@runCatching emptyList()
+        val key = notifyConversationKey(chatId)
+        val active = manager.activeNotifications.orEmpty()
+            .filter { it.packageName == context.packageName }
+            .filter { it.notification.extras?.getString(NOTIFY_EXTRA_CONVERSATION) == key }
+            .maxByOrNull { it.postTime }?.notification
+            ?: return@runCatching emptyList()
+        val extras = active.extras ?: return@runCatching emptyList()
+        val bundles = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            extras.getParcelableArray(
+                android.app.Notification.EXTRA_MESSAGES,
+                android.os.Bundle::class.java,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            extras.getParcelableArray(android.app.Notification.EXTRA_MESSAGES)
+        }
+        bundles.orEmpty().mapNotNull { item ->
+            val bundle = item as? android.os.Bundle ?: return@mapNotNull null
+            val text = bundle.getCharSequence("text")?.toString() ?: return@mapNotNull null
+            val at = bundle.getLong("time")
+            val person = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                bundle.getParcelable("sender_person", android.app.Person::class.java)
+            } else if (android.os.Build.VERSION.SDK_INT >= 28) {
+                @Suppress("DEPRECATION")
+                bundle.getParcelable("sender_person") as? android.app.Person
+            } else {
+                null
+            }
+            val messageExtras = bundle.getBundle("extras")
+            val name = person?.name?.toString().orEmpty()
+            val isMe = messageExtras?.getBoolean(NOTIFY_EXTRA_IS_ME) == true ||
+                name == NOTIFY_SELF_NAME ||
+                person?.key == "me"
+            NotifyLine(
+                sender = name.ifBlank { if (isMe) NOTIFY_SELF_NAME else "对方" },
+                senderUid = if (isMe) {
+                    ""
+                } else {
+                    messageExtras?.getString(NOTIFY_EXTRA_SENDER_UID).orEmpty()
+                },
+                senderUin = if (isMe) {
+                    0L
+                } else {
+                    messageExtras?.getLong(NOTIFY_EXTRA_SENDER_UIN) ?: 0L
+                },
+                text = text,
+                at = at,
+                isMe = isMe,
+                imagePath = messageExtras?.getString(NOTIFY_EXTRA_IMAGE_PATH),
+                msgId = messageExtras?.getLong(NOTIFY_EXTRA_MSG_ID) ?: 0L,
+            )
+        }.takeLast(notificationHistoryLimit())
+    }.onFailure {
+        Log.w(
+            TAG,
+            "notify: restore history failed chat=$chatId " +
+                "${it.javaClass.simpleName} ${it.message}",
+        )
+    }.getOrDefault(emptyList())
+
+    /** QQ 回显自己刚发的回复：120s 内识别并丢弃，避免双通知/双气泡。 */
+    private fun isNotifyEcho(chatId: String, preview: NotifyPreview): Boolean {
+        if (notifyEchoChatId != chatId) return false
+        if (android.os.SystemClock.uptimeMillis() - notifyEchoAt > NOTIFY_ECHO_GUARD_MS) return false
+        val sent = notifyEchoText?.replace(notifyWhitespace, " ")?.trim().orEmpty()
+        if (sent.isEmpty()) return false
+        val rawBody = preview.summary.trimStart()
+        if (preview.sender != NOTIFY_SELF_NAME &&
+            !rawBody.startsWith(NOTIFY_SELF_PREFIX) &&
+            !rawBody.startsWith(NOTIFY_SELF_PREFIX_TIGHT)
+        ) return false
+        var body = preview.summary.replace(notifyWhitespace, " ").trim()
+        if (body.startsWith(NOTIFY_SELF_PREFIX)) body = body.removePrefix(NOTIFY_SELF_PREFIX).trimStart()
+        if (body.startsWith(NOTIFY_SELF_PREFIX_TIGHT)) {
+            body = body.removePrefix(NOTIFY_SELF_PREFIX_TIGHT).trimStart()
+        }
+        val firstLine = sent.substringBefore('\n').trim()
+        return body.isNotEmpty() && (body == sent || body == firstLine)
+    }
+
     /**
      * TIM 原生聊天通知已经带了图片 largeIcon：缓存 bitmap，并用它重建模块通知。
      * 原生通知随后可能被 NativeNotifyHook 拦截，所以必须在拦截前抓图。
      */
     internal fun onNativeChatNotification(notification: android.app.Notification) {
+        if (!isNotificationTakeoverEnabled()) return
         val title = notification.extras
             ?.getCharSequence(android.app.Notification.EXTRA_TITLE)
             ?.toString()
@@ -27999,10 +28375,11 @@ internal object QqBridge {
         )
     }.getOrNull()
 
-    /** MessagingStyle：每条通知保留最近 5 条消息，显示头像/发送者/正文。 */
-    private fun appendNotifyLine(chatId: String, preview: NotifyPreview, at: Long): List<NotifyLine> =
-        synchronized(notifyLines) {
-            val list = notifyLines.getOrPut(chatId) { ArrayList() }
+    /** MessagingStyle：每条通知保留最近若干条消息（默认 5 条，可在通知选项调整），显示头像/发送者/正文。 */
+    private fun appendNotifyLine(chatId: String, preview: NotifyPreview, at: Long): List<NotifyLine> {
+        val historyLimit = notificationHistoryLimit()
+        return synchronized(notifyLines) {
+            val list = notifyLines.getOrPut(chatId) { restoreNotifyLines(chatId).toMutableList() }
             val line = NotifyLine(
                 sender = preview.sender,
                 senderUid = preview.senderUid,
@@ -28015,16 +28392,35 @@ internal object QqBridge {
                 imagePath = preview.imagePath,
                 msgId = preview.msgId,
             )
+            val normalized = normalizeNotifyLine(line)
             // 同一 msgId 只更新，不重复加行（图片下载完成后会重新走一次通知构建）。
-            val index = if (preview.msgId != 0L) {
-                list.indexOfFirst { it.msgId == preview.msgId }
+            val index = if (normalized.msgId != 0L) {
+                list.indexOfFirst { it.msgId == normalized.msgId }
             } else {
                 -1
             }
-            if (index >= 0) list[index] = line else list.add(line)
-            while (list.size > 5) list.removeAt(0)
+            if (index >= 0) {
+                list[index] = normalized
+            } else {
+                val last = list.lastOrNull()
+                val lastMine = last?.isMe == true
+                val near = last != null &&
+                    kotlin.math.abs(normalized.at - last.at) < NOTIFY_ECHO_WINDOW_MS
+                val same = last != null && notifySameBubble(last.text, normalized.text)
+                when {
+                    // 本地刚插入的快捷回复 vs QQ 回显（可能被标成对方气泡）：只保留一条。
+                    near && same && lastMine != normalized.isMe -> {
+                        if (normalized.isMe) list[list.size - 1] = normalized
+                    }
+                    // QQ 再放一次「我：…」回显：保留本地那条。
+                    near && same && normalized.isMe && lastMine -> Unit
+                    else -> list.add(normalized)
+                }
+            }
+            while (list.size > historyLimit) list.removeAt(0)
             list.toList()
         }
+    }
 
     private fun buildMessagingStyle(
         context: Context,
@@ -28041,21 +28437,35 @@ internal object QqBridge {
         style.isGroupConversation = info.isGroup
         lines.forEach { line ->
             val person = android.app.Person.Builder()
-                .setName(line.sender)
-                .setKey(line.senderUid.ifBlank { line.senderUin.toString() })
             if (line.isMe) {
+                person.setName(NOTIFY_SELF_NAME).setKey("me")
                 selfAvatarBitmap()?.let {
                     person.setIcon(android.graphics.drawable.Icon.createWithBitmap(it))
                 }
             } else {
-                personIcon(chatId, line)?.let { person.setIcon(it) }
+                person.setName(line.sender).setKey(line.senderUid.ifBlank { line.senderUin.toString() })
+                val icon = if (info.isGroup) {
+                    (if (isNotificationSenderAvatarsEnabled()) {
+                        loadSenderFaceIcon(line.senderUin)
+                    } else {
+                        null
+                    }) ?: personIcon(chatId, line)
+                } else {
+                    personIcon(chatId, line) ?: loadSenderFaceIcon(line.senderUin)
+                }
+                icon?.let { person.setIcon(it) }
             }
             val message = android.app.Notification.MessagingStyle.Message(
                 line.text,
                 line.at,
                 person.build(),
             )
+            message.extras.putString(NOTIFY_EXTRA_SENDER_UID, line.senderUid)
+            message.extras.putLong(NOTIFY_EXTRA_SENDER_UIN, line.senderUin)
+            message.extras.putBoolean(NOTIFY_EXTRA_IS_ME, line.isMe)
+            message.extras.putLong(NOTIFY_EXTRA_MSG_ID, line.msgId)
             line.imagePath?.let { path ->
+                message.extras.putString(NOTIFY_EXTRA_IMAGE_PATH, path)
                 notificationFileUri(context, path)?.let { uri ->
                     setMessageData(message, uri)
                 }
@@ -28191,27 +28601,93 @@ internal object QqBridge {
             false,
             cl,
         )
-        val target = Intent(context, splashClass).apply {
-            action = Intent.ACTION_VIEW
+        val (chatType, peerId, peerUin) = notifyChatPeerParts(chatId)
+        // QQ 自己的通知点击意图 = alias intent + peer extras，再由 BaseAIOUtils.g 处理并重标 action；
+        // 少了这一步，shortcut 打开只会落到会话列表首页。
+        val target = runCatching {
+            splashClass.getMethod("getAliasIntent", Context::class.java)
+                .invoke(null, context) as? Intent
+        }.getOrNull() ?: Intent(context, splashClass).apply { action = Intent.ACTION_VIEW }
+        target.apply {
             putExtra(io.github.haperwu.modernqq.data.source.NavigationRequests.EXTRA_CHAT_ID, chatId)
+            putExtra("key_peerId", peerId)
+            putExtra("key_peerUin", peerUin)
+            putExtra("key_chat_type", chatType)
+            putExtra("entrance", 6)
+            putExtra("key_notification_click_action", true)
+            putExtra("key_chat_name", info.name.take(40))
         }
-        val avatar = chatAvatarBitmap(chatId)
-        val icon = if (avatar != null) {
-            androidx.core.graphics.drawable.IconCompat.createWithBitmap(avatar)
-        } else {
-            androidx.core.graphics.drawable.IconCompat.createWithResource(
-                context,
-                timNotificationIconRes(),
+        val prepared = runCatching {
+            val utils = Class.forName(
+                "com.tencent.mobileqq.activity.aio.BaseAIOUtils",
+                false,
+                cl,
             )
+            val prepare = utils.getMethod("g", Intent::class.java, IntArray::class.java)
+            prepare.invoke(null, target, IntArray(0)) as? Intent ?: target
+        }.onFailure {
+            Log.w(TAG, "notify: shortcut intent prepare failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(target)
+        prepared.action = NOTIFY_MAIN_ACTION
+
+        val shortcuts = context.getSystemService(Context.SHORTCUT_SERVICE)
+            as? android.content.pm.ShortcutManager ?: return@runCatching null
+        val existing = runCatching {
+            shortcuts.getShortcuts(
+                android.content.pm.ShortcutManager.FLAG_MATCH_DYNAMIC or
+                    android.content.pm.ShortcutManager.FLAG_MATCH_CACHED,
+            ).firstOrNull { it.id == shortcutId }
+        }.getOrNull()
+
+        val avatar = chatAvatarBitmap(chatId)
+        val shortcutIcon = if (avatar != null) {
+            android.graphics.drawable.Icon.createWithBitmap(avatar)
+        } else {
+            android.graphics.drawable.Icon.createWithResource(context, timNotificationIconRes())
         }
-        val shortcut = androidx.core.content.pm.ShortcutInfoCompat.Builder(context, shortcutId)
-            .setShortLabel(info.name.take(10))
-            .setLongLabel(info.name.take(40))
-            .setIcon(icon)
-            .setIntent(target)
-            .setLongLived(true)
-            .build()
-        androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+        val iconVersion = if (avatar == null) 1 else 3
+        // 原地刷新已有 shortcut：Android 会在它上面保存用户对每个会话的气泡设置，
+        // 每次重建会丢掉那个选择。
+        val stale = existing?.isEnabled != true ||
+            existing.shortLabel?.toString() != info.name.take(40) ||
+            (existing.extras?.getInt(NOTIFY_SHORTCUT_ICON_VERSION) ?: 0) < iconVersion
+        if (stale) {
+            val shortcutInfo = android.content.pm.ShortcutInfo.Builder(context, shortcutId)
+                .setShortLabel(info.name.take(40))
+                .setLongLabel(info.name.take(80))
+                .setIcon(shortcutIcon)
+                .setActivity(
+                    android.content.ComponentName(context.packageName, splashClass.name),
+                )
+                .setIntent(prepared)
+                .setLongLived(true)
+                .apply {
+                    if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        val personBuilder = android.app.Person.Builder()
+                            .setName(info.name.take(40))
+                            .setKey(notifyConversationKey(chatId))
+                        if (avatar != null) {
+                            personBuilder.setIcon(
+                                android.graphics.drawable.Icon.createWithBitmap(avatar),
+                            )
+                        }
+                        setPerson(personBuilder.build())
+                    }
+                }
+                .setExtras(
+                    android.os.PersistableBundle().apply {
+                        putInt(NOTIFY_SHORTCUT_ICON_VERSION, iconVersion)
+                    },
+                )
+                .build()
+            if (existing?.isEnabled == true) {
+                shortcuts.updateShortcuts(listOf(shortcutInfo))
+                Log.i(TAG, "notify: shortcut updated chat=$chatId")
+            } else {
+                shortcuts.pushDynamicShortcut(shortcutInfo)
+                Log.i(TAG, "notify: shortcut pushed chat=$chatId")
+            }
+        }
         shortcutId
     }.onFailure {
         Log.w(TAG, "notify: conversation shortcut failed: ${it.javaClass.simpleName} ${it.message}")
@@ -28240,7 +28716,7 @@ internal object QqBridge {
      * 快捷回复发送成功后，把「我」的这条消息追加进 MessagingStyle 并重建通知，
      * 而不是直接 cancel 掉通知。
      */
-    internal fun onQuickReplySent(chatId: String, rawText: String) {
+    internal fun onQuickReplySent(chatId: String, rawText: String, revision: String = "") {
         val decoded = QqFaceEmoji.decodeChoice(rawText)
         val trimmed = (decoded?.first ?: QqFaceEmoji.stripChoiceMarks(rawText)).trim()
         if (trimmed.isBlank()) return
@@ -28266,24 +28742,55 @@ internal object QqBridge {
         }
         // 快捷回复发的表情也要有可读文本，供手表/气泡摘要显示；图片仍单独附加。
         val display = if (singleFace) qqFaceDisplay(faceName) else trimmed
+        notifyEchoChatId = chatId
+        notifyEchoText = display
+        notifyEchoAt = android.os.SystemClock.uptimeMillis()
         synchronized(notifyLines) {
-            val list = notifyLines.getOrPut(chatId) { ArrayList() }
-            list.add(
-                NotifyLine(
-                    sender = "我",
-                    senderUid = "",
-                    senderUin = 0L,
-                    text = display.replace('\n', ' ').take(60),
-                    at = System.currentTimeMillis(),
-                    isMe = true,
-                    imagePath = faceImage,
-                ),
+            val list = notifyLines.getOrPut(chatId) { restoreNotifyLines(chatId).toMutableList() }
+            val line = NotifyLine(
+                sender = NOTIFY_SELF_NAME,
+                senderUid = "",
+                senderUin = 0L,
+                text = display.replace('\n', ' ').take(60),
+                at = System.currentTimeMillis(),
+                isMe = true,
+                imagePath = faceImage,
             )
-            while (list.size > 5) list.removeAt(0)
+            val historyLimit = notificationHistoryLimit()
+            val base = if (isNotificationClearHistoryEnabled()) list.filter { it.isMe } else list
+            val merged = mergeNotifyLines(base + line).takeLast(historyLimit)
+            list.clear()
+            list.addAll(merged)
         }
+        val record = lastNotifyRecord[chatId] ?: return
+        if (revision.isNotBlank()) {
+            val current = notifyCurrentRevisions[chatId]
+            if (current != null && current != revision) {
+                // 用户回复期间又来了新消息并重建了通知：不要用旧 revision 覆盖新通知。
+                Log.i(TAG, "notify: quick reply superseded chat=$chatId")
+                return
+            }
+        }
+        notifyExecutor.execute {
+            runCatching { maybePostMessageNotification(chatId, record, revision.ifBlank { null }) }
+        }
+    }
+
+    /**
+     * 通知内联回复没发出去（发送失败/超时/异常）时重建一次通知：
+     * 让系统结束「发送中」状态，用户可以直接重试，而不是一直转圈。
+     */
+    internal fun refreshNotificationAfterReplyFailure(chatId: String) {
         val record = lastNotifyRecord[chatId] ?: return
         notifyExecutor.execute {
             runCatching { maybePostMessageNotification(chatId, record) }
+                .onFailure {
+                    Log.w(
+                        TAG,
+                        "notify: reply failure repost failed chat=$chatId: " +
+                            "${it.javaClass.simpleName} ${it.message}",
+                    )
+                }
         }
     }
 
@@ -28291,80 +28798,16 @@ internal object QqBridge {
     private fun replyAction(
         context: Context,
         chatId: String,
+        revision: String,
     ): android.app.Notification.Action? = runCatching {
-        val choices = LinkedHashMap<String, CharSequence>()
-        quickReplyTexts().forEach { text ->
-            if (text.isBlank()) return@forEach
-            val singleFace = Regex("""^\s*\[([^\[\]]{1,12})\]\s*$""").find(text)
-            if (singleFace != null) {
-                val name = normalizeFaceText(singleFace.groupValues[1])
-                // 显示层统一转成 emoji（多对一也显示近似值）；
-                // 发送时靠零宽 serverId 精确还原，不再需要为了发送正确而显示 [名字]。
-                val display = QqFaceEmoji.display("[$name]")
-                val serverId = quickFaceServerId(name)
-                choices.putIfAbsent(
-                    text,
-                    if (serverId > 0) {
-                        QqFaceEmoji.encodeChoice(display, serverId)
-                    } else {
-                        display
-                    },
-                )
-            } else {
-                // 混合文本保留原始 [描述]，sendTextMessage 会按 TIM 表情表发真实小黄脸。
-                choices.putIfAbsent(text, text)
-            }
-        }
-        var imageChoices = 0
-        quickReplyFaces().forEach { name ->
-            val token = "[$name]"
-            if (choices.containsKey(token)) return@forEach
-            // 普通/超级表情都显示近似 emoji，并附加不可见 serverId；点选后发真 QQ 表情。
-            // 多对一 Unicode（如 😁=呲牙/智齿）也照常显示，发送时按 serverId 精确还原。
-            val display = QqFaceEmoji.display("[$name]")
-            val serverId = quickFaceServerId(name)
-            if (serverId > 0) {
-                choices[token] = QqFaceEmoji.encodeChoice(display, serverId)
-                return@forEach
-            }
-            if (display != token) {
-                choices[token] = display
-                return@forEach
-            }
-            val bitmap = quickFaceImagePath(name)?.let { avatarBitmap(it) }
-            if (bitmap != null) {
-                runCatching {
-                    val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap, 64, 64, true)
-                    val drawable = android.graphics.drawable.BitmapDrawable(context.resources, scaled)
-                    drawable.setBounds(0, 0, 64, 64)
-                    val spannable = android.text.SpannableString(token)
-                    spannable.setSpan(
-                        android.text.style.ImageSpan(drawable),
-                        0,
-                        spannable.length,
-                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                    choices[token] = spannable
-                    imageChoices++
-                }.onFailure {
-                    choices[token] = faceChoiceText(name)
-                }
-            } else {
-                choices[token] = faceChoiceText(name)
-            }
-        }
-        Log.i(
-            TAG,
-            "notify: quick choices=${choices.size} imageChoices=$imageChoices " +
-                "labels=${choices.values.take(4).map { QqFaceEmoji.stripChoiceMarks(it.toString()).take(12) }}",
-        )
         val remoteInput = android.app.RemoteInput.Builder(ReplyReceiver.INPUT_KEY)
             .setLabel("回复")
-            .setChoices(choices.values.take(4).toTypedArray())
             .build()
         val intent = Intent(ReplyReceiver.ACTION_REPLY).apply {
             setPackage(context.packageName)
+            data = notifyReplyUri(chatId)
             putExtra(ReplyReceiver.EXTRA_CHAT_ID, chatId)
+            putExtra(ReplyReceiver.EXTRA_REVISION, revision)
         }
         val mutable = if (android.os.Build.VERSION.SDK_INT >= 31) {
             android.app.PendingIntent.FLAG_MUTABLE
@@ -28390,6 +28833,7 @@ internal object QqBridge {
 
     /** push 线程只做入队；真正判断/发通知在单线程 executor 里（可安全阻塞查会话缓存）。 */
     private fun enqueueMessageNotification(chatId: String, record: Any?) {
+        if (!isNotificationTakeoverEnabled()) return
         if (chatId.isBlank() || record == null) return
         val msgId = (invokeGetter(record, "getMsgId") as? Number)?.toLong() ?: 0L
         if (msgId != 0L) {
@@ -28436,7 +28880,12 @@ internal object QqBridge {
         }
     }
 
-    private fun maybePostMessageNotification(chatId: String, record: Any?) {
+    private fun maybePostMessageNotification(
+        chatId: String,
+        record: Any?,
+        revisionOverride: String? = null,
+    ) {
+        if (!isNotificationTakeoverEnabled()) return
         // 前台且正在看该会话：不提醒。
         if (AppUiState.isForeground && AppUiState.currentChatId == chatId) {
             Log.i(TAG, "notify: skip chat=$chatId (foreground in this chat)")
@@ -28446,7 +28895,12 @@ internal object QqBridge {
         val handleAt = android.os.SystemClock.uptimeMillis()
         lastModuleHandleAt = handleAt
         if (preview.isMe) return
+        if (isNotifyEcho(chatId, preview)) {
+            Log.i(TAG, "notify: skip echo chat=$chatId")
+            return
+        }
         lastNotifyRecord[chatId] = record ?: return
+        val revision = revisionOverride ?: java.util.UUID.randomUUID().toString()
         if (preview.msgId != 0L) {
             notifyMsgIdToChat[preview.msgId] = chatId
             if (notifyMsgIdToChat.size > 200) notifyMsgIdToChat.clear()
@@ -28537,7 +28991,7 @@ internal object QqBridge {
         }
         // 系统会在通知发布时解析会话 channel（可能不是这里的 m3tim_messages），
         // 所以只按应用级偏好判断；真正是否成气泡由 BubbleExtractor 决定。
-        val bubblesAllowed =
+        val bubblesAllowed = isNotificationBubblesEnabled() &&
             appBubblePreference != android.app.NotificationManager.BUBBLE_PREFERENCE_NONE
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             Log.i(
@@ -28558,10 +29012,16 @@ internal object QqBridge {
         // 气泡通知不能 autoCancel：点通知/展开气泡会立刻把通知和气泡一起删掉。
         builder.setAutoCancel(!bubbleAttached)
         buildMessagingStyle(context, chatId, info, lines)?.let { builder.setStyle(it) }
-        replyAction(context, chatId)?.let { builder.addAction(it) }
+        if (isNotificationQuickReplyEnabled()) {
+            replyAction(context, chatId, revision)?.let { builder.addAction(it) }
+        }
         val notification = builder.build()
         runCatching {
+            notification.extras.putString(NOTIFY_EXTRA_CONVERSATION, notifyConversationKey(chatId))
+            notification.extras.putString(NOTIFY_EXTRA_REVISION, revision)
             manager.notify(chatId.hashCode(), notification)
+            if (notifyCurrentRevisions.size > 200) notifyCurrentRevisions.clear()
+            notifyCurrentRevisions[chatId] = revision
             lastModuleNotifyAt = android.os.SystemClock.uptimeMillis()
             Log.i(
                 TAG,
@@ -28595,6 +29055,7 @@ internal object QqBridge {
         chatType: Int,
         peerUin: Long,
     ): Boolean {
+        if (!isNotificationTakeoverEnabled()) return false
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as? android.app.NotificationManager ?: return false
         ensureNotifyChannel(context)
@@ -28615,6 +29076,7 @@ internal object QqBridge {
             return false
         }
         val info = chatId?.let { notifyChatInfo(it) }
+        val revision = java.util.UUID.randomUUID().toString()
         val body = content.replace('\n', ' ').take(80).ifBlank { "[新消息]" }
         val builder = if (android.os.Build.VERSION.SDK_INT >= 26) {
             android.app.Notification.Builder(context, NOTIFY_CHANNEL_ID)
@@ -28641,12 +29103,22 @@ internal object QqBridge {
             )
             buildMessagingStyle(context, chatId, info, appendNotifyLine(chatId, preview, nowMs))
                 ?.let { builder.setStyle(it) }
-            replyAction(context, chatId)?.let { builder.addAction(it) }
+            if (isNotificationQuickReplyEnabled()) {
+                replyAction(context, chatId, revision)?.let { builder.addAction(it) }
+            }
         }
         val notification = builder.build()
+        if (chatId != null) {
+            notification.extras.putString(NOTIFY_EXTRA_CONVERSATION, notifyConversationKey(chatId))
+            notification.extras.putString(NOTIFY_EXTRA_REVISION, revision)
+        }
         val id = chatId?.hashCode() ?: (messageId.ifBlank { "mipush_$notifyId" }).hashCode()
         return runCatching {
             manager.notify(id, notification)
+            if (chatId != null) {
+                if (notifyCurrentRevisions.size > 200) notifyCurrentRevisions.clear()
+                notifyCurrentRevisions[chatId] = revision
+            }
             lastModuleNotifyAt = android.os.SystemClock.uptimeMillis()
             Log.i(
                 TAG,
@@ -28672,6 +29144,7 @@ internal object QqBridge {
         info: StandbyNotifyHook.PushInfo,
         native: android.app.Notification,
     ): android.app.Notification? = runCatching {
+        if (!isNotificationTakeoverEnabled()) return@runCatching null
         ensureNotifyChannel(context)
         val channelId = native.channelId ?: NOTIFY_CHANNEL_ID
         val builder = android.app.Notification.Builder(context, channelId)

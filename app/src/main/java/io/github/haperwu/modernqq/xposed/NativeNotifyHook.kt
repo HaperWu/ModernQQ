@@ -102,9 +102,13 @@ internal object NativeNotifyHook {
                         }
                         // :MSF 待机离线通知：原生通知不经过主进程，用模块样式替换后继续走
                         // 原生 notify，保留原 channel 的声音/振动，避免重复提醒。
-                        val standby = runCatching {
-                            StandbyNotifyHook.match(notification, chain.args)
-                        }.getOrNull()
+                        val standby = if (QqBridge.isNotificationTakeoverEnabled()) {
+                            runCatching {
+                                StandbyNotifyHook.match(notification, chain.args)
+                            }.getOrNull()
+                        } else {
+                            null
+                        }
                         if (standby != null) {
                             val context = runCatching { QqBridge.notificationContext() }.getOrNull()
                             val replacement = context?.let {

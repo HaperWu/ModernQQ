@@ -210,6 +210,11 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object Settings : Route
 
+    /** 通知设置子页（「通知方式」选 ModernQQ 通知后进入；设置页「通知选项」常驻入口也进入）。 */
+    @Parcelize
+    @Serializable
+    data object NotificationOptions : Route
+
     @Parcelize
     @Serializable
     data object ColorPalette : Route

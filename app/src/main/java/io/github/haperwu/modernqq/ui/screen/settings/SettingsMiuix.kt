@@ -12,7 +12,10 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopBarGlassButton
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -32,10 +35,17 @@ import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -50,6 +60,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -57,6 +68,9 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -130,7 +144,7 @@ fun SettingPagerMiuix(
                     outerBottomPadding = 6.dp,
                     // 列表本身已有 12dp 水平 padding；这里再叠加默认 12dp 会变成 24dp 边距（偏大）。
                     outerHorizontalPadding = 0.dp,
-                    items = listOf(
+                    items = listOfNotNull(
                         CardItem("uiMode") {
                             // Phase 2f：backdrop 可用时用 miuix-glass 玻璃下拉，否则回退旧 Overlay 弹层。
                             MiuixDropdownPreference(
@@ -213,6 +227,47 @@ fun SettingPagerMiuix(
                                 onCheckedChange = actions.onSetShowChannelOnHome,
                             )
                         },
+                        CardItem("notificationMode") {
+                            MiuixDropdownPreference(
+                                title = stringResource(R.string.settings_notification_mode),
+                                summary = stringResource(R.string.settings_notification_mode_summary),
+                                items = listOf(
+                                    stringResource(R.string.settings_notification_mode_modernqq),
+                                    stringResource(R.string.settings_notification_mode_native),
+                                ),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Notifications,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                selectedIndex = uiState.notificationMode,
+                                backdrop = backdrop,
+                                onSelectedIndexChange = { index ->
+                                    actions.onSetNotificationMode(index)
+                                    if (index == 0) actions.onOpenNotificationOptions()
+                                },
+                            )
+                        },
+                        if (uiState.notificationMode == 0) {
+                            CardItem("notificationOptions") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.settings_notification_options),
+                                    summary = stringResource(R.string.settings_notification_options_summary),
+                                    onClick = actions.onOpenNotificationOptions,
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                )
+                            }
+                        } else null,
                     ),
                 )
                 item(key = "note") {
@@ -233,6 +288,7 @@ fun SettingPagerMiuix(
                 }
             }
         }
+
     }
 }
 
