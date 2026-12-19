@@ -3,6 +3,8 @@
 - 版本号：`app/build.gradle.kts` → `versionCode = 22` / `versionName = "0.9.6"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.6` / `versionCode=22`。
 - 产物：`app/build/outputs/apk/release/app-release.apk`，**4,691,025 B**，sha256 `4e0c12b64976c7c3ee6e964fd7e119e73f815f85b21518d3fd25aa628f16967c`；`aapt2 dump badging` → `versionCode='22' versionName='0.9.6'`。
 - 本版内容：VHAqq 迁移 P1（图片查看器左右滑/九宫格「聊天图片/视频」/历史上拉分页收集/视频播放进全屏/超长图区域解码/相册选图确认 + QQ 编辑器/相机临时文件复制后删除）；本地补丁：图片查看器双击放大/还原 220ms 缓动动画、视频查看器双指/双击放大 + 全屏横屏（SENSOR_LANDSCAPE + 隐藏系统栏）。
+- 装机（新机 `7d047e79`）：`pm install -r` → Success；`dumpsys package` → `versionCode=22 versionName=0.9.6`；LSPosed 重新注册（APK 路径 `/data/app/~~M2iRrXmZxsECHJPehHIsXA==/io.github.haperwu.modernqq-r2Su784E5W_D2BE6TYwlzw==/base.apk`）→ 推回 db → reboot → 解锁 → 冷启 QQ；`ModernQQ:` 日志在、8 会话列表正常、`FATAL EXCEPTION` 0。
+- 提交：`01a203b release: v0.9.6 (versionCode 22)`，tag `22-0.9.6`；两仓库 release 均上传 `ModernQQ-v0.9.6.apk`（4,691,025 B，sha256 `4e0c12b64976c7c3ee6e964fd7e119e73f815f85b21518d3fd25aa628f16967c`）：`HaperWu/ModernQQ`、`Xposed-Modules-Repo/io.github.haperwu.modernqq`。
 - 未做：P2 语音（按住说话、MediaRecorder、录音浮层、震动、转文字）。
 
 ### 09:08 视频查看器支持双指/双击放大 + 全屏横屏（本地补丁，未提交）
