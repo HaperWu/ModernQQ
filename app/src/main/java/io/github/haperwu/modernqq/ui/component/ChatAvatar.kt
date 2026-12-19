@@ -51,7 +51,11 @@ fun ChatAvatar(
 ) {
     // 按显示尺寸解码：列表 40~48dp 只需 ~144px，避免小头像全按 256px 解码占内存/带宽。
     val avatarMaxDimension = (size.value * 3).toInt().coerceIn(96, 256)
-    val realAvatar = rememberLocalImage(avatarPath, maxDimension = avatarMaxDimension)
+    val realAvatar = rememberLocalImage(
+        avatarPath,
+        maxDimension = avatarMaxDimension,
+        retryWhileMissing = true,
+    )
     val uiMode = LocalUiMode.current
     val gradients = rememberAvatarGradients()
     val gradient = gradients[seed.coerceAtLeast(0) % gradients.size]

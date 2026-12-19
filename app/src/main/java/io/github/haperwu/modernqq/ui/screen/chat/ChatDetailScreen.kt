@@ -771,6 +771,7 @@ private fun ChatDetailContent(
                 type = if (isImage) ChatMessageType.IMAGE else ChatMessageType.FILE,
                 content = if (isImage) "[图片]" else file.name,
                 timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                timestampMs = System.currentTimeMillis(),
                 isRead = true,
                 fileSize = if (isImage) "" else formatMediaSize(file.length()),
                 imagePath = if (isImage) file.absolutePath else null,
@@ -796,7 +797,8 @@ private fun ChatDetailContent(
                     AppDataSources.messageSource?.loadMessages(chat.id)
                 }
                 if (reloaded != null) {
-                    baseMessages = reloaded
+                    // 真实回显可能暂时缺图片路径：先合并本地预览再清掉乐观气泡。
+                    baseMessages = reloaded.adoptLocalMedia(localMessages)
                     localMessages = emptyList()
                 }
                 withContext(Dispatchers.IO) {
@@ -895,6 +897,7 @@ private fun ChatDetailContent(
                 type = ChatMessageType.VIDEO,
                 content = "[" + context.getString(R.string.chat_video_title) + "]",
                 timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                timestampMs = System.currentTimeMillis(),
                 isRead = true,
                 fileSize = formatMediaSize(file.length()),
                 mediaPath = file.absolutePath,
@@ -930,7 +933,8 @@ private fun ChatDetailContent(
                     AppDataSources.messageSource?.loadMessages(chat.id)
                 }
                 if (reloaded != null) {
-                    baseMessages = reloaded
+                    // 真实回显可能暂时缺视频缩略图/路径：先合并本地预览再清掉乐观气泡。
+                    baseMessages = reloaded.adoptLocalMedia(localMessages)
                     localMessages = emptyList()
                 }
                 withContext(Dispatchers.IO) {
@@ -1014,6 +1018,7 @@ private fun ChatDetailContent(
                 type = ChatMessageType.IMAGE,
                 content = "[表情]",
                 timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                timestampMs = System.currentTimeMillis(),
                 isRead = true,
                 fileSize = "",
                 imagePath = path,
@@ -1035,7 +1040,7 @@ private fun ChatDetailContent(
                     AppDataSources.messageSource?.loadMessages(chat.id)
                 }
                 if (reloaded != null) {
-                    baseMessages = reloaded
+                    baseMessages = reloaded.adoptLocalMedia(localMessages)
                     localMessages = emptyList()
                 }
                 withContext(Dispatchers.IO) {
@@ -1858,6 +1863,25 @@ private fun ChatDetailContent(
             Log.d("ModernQQ", "ime: chat detail keyed chat=${chat.id}")
         }
         val chatListScrollState = remember { ChatListScrollState() }
+        // 按 chatId 复用 LazyListState：从聊天记录/图片等子页面返回时滚动位置天然保持，
+        // 不再依赖 index/offset 恢复（对齐 Material3TIM 3a2a678）。
+        val chatScrollHolder = remember(chat.id) { ChatScrollStateStore.holder(chat.id) }
+        val chatListLazyState = chatScrollHolder.listState
+        // 离开聊天页时记录去向：前往子页面则返回时保留位置；直接回会话列表则下次重新进入视为新打开。
+        val navForScroll = LocalNavigator.current
+        DisposableEffect(chat.id) {
+            onDispose {
+                val top = runCatching { navForScroll.current() }.getOrNull()
+                val toChild = top is Route.ChatRecord ||
+                    top is Route.ChatImage ||
+                    top is Route.ChatVideo ||
+                    top is Route.Forward ||
+                    top is Route.ChatInfo ||
+                    top is Route.ChatSearch
+                chatScrollHolder.leftToChild = toChild
+                if (!toChild) chatScrollHolder.initialScrollDone = false
+            }
+        }
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
@@ -1923,6 +1947,7 @@ private fun ChatDetailContent(
             onSendSuperEmoji = onSendSuperEmoji,
             onSendSystemFace = onSendSystemFace,
             imeController = imeController,
+            listState = chatListLazyState,
         )
 
         UiMode.Material -> ChatDetailMaterial(
@@ -1983,6 +2008,7 @@ private fun ChatDetailContent(
             onSendSuperEmoji = onSendSuperEmoji,
             onSendSystemFace = onSendSystemFace,
             imeController = imeController,
+            listState = chatListLazyState,
         )
         }
 
@@ -2112,16 +2138,26 @@ internal fun mergeHistoryMessages(
     val realMessages = latest.filterNot { it.id.startsWith("local_") }
     val pendingLocal = latest.filter { it.id.startsWith("local_") }
     // 真实消息（含引用）已经出现在服务端列表里后，同内容的本地区气泡要去掉，避免双气泡。
+    // 但真实媒体消息可能暂时缺路径（bridge 异步下载）：先把本地预览合并进真实消息，再隐藏本地气泡，避免图片/视频闪没。
+    val adoptedReal = HashMap<String, ChatMessage>()
     val activeLocal = pendingLocal.filter { local ->
-        realMessages.none { real ->
-            real.isMe == local.isMe &&
-                real.type == local.type &&
-                real.content == local.content &&
-                (local.timestampMs <= 0L ||
-                    kotlin.math.abs(real.timestampMs - local.timestampMs) < 15_000L)
+        val matched = realMessages
+            .filter { isOptimisticEcho(local, it, windowMs = 15_000L) }
+            .minByOrNull {
+                if (local.timestampMs > 0L) {
+                    kotlin.math.abs(it.timestampMs - local.timestampMs)
+                } else {
+                    -it.timestampMs
+                }
+            }
+        if (matched != null) {
+            adoptedReal[matched.id] = matched.withLocalMediaFallback(local)
+            false
+        } else {
+            true
         }
     }
-    val all = latest.filterNot { it.id.startsWith("local_") } + activeLocal
+    val all = realMessages.map { adoptedReal[it.id] ?: it } + activeLocal
     val seen = HashSet<String>(older.size + all.size)
     val merged = ArrayList<ChatMessage>(older.size + all.size)
     older.forEach { if (seen.add(it.id)) merged.add(it) }
@@ -2142,6 +2178,68 @@ internal fun mergeHistoryMessages(
             }
         }
     }
+}
+
+/**
+ * 服务端回显的媒体消息可能暂时还没有 imagePath / videoThumbPath / videoPath（bridge 异步下载），
+ * 这时不能直接用真实消息覆盖乐观消息，否则本地预览/缩略图会瞬间丢失，气泡变成灰底播放占位。
+ * 用真实消息的 msgId/seq/sendState 等，但媒体字段优先真实值（且文件真实存在）、缺失时回退本地值。
+ */
+private fun String?.existingFileOr(fallback: String?): String? =
+    this?.takeIf { it.isNotBlank() && java.io.File(it).isFile } ?: fallback
+
+internal fun ChatMessage.withLocalMediaFallback(local: ChatMessage): ChatMessage {
+    if (this === local) return this
+    val mergedParts = when {
+        parts.isEmpty() -> local.parts
+        local.parts.isEmpty() -> parts
+        else -> parts.mapIndexed { index, part ->
+            val localPart = local.parts.getOrNull(index)
+            if (part.kind == ChatPartKind.IMAGE && localPart?.kind == ChatPartKind.IMAGE &&
+                part.imagePath.existingFileOr(null) == null
+            ) {
+                part.copy(imagePath = localPart.imagePath.existingFileOr(part.imagePath) ?: localPart.imagePath)
+            } else {
+                part
+            }
+        }
+    }
+    return copy(
+        imagePath = imagePath.existingFileOr(local.imagePath),
+        mediaPath = mediaPath.existingFileOr(local.mediaPath),
+        videoPath = videoPath.existingFileOr(local.videoPath),
+        videoThumbPath = videoThumbPath.existingFileOr(local.videoThumbPath),
+        imageWidth = imageWidth.takeIf { it > 0 } ?: local.imageWidth,
+        imageHeight = imageHeight.takeIf { it > 0 } ?: local.imageHeight,
+        videoSeconds = videoSeconds.takeIf { it > 0 } ?: local.videoSeconds,
+        fileSize = fileSize.ifBlank { local.fileSize },
+        isEmojiImage = isEmojiImage || local.isEmojiImage,
+        parts = mergedParts,
+    )
+}
+
+/** 乐观消息与真实消息是否同一条（媒体消息允许 content 被服务端改写，按 type+时间兜底）。 */
+private fun isOptimisticEcho(local: ChatMessage, real: ChatMessage, windowMs: Long): Boolean {
+    if (local.isMe != real.isMe) return false
+    if (local.timestampMs > 0L && real.timestampMs > 0L &&
+        kotlin.math.abs(real.timestampMs - local.timestampMs) > windowMs
+    ) {
+        return false
+    }
+    if (real.type == local.type && real.content == local.content) return true
+    return real.type == local.type &&
+        (local.type == ChatMessageType.IMAGE || local.type == ChatMessageType.VIDEO)
+}
+
+/** 发送成功后 reload：真实回显可能暂时缺媒体路径，先合并本地预览再清掉本地乐观气泡。 */
+private fun List<ChatMessage>.adoptLocalMedia(locals: List<ChatMessage>): List<ChatMessage> {
+    if (locals.isEmpty()) return this
+    val fallbackById = HashMap<String, ChatMessage>(size)
+    forEach { real ->
+        val local = locals.firstOrNull { isOptimisticEcho(it, real, windowMs = 15_000L) }
+        if (local != null) fallbackById[real.id] = real.withLocalMediaFallback(local)
+    }
+    return if (fallbackById.isEmpty()) this else map { fallbackById[it.id] ?: it }
 }
 
 /** 历史消息时间分隔条文案（今天/昨天/M月d日 + HH:mm）。 */

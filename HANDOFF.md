@@ -1,3 +1,64 @@
+### 12:21 发版 v0.9.8（versionCode 24）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 24` / `versionName = "0.9.8"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.8` / `versionCode=24`。
+- 包含内容：Material3TIM v0.3.0 → ModernQQ 迁移 P0 批次全部改动（`1d0830c`/`d6cc757`/`888457c`/`fc64ac3`/`79f6780`/`da774ac`/`3a2a678`/`92a48a1`）：置顶 badge 清理、免打扰未读对比度、左滑引用阈值、媒体乐观回显本地预览、头像有限重试与群头像下载、release 调试日志门控、聊天页滚动状态复用与回底按钮两气泡阈值。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 14s**；APK 4,712,373 B，sha256 `43b0eafc4a02edbf6b82b65f3c76dc5582027643a9c4763f62f15f12d5c468ea`。
+
+### 12:18 Material3TIM v0.3.0 → ModernQQ 迁移：聊天页滚动状态复用 + 回底按钮两气泡阈值（3a2a678 + 92a48a1，未提交）
+
+- 来源：`Material3TIM` `3a2a678`「fix: 修复聊天页返回后滚动错位与返回最底部失效」、`92a48a1`「fix: 恢复聊天页回到最底部按钮的两气泡阈值逻辑」。
+- 新增 `ui/screen/chat/ChatScrollStateStore.kt`：`ChatScrollStateHolder(chatId) { listState, initialScrollDone, leftToChild }` + `ChatScrollStateStore.holder(chatId)`（LRU 上限 24）；共享 `LazyListState.isNearChatBottom(messages)` / `estimateBubbleHeightPx`（可见 TEXT 气泡高度中位数，距底 ≤ 2 个气泡视为在底部）与 `@Composable rememberNearChatBottom(listState, messages)`。
+- `ChatDetailScreen.kt`（`ChatDetailContent` 的 `key(chat.id)` 内）：`chatScrollHolder = remember(chat.id) { ChatScrollStateStore.holder(chat.id) }`、`chatListLazyState`；`DisposableEffect(chat.id)` 的 onDispose 判断 `navForScroll.current()` 是否为 `Route.ChatRecord / ChatImage / ChatVideo / Forward / ChatInfo / ChatSearch` → 写 `leftToChild`，非子页面时 `initialScrollDone = false`；两套 UI 传入 `listState = chatListLazyState`。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：函数新增 `listState: LazyListState` 参数并删除局部 `rememberLazyListState()`；新增 `isChatPageTop`（`derivedStateOf { navigator.current() is Route.ChatDetail }`）；删除 `savedAnchor*` 记录/恢复与第二帧校正，改为 holder + `initialScrollRequested = scrollHolder.initialScrollDone`，首次 SideEffect `if (!scrollHolder.leftToChild) listState.requestScrollToItem(groupedMessages.lastIndex, Int.MAX_VALUE)`；新消息 effect `prev.count < 0 -> Unit`，仅 `isChatPageTop` 时 `lastIsMe || atBottomNow` 才 `animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)`；`onBackToBottom` 改 `animateScrollToItem(target, Int.MAX_VALUE)`；`bottomFabVisible` 改为基于 `rememberNearChatBottom`（`!nearChatBottom && !scrollInProgress` → 延迟 1s 显示）。
+- 未迁上游同 commit 的 Miuix 顶栏头像几何测量；未引入上游 `ChatAutoFollow.kt`（ModernQQ 无输入区重构/共享状态机），自动跟随仍用 `!canScrollForward` 判定。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 6s（3a2a678）/ 5s（含 92a48a1）；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 4s**；APK 4,712,373 B，sha256 `b5f1566b123522f798a2d92cdcc6a3b19ec53bacb06852c4ad05c850c07e7abe`；版本号 0.9.7 / 23 未改；未 commit/push、未装机。
+- 待用户点按验收：会话滚到中段 → 进图片/聊天记录页 → 返回位置保持不抖；从会话列表重新进入仍滚到底部；上滑离开底部超过约两个气泡高度才出现「回到底部」按钮，点击回到真正末尾（聊天记录大卡片不被截断）。
+
+### 11:53 Material3TIM v0.3.0 → ModernQQ 迁移：P0 诊断日志收口 + 头像缓存 mtime/群头像下载（da774ac 部分，未提交）
+
+- 来源：`Material3TIM` `da774ac`「fix: P0 可靠性收口 + 调试日志收口」。
+- `xposed/QqBridge.kt`：
+  - 新增 `import io.github.haperwu.modernqq.BuildConfig` 与 `private val verboseDebugLogs: Boolean = BuildConfig.DEBUG`。
+  - release 收口的诊断日志：`loadMessages(...) msgs`、`reply element ready`、`atMe:`、`reply element:`、`fetchMessagesByIds(): no records / fetched`、`pic missing:`、`logOnceRecordMedia()`（record 媒体 probe 全部直接 return）。错误级 `Log.e/w` 与状态日志保留。
+  - 新增 `requestGroupAvatarDownload(groupCode)`（`IKernelAvatarService.forceDownloadGroupAvatar(groupCode, size, callback)`，`avatarDownloadRequested` 去重，`scheduleLiveChatsRefresh` 回调，`isMappingSideEffectsSuppressed` 守卫）；`chatAvatarPath` 群分支路径不可用时调用。
+- `ui/component/LocalBitmap.kt`：`LocalImageCache.key` 加文件 `lastModified():length()` 戳，文件被覆盖后自动重新解码。
+- 未迁（ModernQQ 当前无对应功能/入口）：频道 Cookie 身份隔离（`openInTimBrowser`）、多账号列表/switchAccount、切号清 `LocalImageCache`（`MainActivity.kt` 无账号切换入口）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s（两次）；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 7s**；APK 4,714,361 B，sha256 `1e0591832004fd127e71d1df4dde1f33cbea41804630ea034e34f339bcc0b67b`；版本号 0.9.7 / 23 未改；未 commit/push、未装机。
+- 待用户点按验收：release 包下长聊/翻历史不再逐条刷 `ModernQQ: loadMessages/atMe/reply element/pic missing` 日志；头像被更新后重新显示新图；群头像占位后 1~5 秒内自动出现。
+
+### 11:46 Material3TIM v0.3.0 → ModernQQ 迁移：P0 头像缺失短时缓存 + 有限重试（79f6780，未提交）
+
+- 来源：`Material3TIM` `79f6780`「fix: 头像加载缺失结果短时缓存 + 有限重试」。
+- `ui/component/LocalBitmap.kt`：`rememberLocalImage(path, maxDimension, retryWhileMissing = false)` 新增有限重试（最多 20 次；文件存在但解码失败重试 3 次、150ms；文件不存在 250ms 间隔，约 5s）；`key` 含 `retryWhileMissing`。
+- `ui/component/ChatAvatar.kt`：`rememberLocalImage(..., retryWhileMissing = true)`。
+- `xposed/QqBridge.kt`：
+  - 新增 `legacyHeadMissAt: ConcurrentHashMap<Long, Long>`；`legacyHashHeadPath` 不再永久缓存 `""`，缺失只做 1.5s 防抖（`SystemClock.uptimeMillis()`），找到文件后移除 miss。
+  - `userAvatarPath` / `memberAvatarPath`：路径非空但 `!pathUsable(path)` 时也 `requestAvatarDownload(uid, realUin)`。
+  - `chatAvatarPath` 改为块体，`if (!pathUsable(path)) requestAvatarDownload(meta.peerUid, meta.peerUin)`；群分支保持原逻辑（未含群头像下载触发）。
+- 未迁：`resetSessionState` 清理 legacy 缓存（ModernQQ 当前没有多账号切换/会话重置函数，留待多账号迁移时补）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 28s；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 22s**；APK 4,711,429 B，sha256 `720133d032168697fb68450ec865b6e21c2db6c55010e44210be0caa8368ece5`；版本号 0.9.7 / 23 未改；未 commit/push、未装机。
+- 待用户点按验收：首屏头像占位后 1~5 秒内自动出现（不再永久空白/渐变）；换账号后头像不串（当前版本无多账号切换）。
+
+### 11:45 Material3TIM v0.3.0 → ModernQQ 迁移：P0 媒体乐观回显保留本地预览（fc64ac3，未提交）
+
+- 来源：`Material3TIM` `fc64ac3`「fix: 媒体乐观消息回显时保留本地图片/视频预览」。
+- `ChatDetailScreen.kt`：
+  - 新增 `existingFileOr`（文件真实存在才采用）、`ChatMessage.withLocalMediaFallback(local)`（真实字段优先，imagePath/mediaPath/videoPath/videoThumbPath 缺失或文件不存在时回退乐观消息本地路径；宽高/时长/fileSize/isEmojiImage/parts 同步兜底）与 `isOptimisticEcho(local, real, windowMs)`（isMe + 时间窗 + type/content 匹配，图片/视频允许 content 被改写按 type 兜底）。
+  - `mergeHistoryMessages`：真实消息与本地乐观消息匹配时先 `withLocalMediaFallback` 合并进真实消息（`adoptedReal`），再隐藏本地气泡，避免双气泡/闪没；无 timestampMs 的本地消息取最近真实时间。
+  - 新增 `List<ChatMessage>.adoptLocalMedia(locals)`：发送成功 reload 后先用本地预览兜底再 `localMessages = emptyList()`，覆盖图片/视频/自定义表情三处发送 reload（替代原来的直接覆盖）。
+  - 图片/视频/表情乐观 `ChatMessage` 补 `timestampMs = System.currentTimeMillis()`，让 15s 时间窗匹配有效（原为 0，仅靠 content 匹配）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 3s；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 3s**；APK 4,712,925 B，sha256 `bda60084a6222e78f15a4f1340785de52fa8a42cc01aa0bd867ba6fa31bc4fc1`；版本号 0.9.7 / 23 未改；未 commit/push、未装机。
+- 待用户点按验收：发图片/视频/自定义表情，回显瞬间本地预览不闪没、不变灰底占位、无双气泡；缩略图下载完后正常更新。
+
+### 11:29 Material3TIM v0.3.0 → ModernQQ 迁移：P0 低风险 3 项（未提交）
+
+- 上游：`Material3TIM/` fetch 到 `origin/main=404215d`（v0.3.0），本地工作区仍留 `ab6d869`（v0.2.0，未 checkout）。评估表与执行顺序写入 `docs/Material3TIM-v0.3.0迁移.md`。
+- 批次 1：置顶 badge 清理（上游 `1d0830c`）：`ChatMaterial.kt` 删除 `StatusTag(chat_pinned)` 与 `StatusTag` import；`ChatMiuix.kt` 同删；`strings.xml` 删 `chat_pinned`。`compileDebugKotlin` BUILD SUCCESSFUL in 4s。
+- 批次 2：免打扰未读徽标对比度（上游 `d6cc757`）：`ChatMaterial.kt`/`ChatMiuix.kt` muted unread 改 `secondaryContainer`/`onSecondaryContainer`。`compileDebugKotlin` BUILD SUCCESSFUL in 2s。
+- 批次 3：降低左滑引用触发距离（上游 `888457c`）：`SwipeToReplyRow.kt` `MinSwipeThreshold 112.dp→64.dp`、`SwipeThresholdWidthRatio 0.35f→0.22f`，注释同步。`compileDebugKotlin` BUILD SUCCESSFUL in 1s。
+- 批次汇总：`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 4s**；APK 4,711,501 B，sha256 `2b0531555fc0f2339dcc8c09c5bd5a8a8d1a3a89145051a23fa0630275672c13`；版本号/签名/module.prop 未改（0.9.7 / 23）；未 commit/push、未装机。
+- 待用户点按验收：会话列表置顶会话无「置顶」标签；免打扰会话未读数更清楚；会话内左滑引用更易触发且不误触。
+
 ### 10:59 v0.9.7 发布与装机记录
 
 - 提交：`269717b release: v0.9.7 (versionCode 23)`（已 rebase 到远端 main `e9ee432`），tag `23-0.9.7`；`git ls-remote` 校验 main 与 tag 均指向 `269717b`。

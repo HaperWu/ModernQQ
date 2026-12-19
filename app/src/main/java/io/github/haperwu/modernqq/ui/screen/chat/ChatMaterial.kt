@@ -104,7 +104,6 @@ import io.github.haperwu.modernqq.ui.component.material.SegmentedItem
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
 import io.github.haperwu.modernqq.ui.component.material.trackPressPosition
 import io.github.haperwu.modernqq.ui.component.material.SegmentedListItem
-import io.github.haperwu.modernqq.ui.component.statustag.StatusTag
 
 /**
  * 消息页 Material 3 Expressive 实现：布局对齐 KernelSU 超级用户列表
@@ -569,13 +568,6 @@ internal fun ChatListRowMaterial(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (chat.isPinned) {
-                            StatusTag(
-                                label = stringResource(R.string.chat_pinned),
-                                backgroundColor = colorScheme.secondaryContainer,
-                                contentColor = colorScheme.onSecondaryContainer,
-                            )
-                        }
                         if (chat.isMuted) {
                             Icon(
                                 imageVector = Icons.Filled.NotificationsOff,
@@ -585,16 +577,17 @@ internal fun ChatListRowMaterial(
                             )
                         }
                         if (chat.unreadCount > 0) {
-                            // 免打扰会话的未读徽标用更淡的 surfaceVariant 角色，与正常未读（primary）区分。
+                            // 免打扰未读：用配色方案里的 secondaryContainer 而不是低对比的
+                            // surfaceVariant；在会话卡片底色上更亮、仍与正常未读（primary）区分。
                             val mutedUnread = chat.isMuted
                             Badge(
                                 containerColor = if (mutedUnread) {
-                                    colorScheme.surfaceVariant
+                                    colorScheme.secondaryContainer
                                 } else {
                                     colorScheme.primary
                                 },
                                 contentColor = if (mutedUnread) {
-                                    colorScheme.onSurfaceVariant
+                                    colorScheme.onSecondaryContainer
                                 } else {
                                     colorScheme.onPrimary
                                 },

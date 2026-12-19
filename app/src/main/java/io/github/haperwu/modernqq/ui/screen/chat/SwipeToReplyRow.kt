@@ -35,15 +35,16 @@ import kotlin.math.max
 import top.yukonga.miuix.kmp.anim.folmeSpring
 
 /**
- * 左滑引用阈值常量（与 Miuix 交互原则对齐）：
- * - 触发距离：max(112.dp, 行宽 35%)（Miuix 无现成横向 swipe 组件，参考其下拉刷新「需明显位移 + 意图判定」）；
+ * 左滑引用阈值常量：
+ * - 触发距离：max(64.dp, 行宽 22%)；原 112dp/35% 在手机上约 130dp，很难触发，
+ *   现在约 80~90dp，同时保留纵向滚动/右滑返回的方向锁定避免误触；
  * - 方向锁定：过 touchSlop 时 |dy| >= |dx| 判为纵向滚动、不消费；右滑判为返回手势、不消费；
  * - 超出最大位移后按 0.35 系数阻尼（参考 Miuix SpringMath.obtainDampingDistance 的 overscroll 阻尼思路）。
  */
-private val MinSwipeThreshold = 112.dp
+private val MinSwipeThreshold = 64.dp
 
-/** 行宽比例阈值：行宽 35%（窄消息行更远，宽行需要更明显动作）。 */
-private const val SwipeThresholdWidthRatio = 0.35f
+/** 行宽比例阈值：行宽 22%（窄消息行更远，宽行需要更明显动作）。 */
+private const val SwipeThresholdWidthRatio = 0.22f
 
 /** 最大跟手位移 = 阈值 + 该额外距离，超出部分按阻尼系数衰减。 */
 private val MaxSwipeExtra = 56.dp
@@ -92,7 +93,7 @@ internal fun SwipeToReplyRow(
     val minThresholdPx = with(density) { MinSwipeThreshold.toPx() }
     val maxSwipeExtraPx = with(density) { MaxSwipeExtra.toPx() }
     var rowWidthPx by remember(messageId) { mutableStateOf(0f) }
-    // 触发距离：max(112dp, 行宽 * 35%)
+    // 触发距离：max(64dp, 行宽 * 22%)
     val thresholdPx = max(minThresholdPx, rowWidthPx * SwipeThresholdWidthRatio)
     val maxSwipePx = thresholdPx + maxSwipeExtraPx
     val offsetX = remember(messageId) { Animatable(0f) }
@@ -131,7 +132,7 @@ internal fun SwipeToReplyRow(
                     if (!enabled) return@pointerInput
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
-                        // 每次手势开始时读取行宽（onSizeChanged 后更新），按 max(112dp, 行宽*35%) 计算阈值。
+                        // 每次手势开始时读取行宽（onSizeChanged 后更新），按 max(64dp, 行宽*22%) 计算阈值。
                         val width = rowWidthPx
                         val threshold = max(minThresholdPx, width * SwipeThresholdWidthRatio)
                         val maxSwipe = threshold + maxSwipeExtraPx

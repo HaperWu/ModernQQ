@@ -1,3 +1,11 @@
+## 14. Material3TIM v0.3.0 → ModernQQ 迁移策略（2026-12-19）
+
+- 背景：上游 `linx3141/Material3TIM` v0.2.0（`ab6d869`）→ v0.3.0（`404215d`）共 58 个 commit、125 个文件、+14,081/-1,725；ModernQQ 已独立演化到 0.9.7，架构与命名均以 ModernQQ 为准。
+- 选择：继续按「不 cherry-pick、不整目录覆盖」手工落逻辑；上游 `TimBridge`/`Material3TIM`/`TIM` 命名映射到 `QqBridge`/`ModernQQ`/`QQ`；保留版本号/签名/module.prop/包名；参考目录 `Material3TIM/` 只 fetch 不 checkout。
+- 原因：上游 v0.3.0 的核心大改（通知接管/多账号/频道页/输入区重构）与 ModernQQ 现有实现（VHAqq 迁移后的语音输入、已删除的自建通知等）耦合度高，整文件覆盖会破坏现有功能。
+- 执行顺序：P0 低风险视觉/常量 → P0 中等风险（乐观消息/头像/日志）→ P0 高风险（滚动恢复/输入区）→ P1 → P2；每批单独构建并更新 HANDOFF/TODO。
+- 影响文件：见 `docs/Material3TIM-v0.3.0迁移.md`；本批涉及 `ChatMaterial.kt`、`ChatMiuix.kt`、`SwipeToReplyRow.kt`、`strings.xml`。
+
 ## 13. 删除语音「转文字」选项（2026-12-19）
 
 - 背景：用户要求删掉按住说话浮层里的「转文字」入口（m25887）。

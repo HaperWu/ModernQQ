@@ -92,7 +92,6 @@ import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.component.miuix.SearchBox
 import io.github.haperwu.modernqq.ui.component.miuix.SearchPager
-import io.github.haperwu.modernqq.ui.component.statustag.StatusTag
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Card
@@ -643,13 +642,6 @@ private fun ChatRowContentMiuix(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (chat.isPinned) {
-                        StatusTag(
-                            label = stringResource(R.string.chat_pinned),
-                            backgroundColor = colorScheme.primaryContainer,
-                            contentColor = colorScheme.onPrimaryContainer,
-                        )
-                    }
                     if (chat.isMuted) {
                         Icon(
                             imageVector = MiuixIcons.VolumeOff,
@@ -659,17 +651,17 @@ private fun ChatRowContentMiuix(
                         )
                     }
                     if (chat.unreadCount > 0) {
-                        // 免打扰会话的未读徽标用更淡的 surfaceVariant 角色（Miuix 等价配色），
-                        // 文字用其 surface 上的次级文字色 onSurfaceVariantSummary，与正常未读（primary）区分。
+                        // 免打扰未读：用 Miuix 配色方案里的 secondaryContainer 角色，避免
+                        // surfaceVariant 在会话卡片底色上对比度过低；仍与正常未读（primary）区分。
                         val mutedUnread = chat.isMuted
                         Badge(
                             containerColor = if (mutedUnread) {
-                                colorScheme.surfaceVariant
+                                colorScheme.secondaryContainer
                             } else {
                                 colorScheme.primary
                             },
                             contentColor = if (mutedUnread) {
-                                colorScheme.onSurfaceVariantSummary
+                                colorScheme.onSecondaryContainer
                             } else {
                                 colorScheme.onPrimary
                             },

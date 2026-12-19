@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -26,7 +27,13 @@ object LocalImageCache {
      */
     private const val MAX_BYTES = 32L * 1024 * 1024
 
-    private fun key(path: String, maxDimension: Int): String = "$path@$maxDimension"
+    private fun key(path: String, maxDimension: Int): String {
+        // 文件可能被宿主覆盖写入（头像更新/换账号复用同一路径）：key 带上 mtime+size，
+        // 文件变化后自动 miss 并重新解码，避免一直用旧 bitmap。
+        val file = java.io.File(path)
+        val stamp = if (file.isFile) "${file.lastModified()}:${file.length()}" else "0:0"
+        return "$path@$maxDimension@$stamp"
+    }
 
     private fun bytesOf(bitmap: ImageBitmap): Long =
         bitmap.width.toLong() * bitmap.height.toLong() * 4L
@@ -56,21 +63,42 @@ object LocalImageCache {
     }
 }
 
-/** 读取本地图片；[maxDimension] 限制解码后的最大边长，避免大图占内存。 */
+/**
+ * 读取本地图片；[maxDimension] 限制解码后的最大边长，避免大图占内存。
+ *
+ * [retryWhileMissing]：头像等「文件可能正在被 QQ 写入」的场景传 true：首次解码失败/文件尚不存在时
+ * 在有限时间内重试，避免文件后来落地了 UI 仍永久显示占位。
+ */
 @Composable
-fun rememberLocalImage(path: String?, maxDimension: Int = 1280): ImageBitmap? {
+fun rememberLocalImage(
+    path: String?,
+    maxDimension: Int = 1280,
+    retryWhileMissing: Boolean = false,
+): ImageBitmap? {
     if (path.isNullOrBlank()) return null
     // 缓存 key 带上解码尺寸：详情页按原图尺寸解码，不能被气泡的缩略解码结果顶掉。
-    var image by remember(path, maxDimension) {
+    var image by remember(path, maxDimension, retryWhileMissing) {
         mutableStateOf(LocalImageCache.get(path, maxDimension))
     }
-    LaunchedEffect(path, maxDimension) {
-        if (image == null) {
+    LaunchedEffect(path, maxDimension, retryWhileMissing) {
+        if (image != null) return@LaunchedEffect
+        var attempts = 0
+        while (image == null && attempts < 20) {
             val decoded = withContext(Dispatchers.IO) { decodeFile(path, maxDimension) }
             if (decoded != null) {
                 LocalImageCache.put(path, maxDimension, decoded)
                 image = decoded
+                break
             }
+            if (!retryWhileMissing) break
+            val exists = withContext(Dispatchers.IO) {
+                val file = java.io.File(path)
+                file.isFile && file.length() > 0L
+            }
+            attempts++
+            // 文件存在但暂时解码失败（可能正在写入）时只重试几次；文件不存在时多等一会。
+            if (exists && attempts >= 3) break
+            delay(if (exists) 150L else 250L)
         }
     }
     return image

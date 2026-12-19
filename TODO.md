@@ -1,3 +1,22 @@
+## Material3TIM v0.3.0 → ModernQQ 迁移（2026-12-19 进行中，未提交）
+
+> 评估表/执行顺序见 `docs/Material3TIM-v0.3.0迁移.md`。策略：不改包名/版本号，不整目录覆盖，两套 UI 同步，逐项构建。
+
+- [x] P0-1 置顶 badge 清理（`1d0830c`，compileDebugKotlin 通过）
+- [x] P0-2 免打扰未读徽标对比度（`d6cc757`，compileDebugKotlin 通过）
+- [x] P0-3 降低左滑引用触发距离（`888457c`，compileDebugKotlin 通过）
+- [ ] P0 待用户点按验收以上 3 项
+- [x] P0-4 媒体乐观消息回显保留本地预览（`fc64ac3`，compileDebugKotlin + assembleRelease 通过）
+- [x] P0-5 头像缺失短时缓存+有限重试（`79f6780`，compileDebugKotlin + assembleRelease 通过；群头像下载触发未迁）
+- [x] P0-6 release 调试日志 `BuildConfig.DEBUG` 门控（`da774ac`；含 LocalImageCache mtime 键、群头像下载触发；compileDebugKotlin + assembleRelease 通过）
+- [ ] P0-6 未迁：频道 `openInTimBrowser` / 多账号 / 切号清缓存（ModernQQ 无对应功能，待后续）
+- [ ] P0 待用户点按验收 P0-4 媒体乐观回显
+- [x] P0-7 聊天页返回滚动错位/回到底部失效（`3a2a678` + `92a48a1`，新增 `ChatScrollStateStore.kt`，两套 UI 同步；compileDebugKotlin + assembleRelease 通过；未装机）
+- [ ] P0-7 未迁：上游 Miuix 顶栏头像几何测量（同 commit）、`ChatAutoFollow.kt` 共享状态机（自动跟随仍用 `!canScrollForward`）
+- [ ] P0 依赖项：频道 Cookie/身份隔离（依赖 P2 频道页）、拖动呼出键盘开关（依赖输入区重构 `ImeInsetDragController`）
+- [ ] P1：通知接管、消息发送状态/离线同步、AOSP 转场、机器人 Markdown/内联键盘、图文复合/多图/身份徽标、多选逐条/合并转发
+- [ ] P2：多账号切换、频道页、超级表情动画、TimBridge 拆分设计文档
+
 ## 语音（进行中）
 
 - 已修：QQ 9.2.55 的两个入口变更 —— 播放方法 `A(String,int)` → `z(String,int)`（fallback `v`/`u`，封装在 `QqBridge.invokePlay`）；设备 helper 初始化 `L()` 不存在导致 `audioplayer.e` 为 null → 新增 `ensureVoiceDevice()`（实测 `H()` 生效）。

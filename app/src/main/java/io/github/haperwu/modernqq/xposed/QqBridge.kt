@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import io.github.haperwu.modernqq.AppEnvironment
+import io.github.haperwu.modernqq.BuildConfig
 import io.github.haperwu.modernqq.data.model.AddFriendGroup
 import io.github.haperwu.modernqq.data.model.AddFriendSearchResult
 import io.github.haperwu.modernqq.data.model.AddFriendSettingInfo
@@ -89,6 +90,8 @@ import java.util.concurrent.TimeUnit
 internal object QqBridge {
 
     private const val TAG = "ModernQQ"
+    /** 诊断探针日志（逐消息 probe / pic missing / reply element / loadMessages 计数等）只在 debug 构建打开，release 收口。 */
+    private val verboseDebugLogs: Boolean = BuildConfig.DEBUG
 
     /**
      * 视频播放页是否正在接管屏幕方向。
@@ -162,6 +165,9 @@ internal object QqBridge {
 
     /** uin -> legacy 头像磁盘缓存路径（空串表示已检查过、不存在）。 */
     private val legacyHeadPathCache = ConcurrentHashMap<Long, String>()
+
+    /** 最近一次确认头像文件不存在的时间：缺失结果只缓存很短时间，文件落地后可重新解析。 */
+    private val legacyHeadMissAt = ConcurrentHashMap<Long, Long>()
 
     /** 已经触发过头像下载的 uid/uin，避免重复请求。 */
     private val avatarDownloadRequested = ConcurrentHashMap.newKeySet<String>()
@@ -2544,7 +2550,38 @@ internal object QqBridge {
         }
     }
 
-    /** 通过 ProfileService 把 uid 映射成 uin（legacy 头像缓存按 uin 索引）。 */
+    /** 主动触发内核下载缺失的群头像（IKernelAvatarService.forceDownloadGroupAvatar）。 */
+    private fun requestGroupAvatarDownload(groupCode: Long) {
+        if (isMappingSideEffectsSuppressed()) return
+        if (groupCode == 0L) return
+        val key = "group:$groupCode"
+        if (!avatarDownloadRequested.add(key)) return
+        val service = nativeAvatarService ?: return
+        val size = avatarSizeSmall ?: return
+        val cl = hostClassLoader() ?: return
+        val callbackClass = runCatching {
+            Class.forName("com.tencent.qqnt.kernel.nativeinterface.IOperateCallback", false, cl)
+        }.getOrNull() ?: return
+        val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, _ ->
+            if (method.name == "onResult") scheduleLiveChatsRefresh()
+            defaultValueFor(method.returnType)
+        }
+        mainHandler.post {
+            runCatching {
+                service.javaClass
+                    .getMethod(
+                        "forceDownloadGroupAvatar",
+                        Long::class.javaPrimitiveType,
+                        size.javaClass,
+                        callbackClass,
+                    )
+                    .invoke(service, groupCode, size, callback)
+            }.onFailure {
+                Log.w(TAG, "forceDownloadGroupAvatar failed: ${it.javaClass.simpleName} ${it.message}")
+            }
+        }
+    }
+
     private fun uinForUid(uid: String): Long {
         if (uid.isBlank()) return 0L
         uidToUin[uid]?.let { return it }
@@ -2569,9 +2606,12 @@ internal object QqBridge {
      */
     private fun legacyHashHeadPath(uin: Long, isGroup: Boolean): String? {
         if (uin == 0L) return null
-        if (legacyHeadPathCache.containsKey(uin)) {
-            return legacyHeadPathCache[uin]?.takeIf { it.isNotEmpty() }
-        }
+        legacyHeadPathCache[uin]?.takeIf { it.isNotEmpty() }?.let { return it }
+        // 缺失结果不能永久缓存：首屏可能早于 QQ 真正写头像文件，永久缓存 "" 会导致
+        // 之后本地明明有缓存也永远解析不到。这里只做 1.5s 的短时防抖。
+        val now = android.os.SystemClock.uptimeMillis()
+        val missAt = legacyHeadMissAt[uin]
+        if (missAt != null && now - missAt < 1_500L) return null
         val name = md5Triple(uin.toString()) + ".jpg_"
         val dirs = runCatching { HostPaths.headCacheDirs() }.getOrNull().orEmpty()
         val prefix = if (isGroup) "troop_" else ""
@@ -2579,7 +2619,12 @@ internal object QqBridge {
             .map { java.io.File(it, prefix + name) }
             .firstOrNull { runCatching { it.isFile }.getOrDefault(false) }
             ?.absolutePath
-        legacyHeadPathCache[uin] = path ?: ""
+        if (path != null) {
+            legacyHeadPathCache[uin] = path
+            legacyHeadMissAt.remove(uin)
+        } else {
+            legacyHeadMissAt[uin] = now
+        }
         return path
     }
 
@@ -2603,35 +2648,38 @@ internal object QqBridge {
             ?: legacyHashHeadPath(uinForUid(uid), false)
             ?: avatarCdnPathForUin(realUin)
             ?: avatarCdnPathForUin(uinForUid(uid))
-        if (path == null) requestAvatarDownload(uid, realUin)
+        // 路径非空但文件还没落盘（QQ 常见的「先返回预期路径」）也要触发下载。
+        if (path == null || !pathUsable(path)) requestAvatarDownload(uid, realUin)
         return path
     }
 
     /** 头像解析：Kernel 头像服务 → QQ legacy 头像缓存（proavatar PNG）。 */
-    private fun chatAvatarPath(meta: ChatMeta, big: Boolean = false): String? =
+    private fun chatAvatarPath(meta: ChatMeta, big: Boolean = false): String? {
         if (meta.isGroup) {
-            groupAvatarPath(meta.groupCode, big)
+            val path = groupAvatarPath(meta.groupCode, big)
                 ?: legacyAvatarPath(4, meta.groupCode)
                 ?: legacyAvatarPath(113, meta.groupCode)
                 ?: legacyHashHeadPath(meta.groupCode, true)
                 ?: avatarPath(meta.peerUid, big)
                 ?: avatarCdnPathForGroup(meta.groupCode)
-        } else {
-            avatarPath(meta.peerUid, big)
-                ?: kernelAvatarPathByUin(meta.peerUin)
-                ?: legacyAvatarPath(1, meta.peerUin)
-                ?: legacyAvatarPath(1, uinForUid(meta.peerUid))
-                ?: legacyHashHeadPath(
-                    if (meta.peerUin != 0L) meta.peerUin else uinForUid(meta.peerUid),
-                    false,
-                )
-                ?: avatarCdnPathForUin(meta.peerUin)
-                ?: avatarCdnPathForUin(uinForUid(meta.peerUid))
-                ?: run {
-                    requestAvatarDownload(meta.peerUid, meta.peerUin)
-                    null
-                }
+            if (!pathUsable(path)) requestGroupAvatarDownload(meta.groupCode)
+            return path
         }
+        val path = avatarPath(meta.peerUid, big)
+            ?: kernelAvatarPathByUin(meta.peerUin)
+            ?: legacyAvatarPath(1, meta.peerUin)
+            ?: legacyAvatarPath(1, uinForUid(meta.peerUid))
+            ?: legacyHashHeadPath(
+                if (meta.peerUin != 0L) meta.peerUin else uinForUid(meta.peerUid),
+                false,
+            )
+            ?: avatarCdnPathForUin(meta.peerUin)
+            ?: avatarCdnPathForUin(uinForUid(meta.peerUid))
+        // 无论最终路径来自哪一级，只要文件尚不可用都补一次下载请求；
+        // 下载完成回调会触发 LiveChats 去抖刷新，配合 ChatAvatar 的有限重试即可显示。
+        if (!pathUsable(path)) requestAvatarDownload(meta.peerUid, meta.peerUin)
+        return path
+    }
 
     private fun selfAvatarPath(big: Boolean = false): String? =
         selfAvatarPathCache ?: avatarPath(myUid, big)
@@ -2652,7 +2700,7 @@ internal object QqBridge {
             ?: legacyHashHeadPath(uinForUid(uid.orEmpty()), false)
             ?: avatarCdnPathForUin(realUin)
             ?: avatarCdnPathForUin(uinForUid(uid.orEmpty()))
-        if (path == null) requestAvatarDownload(uid, realUin)
+        if (path == null || !pathUsable(path)) requestAvatarDownload(uid, realUin)
         return path
     }
 
@@ -4836,7 +4884,7 @@ internal object QqBridge {
                 val minSeq = mapped.mapNotNull { it.message.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
                 olderStates[chatId] = OlderState(nextSeq = minSeq)
             }
-            Log.i(TAG, "loadMessages($chatId): ${messages.size} msgs")
+            if (verboseDebugLogs) Log.i(TAG, "loadMessages($chatId): ${messages.size} msgs")
             resolveReplyPreviews(chatId, messages)
         } catch (t: Throwable) {
             Log.e(TAG, "loadMessages failed: ${t.javaClass.simpleName} ${t.message}", t)
@@ -7850,7 +7898,9 @@ internal object QqBridge {
             val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_TEXT)
             msgElementClass.getMethod("setTextElement", textElementClass)
                 .invoke(element, textElement)
-            Log.i(TAG, "reply element ready: msg=$replyToMsgId uid=${replySenderUid.take(12)}")
+            if (verboseDebugLogs) {
+                Log.i(TAG, "reply element ready: msg=$replyToMsgId uid=${replySenderUid.take(12)}")
+            }
             sendElements(chatId, ArrayList<Any>().apply {
                 add(replyElement)
                 add(element)
@@ -10276,7 +10326,7 @@ internal object QqBridge {
         val recordSeq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
         val (rawAtType, atMe) = resolveAtMe(record, elements)
-        if (rawAtType != 0 || atMe) {
+        if (verboseDebugLogs && (rawAtType != 0 || atMe)) {
             Log.i(
                 TAG,
                 "atMe: msg=$msgId chat=$chatId atType=$rawAtType atMe=$atMe " +
@@ -11984,12 +12034,14 @@ internal object QqBridge {
                 expired -> "原消息已失效"
                 else -> ""
             }
-            Log.i(
-                TAG,
-                "reply element: replayMsgId=$replayMsgId sourceId=$sourceMsgIdInRecords " +
-                    "seq=$seq revoke=$revokeType expired=$expired uid=${senderUid.take(8)} " +
-                    "text=${sourceText.take(30)}",
-            )
+            if (verboseDebugLogs) {
+                Log.i(
+                    TAG,
+                    "reply element: replayMsgId=$replayMsgId sourceId=$sourceMsgIdInRecords " +
+                        "seq=$seq revoke=$revokeType expired=$expired uid=${senderUid.take(8)} " +
+                        "text=${sourceText.take(30)}",
+                )
+            }
             return ReplyInfo(
                 msgId = effectiveMsgId,
                 seq = seq,
@@ -12126,11 +12178,13 @@ internal object QqBridge {
             method.invoke(service, contact, ArrayList(ids), callback)
             latch.await(6, TimeUnit.SECONDS)
             if (records.isEmpty()) {
-                Log.i(TAG, "fetchMessagesByIds($chatId): no records for $ids")
+                if (verboseDebugLogs) Log.i(TAG, "fetchMessagesByIds($chatId): no records for $ids")
                 return emptyMap()
             }
             val mapped = records.mapNotNull { mapMsgRecord(chatId, it) }
-            Log.i(TAG, "fetchMessagesByIds($chatId): fetched ${mapped.size}/${ids.size} for reply previews")
+            if (verboseDebugLogs) {
+                Log.i(TAG, "fetchMessagesByIds($chatId): fetched ${mapped.size}/${ids.size} for reply previews")
+            }
             mapped.associateBy { it.message.chatRecordMsgId }.mapValues { it.value.message }
         } catch (t: Throwable) {
             Log.w(TAG, "fetchMessagesByIds failed: ${t.javaClass.simpleName} ${t.message}")
@@ -12155,16 +12209,18 @@ internal object QqBridge {
         if (sourcePath == null && thumbPath == null) {
             val remoteUrl = (pic?.let { invokeGetter(it, "getOriginImageUrl") } as? String)
                 ?.takeIf { it.startsWith("http", ignoreCase = true) }
-            Log.i(
-                TAG,
-                "pic missing: msg=$msgId elem=$elementId " +
-                    "uuid=${(pic?.let { invokeGetter(it, "getFileUuid") } as? String)?.take(16)} " +
-                    "md5=${(pic?.let { invokeGetter(it, "getMd5HexStr") } as? String)?.take(16)} " +
-                    "size=${(pic?.let { invokeGetter(it, "getFileSize") } as? Number)?.toLong()} " +
-                    "url=${remoteUrl?.take(50)} " +
-                    "timCached=${timCachedPath?.take(60)} " +
-                    "thumbs=${(thumbs.orEmpty().keys)}",
-            )
+            if (verboseDebugLogs) {
+                Log.i(
+                    TAG,
+                    "pic missing: msg=$msgId elem=$elementId " +
+                        "uuid=${(pic?.let { invokeGetter(it, "getFileUuid") } as? String)?.take(16)} " +
+                        "md5=${(pic?.let { invokeGetter(it, "getMd5HexStr") } as? String)?.take(16)} " +
+                        "size=${(pic?.let { invokeGetter(it, "getFileSize") } as? Number)?.toLong()} " +
+                        "url=${remoteUrl?.take(50)} " +
+                        "timCached=${timCachedPath?.take(60)} " +
+                        "thumbs=${(thumbs.orEmpty().keys)}",
+                )
+            }
             if (remoteUrl != null) requestImageUrlDownload(msgId, elementId, remoteUrl)
         }
         val customDownloadPath = pendingRichMediaPaths["$msgId:$elementId"]
@@ -13240,6 +13296,7 @@ internal object QqBridge {
     private val recordMediaProbeLogged = ConcurrentHashMap.newKeySet<String>()
 
     private fun logOnceRecordMedia(key: String, message: () -> String) {
+        if (!verboseDebugLogs) return
         if (recordMediaProbeLogged.size > 2_000) recordMediaProbeLogged.clear()
         if (recordMediaProbeLogged.add(key)) Log.i(TAG, message())
     }
