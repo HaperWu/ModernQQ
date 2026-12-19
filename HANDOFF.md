@@ -1,3 +1,10 @@
+### 00:50 v1.0.1 装机与发布记录
+
+- 提交：`adbea2d release: v1.0.1 (versionCode 27)`，tag `27-1.0.1`；`git push origin main` 与 `git push origin 27-1.0.1` 成功。
+- 两仓库 release 均含 `ModernQQ-v1.0.1.apk`（4,880,861 B，sha256 `fd1323f8659ebca02b94ec54b61b6456714db3eb822ce807d377723c9aebe0de`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.0.1 (versionCode 27)`，https://github.com/HaperWu/ModernQQ/releases/tag/27-1.0.1）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.1`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/27-1.0.1）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；新 APK `/data/app/~~mNLyeXAmfPlQtYfhP7_eVg==/io.github.haperwu.modernqq-8Xx8K4utc6wRrmP3cF2FDQ==/base.apk`；`lspd_enable.py` 重新注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、删设备 wal/shm → reboot → `boot_completed=1`；`dumpsys package io.github.haperwu.modernqq` → `versionCode=27 versionName=1.0.1`；解锁冷启 QQ：焦点 `SplashActivity`、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v101c.png`。
+- 版本未再改动；发布记录随本段 docs commit 推送。
+
 ### 00:45 发版 v1.0.1（versionCode 27）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 27` / `versionName = "1.0.1"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=1.0.1` / `versionCode=27`。

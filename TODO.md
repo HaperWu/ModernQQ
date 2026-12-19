@@ -3,7 +3,7 @@
 - [x] 版本号 1.0.1 / 27（app/build.gradle.kts、module.prop）
 - [x] compileDebugKotlin BUILD SUCCESSFUL in 19s；assembleRelease BUILD SUCCESSFUL in 1m 14s（APK 4,880,861 B，sha256 `fd1323f8659ebca02b94ec54b61b6456714db3eb822ce807d377723c9aebe0de`）
 - [x] release commit + tag `27-1.0.1` + 两仓库 GitHub release（`ModernQQ-v1.0.1.apk`）
-- [ ] 装机验证 `7d047e79` + HANDOFF 装机记录 + docs commit push
+- [x] 装机验证 `7d047e79`：install Success、LSPosed 重注册、重启后 `versionCode=27`/`1.0.1`、冷启 QQ `FATAL_QQ=0`；HANDOFF 00:50 装机记录 + docs commit push
 
 ## 通知设置子菜单改独立子页面（2026-12-20 00:40；未提交）
 
