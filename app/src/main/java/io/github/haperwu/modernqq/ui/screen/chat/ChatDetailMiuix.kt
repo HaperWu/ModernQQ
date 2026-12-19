@@ -19,8 +19,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.foundation.layout.offset
 import java.io.File
 
@@ -61,6 +63,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -276,6 +279,11 @@ internal fun ChatDetailMiuix(
     onAtSender: (ChatMessage) -> Unit = {},
     onAddToFavorite: (ChatMessage) -> Unit = {},
     onStartVoiceRecord: () -> Unit = {},
+    onEndVoiceRecord: () -> Unit = {},
+    onCancelVoiceRecord: () -> Unit = {},
+    onVoiceZoneChange: (VoiceHoldZone) -> Unit = {},
+    voiceOverlayVisible: Boolean = false,
+    voiceZone: VoiceHoldZone = VoiceHoldZone.Send,
     initialMessagesLoaded: Boolean = true,
     imeController: ChatImeController,
 ) {
@@ -832,6 +840,9 @@ internal fun ChatDetailMiuix(
                     imeController = imeController,
                     inputFocusRequester = chatInputFocusRequester,
                     onStartVoiceRecord = onStartVoiceRecord,
+                    onEndVoiceRecord = onEndVoiceRecord,
+                    onCancelVoiceRecord = onCancelVoiceRecord,
+                    onVoiceZoneChange = onVoiceZoneChange,
                 )
                 // 表情面板：输入栏下方的“键盘位”面板。
                 AnimatedVisibility(
@@ -893,6 +904,8 @@ internal fun ChatDetailMiuix(
     }
     }
     }
+    // 按住说话录音浮层：覆盖页面内容（位于长按菜单宿主之下，不抢指针手势）。
+    VoiceRecordOverlay(visible = voiceOverlayVisible, zone = voiceZone)
     // 长按菜单宿主：页面内容层最后渲染（不被顶栏/输入栏裁剪，返回优先级在页面处理器之后）。
     GlassMenuHost(glassMenu)
     }
@@ -2184,12 +2197,46 @@ private fun ChatInputBarMiuix(
     imeController: ChatImeController,
     inputFocusRequester: FocusRequester? = null,
     onStartVoiceRecord: () -> Unit = {},
+    onEndVoiceRecord: () -> Unit = {},
+    onCancelVoiceRecord: () -> Unit = {},
+    onVoiceZoneChange: (VoiceHoldZone) -> Unit = {},
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
+    var voicePressed by remember { mutableStateOf(false) }
+    val voiceHoldModifier = rememberVoiceHoldModifier(
+        onStart = {
+            voicePressed = true
+            onStartVoiceRecord()
+        },
+        onZoneChange = onVoiceZoneChange,
+        onRelease = { zone ->
+            voicePressed = false
+            when (zone) {
+                VoiceHoldZone.Cancel -> onCancelVoiceRecord()
+                VoiceHoldZone.Send -> onEndVoiceRecord()
+            }
+        },
+        onCancelled = {
+            voicePressed = false
+            onCancelVoiceRecord()
+        },
+    )
+    val onToggleVoiceMode = {
+        if (composer.voiceMode) {
+            composer.setVoiceInputMode(false)
+            runCatching { inputFocusRequester?.requestFocus() }
+            imeController.requestShow("voice-mode-exit")
+        } else {
+            composer.setVoiceInputMode(true)
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            imeController.hideIme("voice-mode")
+        }
+    }
     // 固定行高：按布局行数决定输入框高度（1/2/3/4 行各自固定），不随中英文字形高度变化。
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
@@ -2208,19 +2255,21 @@ private fun ChatInputBarMiuix(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 左侧：语音按钮（与 QQ/QQ 一致：语音在左、加号在右）。
+        // 左侧按钮：QQ 风格语音输入切换（普通模式显示麦克风，点击切到「按住 说话」；语音模式显示键盘切回）。
         Box(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onStartVoiceRecord),
+                .clickable(onClick = onToggleVoiceMode),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = MiuixIcons.Mic,
-                contentDescription = stringResource(R.string.chat_voice),
+                imageVector = if (composer.voiceMode) Icons.Filled.Keyboard else Icons.Filled.Mic,
+                contentDescription = stringResource(
+                    if (composer.voiceMode) R.string.chat_voice_switch_keyboard else R.string.chat_voice_switch,
+                ),
                 tint = colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
             )
         }
         Row(
@@ -2238,10 +2287,29 @@ private fun ChatInputBarMiuix(
                 }
                 .clip(RoundedCornerShape(22.dp))
                 .background(colorScheme.surfaceContainerHigh)
-                .padding(start = 14.dp, end = 2.dp),
+                .padding(start = if (composer.voiceMode) 0.dp else 14.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicTextField(
+            if (composer.voiceMode) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(voiceHoldModifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (voicePressed) R.string.chat_voice_release_to_send
+                            else R.string.chat_voice_hold_to_talk,
+                        ),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (voicePressed) colorScheme.primary else colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            } else BasicTextField(
                 value = composer.text,
                 onValueChange = { newValue ->
                     // 输入 @ 唤起成员面板前先收起键盘（同 Material 版本）。
@@ -2325,7 +2393,7 @@ private fun ChatInputBarMiuix(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            composer.text.isEmpty() -> Box(
+            composer.text.isEmpty() || composer.voiceMode -> Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)

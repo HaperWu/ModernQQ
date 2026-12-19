@@ -74,7 +74,42 @@ internal object QqUiHook {
         hookExternalJump(module, classLoader)
         hookAnnouncementResponse(module, classLoader)
         hookGroupCardShareArk(module, classLoader)
+        hookPadOrientationLock(module, classLoader)
         Log.i(TAG, "QQ lifecycle hooks installed")
+    }
+
+    /**
+     * 视频页接管屏幕方向期间，跳过 QQ 在 `SplashActivity.doOnConfigurationChanged` 里调用的
+     * `com.tencent.mobileqq.pad.c.c(activity)`——该函数在手机形态下会把 requestedOrientation
+     * 强制改回 PORTRAIT，导致视频全屏横屏一闪又被拉回竖屏、手机横屏视频页不跟随。
+     * 其它时间原样放行，保持 QQ 原生竖屏行为。
+     */
+    private fun hookPadOrientationLock(module: ModernQQModule, classLoader: ClassLoader) {
+        val clazz = runCatching {
+            Class.forName("com.tencent.mobileqq.pad.c", false, classLoader)
+        }.getOrNull()
+        if (clazz == null) {
+            Log.w(TAG, "hookPadOrientationLock: class not found")
+            return
+        }
+        val method = runCatching {
+            clazz.getDeclaredMethod("c", Activity::class.java)
+        }.getOrNull()
+        if (method == null) {
+            Log.w(TAG, "hookPadOrientationLock: method c(Activity) not found")
+            return
+        }
+        runCatching {
+            module.hook(method).intercept { chain ->
+                if (QqBridge.isVideoRotationOverrideActive()) {
+                    Log.i(TAG, "hookPadOrientationLock: skipped pad.c.c during video fullscreen")
+                    null
+                } else {
+                    chain.proceed()
+                }
+            }
+            Log.i(TAG, "hookPadOrientationLock: hooked pad.c.c")
+        }.onFailure { Log.w(TAG, "hookPadOrientationLock: hook failed ${it.message}") }
     }
 
 

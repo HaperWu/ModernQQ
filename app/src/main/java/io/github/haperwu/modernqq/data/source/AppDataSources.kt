@@ -184,6 +184,25 @@ interface MessageSource {
     fun startSystemVoiceRecord(chatId: String): Boolean = false
 
     /**
+     * 应用内录音（不依赖系统录音机）：开始录制语音，再次调用 [stopVoiceRecord] 结束并发送。
+     * 阻塞，IO 线程调用；失败返回 false。
+     */
+    fun startVoiceRecord(chatId: String): Boolean = false
+
+    /** 结束应用内录音并转码发送；返回 true 表示已开始发送（录音过短/失败返回 false）。阻塞，IO 线程调用。 */
+    fun stopVoiceRecord(): Boolean = false
+
+    /**
+     * 结束应用内录音并尝试语音转文字（QQ 风格「滑到这里 转文字」）：
+     * 先按语音发送，成功转文字后撤回语音并发送文字；转文字失败则保留语音。
+     * 返回 2=已转为文字发送；1=转文字失败，已按语音发送；0=录音失败/过短。阻塞，IO 线程调用。
+     */
+    fun stopVoiceRecordAsText(): Int = 0
+
+    /** 取消应用内录音并删除临时文件（离开页面/切换会话时调用）。 */
+    fun cancelVoiceRecord(): Boolean = false
+
+    /**
      * 加载该会话**全部历史图片**（不含表情图），供图片查看器左右滑动与九宫格使用。
      * 返回按时间升序的图片消息列表（可能为空）；宿主不可用/失败返回 null。阻塞，需在 IO 线程调用。
      */

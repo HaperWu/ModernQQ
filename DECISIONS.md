@@ -1,3 +1,16 @@
+## 13. 删除语音「转文字」选项（2026-12-19）
+
+- 背景：用户要求删掉按住说话浮层里的「转文字」入口（m25887）。
+- 选择：只保留 UI 侧取消与发送两区（`VoiceHoldZone { Send, Cancel }`）；移除 `onTranscribeVoiceRecord` 接线、浮层转文字胶囊及相关文案；保留 `QqBridge.stopVoiceRecordAsText` / `MessageSource.stopVoiceRecordAsText` 作为不接线的内核能力（以后需要可再接）。
+- 影响文件：`VoiceRecordOverlay.kt`、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`、`res/values/strings.xml`。
+
+## 12. VHAqq P2 语音方案（2026-12-19）
+
+- 背景：VHAqq 0.9.5–0.9.11 把语音从「系统录音机」改为应用内 MediaRecorder，并补 QQ 风格按住说话与转文字。
+- 选择：照搬 VHAqq 的「UI 状态在 ChatDetailScreen + 录音/发送/转文字在 QqBridge」两层结构；`MessageSource` 只加 4 个方法（startVoiceRecord/stopVoiceRecord/stopVoiceRecordAsText/cancelVoiceRecord）保持独立 App 默认可控；录音浮层抽到 `ChatDetailScreen` 同级 `VoiceRecordOverlay`，Material/Miuix 只渲染输入栏与转交手势；`ChatComposerState.voiceMode` 放共享状态，保证切换 UI 模式不丢。
+- 原因：与 P0/P1 一致，两套 UI 行为一致、桥接失败不抛 UI；转文字走 QQ 内核 `translatePtt2Text`（不自行接 ASR），失败保留原语音。
+- 影响文件：`xposed/QqBridge.kt`、`data/source/AppDataSources.kt`、`ui/screen/chat/{ChatComposerState,ChatDetailScreen,ChatDetailMaterial,ChatDetailMiuix,VoiceRecordOverlay}.kt`、`res/values/strings.xml`、`AndroidManifest.xml`。
+
 # 关键决策记录
 
 ## 决策 1：在仓库根做干净 fork，上游 `Material3TIM/` 只读保留

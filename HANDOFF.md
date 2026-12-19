@@ -1,3 +1,55 @@
+### 10:51 发版 v0.9.7（versionCode 23）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 23` / `versionName = "0.9.7"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.7` / `versionCode=23`。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，**4,712,013 B**，sha256 `942091aaafe94f7afb41d04debfbe6a866fa79d3ff6e840ce5d183ac25caa6c0`；`aapt2 dump badging` → `versionCode='23' versionName='0.9.7'`。
+- 本版内容：VHAqq 迁移 P2 语音（应用内 MediaRecorder 按住说话、QQ 风格录音浮层、震动反馈、取消区域；转文字入口按用户要求已删）；本地补丁：图片查看器双击放大/还原缓动动画、视频查看器双指/双击放大 + 全屏横屏修复（`hookPadOrientationLock` 跳过 QQ `pad.c.c` 方向锁，视频页随手机横屏/退出）、以及此前未提交的 P0/P1/P2 收尾改动。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 5s**。
+
+### 10:48 VHAqq 迁移项目结束
+
+- 按用户要求结束 VHAqq → ModernQQ 迁移项目，不再继续 P0/P1/P2 的后续验收与迭代。
+- 当前工作区保留全部未提交改动：14 个源码文件（P0）+ 查看器/语音迁移文件 + 本地补丁（图片双击放大动画、视频缩放/全屏横屏、`hookPadOrientationLock`）+ 文档；`VoiceRecordOverlay.kt` 为新增未跟踪文件。未 commit、未 push。
+- 已发版内容：v0.9.5（versionCode 21）、v0.9.6（versionCode 22）已在之前提交发布；本轮末尾的视频全屏横屏修复与 P2/删转文字等改动仍为工作区未提交状态。
+- 后续若恢复：见 `docs/VHAqq迁移.md` 与 `TODO.md`「VHAqq → ModernQQ 迁移」节的验收清单。
+
+### 10:30 视频全屏横屏回弹 / 手机横屏视频页不跟随 修复（未提交）
+
+- 根因：`SplashActivity.doOnConfigurationChanged` 无条件调 `com.tencent.mobileqq.pad.c.c(activity)`；该函数在手机形态下 `activity.setRequestedOrientation(PORTRAIT)`，于是按全屏 `SENSOR_LANDSCAPE` 旋转一次后立刻被打回竖屏，手机横屏时也被强制竖屏。
+- 改动：
+  - `xposed/QqBridge.kt`：`videoRotationOverride` 开关 + `setVideoRotationOverride(active)` / `isVideoRotationOverrideActive()`（日志 `videoRotationOverride: active=…`）。
+  - `xposed/QqUiHook.kt`：`hookPadOrientationLock(module, classLoader)` 反射 `com.tencent.mobileqq.pad.c` 的 `c(Activity)`，`QqBridge.isVideoRotationOverrideActive()` 时跳过原调用，其他时间放行；日志 `hookPadOrientationLock: hooked pad.c.c` / `skipped pad.c.c during video fullscreen`。
+  - `ui/screen/chat/ChatVideoScreen.kt`：`deviceLandscape` 来自 `LocalConfiguration`；进入视频页若已横屏直接全屏；全屏按钮 → 锁定 `SENSOR_LANDSCAPE`；设备旋转 → `SENSOR` 跟随（转横自动全屏、转回竖屏自动退出）；横屏下主动退出全屏用 `exitRequested` 先锁 `PORTRAIT` 转回竖屏再恢复跟随；`DisposableEffect` 视频页存活期间开启 override、离页关闭；`BackHandler` 走同一个 `exitFullscreen`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 2s；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 8s**，APK 4,712,081 B，sha256 `57263b765d4a35e322570508338c87423eb45923609ddc615346b2de1b730180`（versionCode 22 / versionName 0.9.6 未改）。
+- 装机（`7d047e79`）：push + `pm install -r` → Success；拉 db 重新注册 LSPosed（`wal checkpoint: ok`）→ 推回 db 删 wal/shm → reboot → 解锁 → 冷启 QQ：`hookPadOrientationLock: hooked pad.c.c` 出现，`FATAL EXCEPTION` 0、消息列表正常。未 commit/push。
+- 待用户点按验收：视频页按全屏进入横屏并保持；手机转横屏视频页跟随横屏、转回竖屏自动退出；全屏态返回/再点退出回竖屏；离页后 QQ 原生竖屏行为不受影响。
+
+### 10:00 VHAqq 迁移 P2 调整：删除语音「转文字」选项（未提交）
+
+- 按用户要求（m25887「删掉转文字选项」）移除按住说话右滑转文字入口，只保留「取消」（左滑）与「松开 发送」：
+  - `VoiceRecordOverlay.kt`：`VoiceHoldZone` 从 `{ Send, Cancel, Text }` 改为 `{ Send, Cancel }`；删除右侧「滑到这里 转文字」胶囊、`TextFields`/`AutoAwesome` 图标与 Text 配色/文案分支；`voiceHoldZoneAtRoot` 的取消区域改为整行「取消」胶囊（x 落在 margin 内）。
+  - `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：删除 `onTranscribeVoiceRecord` 参数、传参与 `VoiceHoldZone.Text` 分支。
+  - `ChatDetailScreen.kt`：删除 `voicePressTranscribe`、`showVoiceTranscribeResult`、`onTranscribeVoiceRecord` 及录音启动期间松手的 transcribe 分支；松手只走发送/取消。
+  - `strings.xml`：删除 `chat_voice_slide_text` / `chat_voice_release_text` / `chat_voice_converting` / `chat_voice_to_text_sent` / `chat_voice_to_text_fallback`。
+  - 桥接层 `QqBridge.stopVoiceRecordAsText` / `AppDataSources.stopVoiceRecordAsText` 暂保留（UI 已不调用，便于以后恢复）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → **BUILD SUCCESSFUL in 6s**；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 3s**，APK 4,710,233 B（09:58），sha256 `487d305fb1a3fb06ac63eae6fb0a541e31e0b5b05768ad095140a31899f6da27`；versionName 0.9.6 / versionCode 22 未改。
+- 装机 `7d047e79`：`pm install -r` Success；LSPosed 注册新路径 `/data/app/~~KcM3KltDXgfC-nH1DShmNA==/io.github.haperwu.modernqq-ZOiZZOVo_L8tGIRJtlp_4g==/base.apk`（`wal checkpoint: ok`）；reboot → 解锁 → 冷启 QQ：`ModernQQ:` 日志在（`onModuleLoaded` / `module resources ready`）、`FATAL EXCEPTION` 0、聊天主界面正常。未 commit/push。
+
+### 09:42 VHAqq 迁移 P2：语音（按住说话 / MediaRecorder / 录音浮层 / 震动 / 转文字）（未提交）
+
+- 来源：VHAqq `943308c`(21-0.9.5，应用内 MediaRecorder)、`a471559`(25-0.9.9，QQ 风格语音输入栏)、`441c790`(26-0.9.10，录音浮层/震动/转文字)、`c48d811`(27-0.9.11，浮层动画+退出取消录音)。
+- 改动文件：
+  - `xposed/QqBridge.kt`：在 `startSystemVoiceRecord` 前插入 VHAqq HEAD 的「应用内录音」段：`startVoiceRecord(chatId)`/`stopVoiceRecord()`/`stopVoiceRecordInternal`/`stopVoiceRecordAsText()`/`sendRecordedVoiceAsText`/`fetchLatestRawRecords`/`findLatestSentPttElement`/`extractPttText`/`translateSentPttToText`/`cancelVoiceRecord()`；`sendVoiceElement` 改为 `VoiceSendOutcome(ok, code, md5, fileName)` + `sendVoiceElementDetailed`，旧 `sendVoiceElement` 只取 ok/code；`QqMessageSource` 补 4 个 override。
+  - `data/source/AppDataSources.kt`：`MessageSource` 新增默认方法 `startVoiceRecord(chatId)`、`stopVoiceRecord()`、`stopVoiceRecordAsText(): Int`（2=已转文字，1=转文字失败按语音发，0=失败）、`cancelVoiceRecord()`（独立 App 返回 false/0）。
+  - `ui/screen/chat/ChatComposerState.kt`：新增 `voiceMode` / `setVoiceInputMode(Boolean)`（切语音模式时收起 Emoji/Attach 面板与 @ 面板），Saver 第 4 项持久化。
+  - `ui/screen/chat/ChatDetailScreen.kt`：旧「系统录音机」block 整体换成 VHAqq 应用内录音接线：`voiceRecordRequesting/voiceRecording/voicePressHeld/voicePressCancelled/voicePressTranscribe/voiceOverlayVisible/voiceZone`、`showVoiceTranscribeResult`、`onStartVoiceRecord`/`onEndVoiceRecord`/`onCancelVoiceRecord`/`onTranscribeVoiceRecord`/`onVoiceZoneChange`（转文字成功后 delay 300ms reload 消息）；`DisposableEffect(chat.id)` 离页时 `runCatching { AppDataSources.messageSource?.cancelVoiceRecord() }`；两套 UI 调用点补传 `onEndVoiceRecord/onCancelVoiceRecord/onTranscribeVoiceRecord/onVoiceZoneChange/voiceOverlayVisible/voiceZone`。
+  - `ui/screen/chat/ChatDetailMaterial.kt`：顶部签名新增 6 个语音参数；`CompositionLocalProvider` 内用 `Box(Modifier.fillMaxSize())` 包住 `ExpressiveScaffold`，末尾渲染 `VoiceRecordOverlay(visible, zone)`；`ChatInputBarMaterial` 左侧麦克风改为「语音模式切换」（普通模式 `Icons.Filled.Mic` / 语音模式 `Icons.Filled.Keyboard`，切模式时清焦点/收 IME，退出时 requestShow），`voiceHoldModifier` + 按住说话条（`chat_voice_hold_to_talk`/`release_to_send`），输入行 `start = if (voiceMode) 0.dp else 14.dp`，右侧加号条件加 `|| composer.voiceMode`。
+  - `ui/screen/chat/ChatDetailMiuix.kt`：同上（签名、调用点、`VoiceRecordOverlay` 放在 `GlassMenuHost` 之前、输入栏语音切换/按住条/右侧条件）。
+  - `ui/screen/chat/VoiceRecordOverlay.kt`（新增，来自 VHAqq HEAD，包名归一化）：`VoiceHoldZone`、`rememberVoiceHoldModifier`（按下/移动到 取消/转文字 区震动、松手回调）、波形气泡 + 「取消 / 滑到这里 转文字」胶囊 + 「松开 发送」条 + 动画。
+  - `res/values/strings.xml`：新增 13 条 `chat_voice_*`（sending/failed/hold_to_talk/release_to_send/switch/switch_keyboard/slide_cancel/slide_text/release_cancel/release_text/converting/to_text_sent/to_text_fallback）；`chat_voice_record_started`/`chat_voice_record_unavailable` 文案对齐 VHAqq。`AndroidManifest.xml` 加 `VIBRATE` 权限。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → **BUILD SUCCESSFUL in 16s**；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 11s**，APK 4,716,825 B（09:40）；versionName 0.9.6 / versionCode 22 未改。
+- 装机（`7d047e79`）：push + `pm install -r` → Success；LSPosed 重新注册新 APK 路径（`wal checkpoint: ok`）→ 推回 db → reboot → 解锁 → 冷启 QQ：`ModernQQ:` 日志在、`FATAL EXCEPTION` 0、聊天页正常渲染。未提交、未发版。
+- 待用户点按验收：语音模式切换、按住 1 秒以上松开发送、滑到左侧取消并震动、滑到右侧松手转文字（成功显示「已转为文字发送」并撤回原语音；失败按语音发送）、录制中离开页面取消录音不发送。
+
 ### 09:12 发版 v0.9.6（versionCode 22）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 22` / `versionName = "0.9.6"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.6` / `versionCode=22`。

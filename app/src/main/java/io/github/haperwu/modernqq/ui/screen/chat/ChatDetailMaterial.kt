@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -99,6 +100,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -259,6 +261,11 @@ internal fun ChatDetailMaterial(
     onAtSender: (ChatMessage) -> Unit = {},
     onAddToFavorite: (ChatMessage) -> Unit = {},
     onStartVoiceRecord: () -> Unit = {},
+    onEndVoiceRecord: () -> Unit = {},
+    onCancelVoiceRecord: () -> Unit = {},
+    onVoiceZoneChange: (VoiceHoldZone) -> Unit = {},
+    voiceOverlayVisible: Boolean = false,
+    voiceZone: VoiceHoldZone = VoiceHoldZone.Send,
     initialMessagesLoaded: Boolean = true,
     imeController: ChatImeController,
 ) {
@@ -619,6 +626,7 @@ internal fun ChatDetailMaterial(
         },
         LocalMessageSelection provides selectionState,
     ) {
+    Box(modifier = Modifier.fillMaxSize()) {
     ExpressiveScaffold(
         topBar = {
             if (selectionMode) {
@@ -768,6 +776,9 @@ internal fun ChatDetailMaterial(
                 imeController = imeController,
                 inputFocusRequester = chatInputFocusRequester,
                 onStartVoiceRecord = onStartVoiceRecord,
+                onEndVoiceRecord = onEndVoiceRecord,
+                onCancelVoiceRecord = onCancelVoiceRecord,
+                onVoiceZoneChange = onVoiceZoneChange,
             )
             // 表情面板：与参考图一致，位于输入栏下方（占据键盘位）。
             AnimatedVisibility(
@@ -842,6 +853,8 @@ internal fun ChatDetailMaterial(
             }
         }
         }
+    }
+    VoiceRecordOverlay(visible = voiceOverlayVisible, zone = voiceZone)
     }
     }
 }
@@ -2263,6 +2276,9 @@ private fun ChatInputBarMaterial(
     imeController: ChatImeController,
     inputFocusRequester: FocusRequester? = null,
     onStartVoiceRecord: () -> Unit = {},
+    onEndVoiceRecord: () -> Unit = {},
+    onCancelVoiceRecord: () -> Unit = {},
+    onVoiceZoneChange: (VoiceHoldZone) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -2271,6 +2287,37 @@ private fun ChatInputBarMaterial(
     // @/面板打开时收键盘 + 清焦点（标准做法），其余 IME 逻辑交给 ChatImeController。
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
+    var voicePressed by remember { mutableStateOf(false) }
+    val voiceHoldModifier = rememberVoiceHoldModifier(
+        onStart = {
+            voicePressed = true
+            onStartVoiceRecord()
+        },
+        onZoneChange = onVoiceZoneChange,
+        onRelease = { zone ->
+            voicePressed = false
+            when (zone) {
+                VoiceHoldZone.Cancel -> onCancelVoiceRecord()
+                VoiceHoldZone.Send -> onEndVoiceRecord()
+            }
+        },
+        onCancelled = {
+            voicePressed = false
+            onCancelVoiceRecord()
+        },
+    )
+    val onToggleVoiceMode = {
+        if (composer.voiceMode) {
+            composer.setVoiceInputMode(false)
+            runCatching { inputFocusRequester?.requestFocus() }
+            imeController.requestShow("voice-mode-exit")
+        } else {
+            composer.setVoiceInputMode(true)
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            imeController.hideIme("voice-mode")
+        }
+    }
     // 固定行高：按布局行数决定输入框高度（1/2/3/4 行各自固定），不随中英文字形高度变化。
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
@@ -2289,16 +2336,21 @@ private fun ChatInputBarMaterial(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 左侧：语音按钮（与 QQ/QQ 一致：语音在左、加号在右）。
-        IconButton(
-            onClick = onStartVoiceRecord,
-            modifier = Modifier.size(40.dp),
+        // 左侧按钮：QQ 风格语音输入切换（普通模式显示麦克风，点击切到「按住 说话」；语音模式显示键盘切回）。
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleVoiceMode),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Filled.Mic,
-                contentDescription = stringResource(R.string.chat_voice),
+                imageVector = if (composer.voiceMode) Icons.Filled.Keyboard else Icons.Filled.Mic,
+                contentDescription = stringResource(
+                    if (composer.voiceMode) R.string.chat_voice_switch_keyboard else R.string.chat_voice_switch,
+                ),
                 tint = colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(24.dp),
             )
         }
         Surface(
@@ -2320,10 +2372,29 @@ private fun ChatInputBarMaterial(
             contentColor = colorScheme.onSurface,
         ) {
             Row(
-                modifier = Modifier.padding(start = 14.dp, end = 2.dp),
+                modifier = Modifier.padding(start = if (composer.voiceMode) 0.dp else 14.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicTextField(
+                if (composer.voiceMode) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(voiceHoldModifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (voicePressed) R.string.chat_voice_release_to_send
+                                else R.string.chat_voice_hold_to_talk,
+                            ),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            color = if (voicePressed) colorScheme.primary else colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                } else BasicTextField(
                     value = composer.text,
                     onValueChange = { newValue ->
                         // 输入 @ 唤起成员面板前先收起键盘：避免 ModalBottomSheet Dialog
@@ -2406,7 +2477,7 @@ private fun ChatInputBarMaterial(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            composer.text.isEmpty() -> IconButton(
+            composer.text.isEmpty() || composer.voiceMode -> IconButton(
                 onClick = onAttachClick,
                 modifier = Modifier.size(44.dp),
             ) {

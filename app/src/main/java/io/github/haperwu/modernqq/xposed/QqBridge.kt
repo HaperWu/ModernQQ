@@ -90,6 +90,24 @@ internal object QqBridge {
 
     private const val TAG = "ModernQQ"
 
+    /**
+     * 视频播放页是否正在接管屏幕方向。
+     *
+     * QQ 的 `SplashActivity.doOnConfigurationChanged` 每次配置变化都会调
+     * `com.tencent.mobileqq.pad.c.c(activity)`，在手机形态下把 requestedOrientation 强制设回
+     * PORTRAIT（见 classes3.dex 反编译）；这会把视频页的全屏横屏/随手机横屏立刻打回去。
+     * 视频页挂载期间置 true，QqUiHook 拦截 `pad.c.c` 直接跳过。
+     */
+    @Volatile
+    private var videoRotationOverride = false
+
+    fun setVideoRotationOverride(active: Boolean) {
+        videoRotationOverride = active
+        Log.i(TAG, "videoRotationOverride: active=$active")
+    }
+
+    fun isVideoRotationOverrideActive(): Boolean = videoRotationOverride
+
     /** 内核消息监听注册失败后的最小重试间隔：ensureServices 会被高频调用，避免刷日志/反复注册。 */
     private const val MSG_LISTENER_RETRY_MS = 10_000L
 
@@ -8715,6 +8733,373 @@ internal object QqBridge {
      * 结果在 [handleVoiceRecordActivityResult] 里接收并发送到 [chatId]。
      * 返回 false：无前台 Activity / 已有录音在途。阻塞无（仅投递主线程）。
      */
+    // ---- 应用内录音（MediaRecorder；不依赖系统录音机 App，兼容性更好） ----
+    private val liveVoiceRecordLock = Any()
+    private var liveVoiceRecorder: android.media.MediaRecorder? = null
+    private var liveVoiceRecordFile: java.io.File? = null
+    private var liveVoiceRecordChatId: String? = null
+    private var liveVoiceRecordStartedAt: Long = 0L
+    private var liveVoiceRecordTimeout: Runnable? = null
+    private const val LIVE_VOICE_RECORD_MAX_MS = 60_000L
+    private const val LIVE_VOICE_RECORD_MIN_MS = 1_000L
+
+    /**
+     * 应用内录音：直接在本进程用 MediaRecorder 录 m4a（AAC），避免拉起系统录音机后
+     * 各家 ROM 返回格式/URI 不一致导致发送失败。需要宿主已授予 RECORD_AUDIO（QQ 本身有）。
+     * 阻塞，IO 线程调用。
+     */
+    fun startVoiceRecord(chatId: String): Boolean {
+        if (!isHost || chatId.isBlank()) return false
+        val context = appContext() ?: hostContext() ?: return false
+        val granted = runCatching {
+            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (!granted) {
+            Log.w(TAG, "voiceRecord: RECORD_AUDIO not granted, cannot start in-app recording")
+            return false
+        }
+        synchronized(liveVoiceRecordLock) {
+            if (liveVoiceRecorder != null) {
+                Log.i(TAG, "voiceRecord: start ignored (already recording) chat=$chatId")
+                return false
+            }
+            val dir = voiceRecordDir() ?: return false
+            val file = java.io.File(dir, "record_live_${System.currentTimeMillis()}.m4a")
+            val recorder = runCatching {
+                @Suppress("DEPRECATION")
+                val r = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    android.media.MediaRecorder(context)
+                } else {
+                    android.media.MediaRecorder()
+                }
+                r.setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                r.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                r.setAudioChannels(1)
+                r.setAudioSamplingRate(44_100)
+                r.setAudioEncodingBitRate(64_000)
+                r.setOutputFile(file.absolutePath)
+                r.prepare()
+                r.start()
+                r
+            }.getOrElse { t ->
+                Log.w(
+                    TAG,
+                    "voiceRecord: start in-app failed chat=$chatId: " +
+                        "${t.javaClass.simpleName} ${t.message}",
+                )
+                runCatching { file.delete() }
+                return false
+            }
+            liveVoiceRecorder = recorder
+            liveVoiceRecordFile = file
+            liveVoiceRecordChatId = chatId
+            liveVoiceRecordStartedAt = System.currentTimeMillis()
+            val timeout = Runnable {
+                runCatching {
+                    Log.i(TAG, "voiceRecord: max duration reached, auto stop chat=$chatId")
+                    stopVoiceRecord()
+                }
+            }
+            liveVoiceRecordTimeout = timeout
+            mainHandler.postDelayed(timeout, LIVE_VOICE_RECORD_MAX_MS)
+            Log.i(TAG, "voiceRecord: in-app recording started chat=$chatId file=${file.name}")
+            return true
+        }
+    }
+
+    /** 结束应用内录音并交给 [sendRecordedVoice]（silk 转码 + QQ 发送链路）。阻塞，IO 线程调用。 */
+    fun stopVoiceRecord(): Boolean = stopVoiceRecordInternal(transcribe = false) != 0
+
+    /**
+     * 结束应用内录音并尝试转文字（QQ 风格「滑到这里 转文字」）：
+     * 先发送语音拿到内核消息，再调 `IKernelMsgService.translatePtt2Text(msgId, contact, msgElement, cb)`
+     * 等内核回填 `PttElement.text`；成功则发文字并撤回语音，失败保留语音。
+     * 返回 2=已转为文字发送；1=转文字失败，已按语音发送；0=录音失败/过短。阻塞，IO 线程调用。
+     */
+    fun stopVoiceRecordAsText(): Int = stopVoiceRecordInternal(transcribe = true)
+
+    private fun stopVoiceRecordInternal(transcribe: Boolean): Int {
+        val recorder: android.media.MediaRecorder
+        val file: java.io.File
+        val chatId: String
+        val startedAt: Long
+        synchronized(liveVoiceRecordLock) {
+            recorder = liveVoiceRecorder ?: return 0
+            file = liveVoiceRecordFile ?: return 0
+            chatId = liveVoiceRecordChatId ?: return 0
+            startedAt = liveVoiceRecordStartedAt
+            liveVoiceRecordTimeout?.let { mainHandler.removeCallbacks(it) }
+            liveVoiceRecorder = null
+            liveVoiceRecordFile = null
+            liveVoiceRecordChatId = null
+            liveVoiceRecordStartedAt = 0L
+            liveVoiceRecordTimeout = null
+        }
+        val stopped = runCatching { recorder.stop() }.onFailure { t ->
+            Log.w(TAG, "voiceRecord: stop in-app failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}")
+        }.isSuccess
+        runCatching { recorder.reset() }
+        runCatching { recorder.release() }
+        if (!stopped || !file.isFile || file.length() <= 0L) {
+            runCatching { file.delete() }
+            Log.w(TAG, "voiceRecord: in-app result invalid chat=$chatId stopped=$stopped")
+            return 0
+        }
+        val elapsed = (System.currentTimeMillis() - startedAt).toInt().coerceAtLeast(0)
+        val durationMs = probeAudioDurationMs(file.absolutePath).takeIf { it >= 500 } ?: elapsed
+        if (durationMs < LIVE_VOICE_RECORD_MIN_MS) {
+            runCatching { file.delete() }
+            Log.i(TAG, "voiceRecord: too short (${durationMs}ms), discarded chat=$chatId")
+            return 0
+        }
+        Log.i(
+            TAG,
+            "voiceRecord: in-app recorded chat=$chatId durationMs=$durationMs size=${file.length()} " +
+                "path=${file.absolutePath} transcribe=$transcribe",
+        )
+        if (transcribe) {
+            return runCatching {
+                sendRecordedVoiceAsText(chatId, file.absolutePath, durationMs, "m4a")
+            }.getOrElse { t ->
+                Log.w(TAG, "voice2text: failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}")
+                0
+            }
+        }
+        Thread {
+            runCatching { sendRecordedVoice(chatId, file.absolutePath, durationMs, "m4a") }
+                .onFailure {
+                    Log.w(TAG, "voiceRecord: send in-app failed chat=$chatId: ${it.javaClass.simpleName} ${it.message}")
+                }
+        }.start()
+        return 1
+    }
+
+    /** 语音转文字流程：先按语音发送，成功转文字后发文字并撤回原语音；失败保留语音。返回同 [stopVoiceRecordAsText]。 */
+    private fun sendRecordedVoiceAsText(chatId: String, path: String, durationMs: Int, ext: String): Int {
+        var outcome: VoiceSendOutcome? = null
+        var sentPath = path
+        if (ext != "silk" && ext != "amr") {
+            val silkPath = runCatching { transcodeToSilk(path) }.getOrNull()
+            if (silkPath != null && java.io.File(silkPath).let { it.isFile && it.length() > 0L }) {
+                val silkDuration = durationMs.takeIf { it > 0 } ?: probeAudioDurationMs(silkPath)
+                val silkOutcome = sendVoiceElementDetailed(chatId, silkPath, silkDuration)
+                Log.i(
+                    TAG,
+                    "voice2text: send attempt=silk chat=$chatId ok=${silkOutcome.ok} code=${silkOutcome.code}",
+                )
+                if (silkOutcome.ok) {
+                    outcome = silkOutcome
+                    sentPath = silkPath
+                }
+            } else {
+                Log.w(TAG, "voice2text: silk transcode unavailable path=$path")
+            }
+        }
+        if (outcome == null) {
+            val directDuration = durationMs.takeIf { it > 0 } ?: probeAudioDurationMs(path)
+            val directOutcome = sendVoiceElementDetailed(chatId, path, directDuration)
+            Log.i(
+                TAG,
+                "voice2text: send attempt=direct chat=$chatId ok=${directOutcome.ok} code=${directOutcome.code} ext=$ext",
+            )
+            if (directOutcome.ok) outcome = directOutcome
+        }
+        val voice = outcome ?: return 0
+        refreshChatsSoon()
+        val translated = runCatching {
+            translateSentPttToText(chatId, voice.md5, voice.fileName, sentPath)
+        }.getOrNull()
+        if (translated == null || translated.second.isBlank()) {
+            Log.w(TAG, "voice2text: translate failed chat=$chatId, keep voice")
+            return 1
+        }
+        val (msgId, text) = translated
+        // 先发文字再撤回语音：文字发送失败时保留语音，避免两边都丢。
+        val textSent = sendTextMessage(chatId, text)
+        if (!textSent) {
+            Log.w(TAG, "voice2text: send text failed chat=$chatId msgId=$msgId, keep voice")
+            return 1
+        }
+        val recalled = recallMessage(chatId, msgId)
+        Log.i(
+            TAG,
+            "voice2text: converted chat=$chatId msgId=$msgId recalled=$recalled " +
+                "textLen=${text.length} text=${text.take(40)}",
+        )
+        refreshChatsSoon()
+        return 2
+    }
+
+    /** 取某会话内核最新 N 条原始 MsgRecord（不推进 olderStates 游标）。 */
+    private fun fetchLatestRawRecords(chatId: String, count: Int): List<Any?> {
+        if (!isHost) return emptyList()
+        if (!ensureServices()) return emptyList()
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: return emptyList()
+        val contact = contacts[chatId] ?: ensureKernelContact(chatId, meta) ?: return emptyList()
+        val service = waitForService(timeoutMs = 1_500L) { msgService } ?: return emptyList()
+        val cl = hostClassLoader() ?: return emptyList()
+        return try {
+            val callbackClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.IGetAioFirstViewLatestMsgCallback",
+                false,
+                cl,
+            )
+            val latch = CountDownLatch(1)
+            var records: List<Any?> = emptyList()
+            val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
+                if (method.name == "onResult" && args != null && args.size >= 3) {
+                    @Suppress("UNCHECKED_CAST")
+                    records = (args[2] as? List<Any?>) ?: emptyList()
+                    latch.countDown()
+                }
+                defaultValueFor(method.returnType)
+            }
+            val method = service.javaClass.methods.firstOrNull {
+                it.name == "getAioFirstViewLatestMsgs" && it.parameterCount == 3
+            } ?: return emptyList()
+            method.invoke(service, contact, count, callback)
+            latch.await(2_500L, TimeUnit.MILLISECONDS)
+            records
+        } catch (t: Throwable) {
+            Log.w(TAG, "voice2text: fetch latest records failed: ${t.javaClass.simpleName} ${t.message}")
+            emptyList()
+        }
+    }
+
+    /** 在最近消息里找刚才发送的语音元素（按 md5 / 文件名 / 本地路径匹配）；返回 (msgId, MsgElement)。 */
+    private fun findLatestSentPttElement(
+        chatId: String,
+        md5: String?,
+        fileName: String?,
+        localPath: String,
+    ): Pair<Long, Any>? {
+        val records = fetchLatestRawRecords(chatId, 8)
+        val hasKey = !md5.isNullOrBlank() || !fileName.isNullOrBlank()
+        var fallback: Pair<Long, Any>? = null
+        for (record in records.asReversed()) {
+            if (record == null) continue
+            val msgId = (invokeGetter(record, "getMsgId") as? Number)?.toLong() ?: 0L
+            if (msgId == 0L) continue
+            val elements = invokeGetter(record, "getElements") as? List<*> ?: continue
+            for (element in elements) {
+                if (element == null) continue
+                val ptt = invokeGetter(element, "getPttElement") ?: continue
+                val pMd5 = (invokeGetter(ptt, "getMd5HexStr") as? String).orEmpty()
+                val pName = (invokeGetter(ptt, "getFileName") as? String).orEmpty()
+                val pPath = (invokeGetter(ptt, "getFilePath") as? String).orEmpty()
+                if (!hasKey && fallback == null) fallback = msgId to element
+                val matched = (!md5.isNullOrBlank() && pMd5.equals(md5, ignoreCase = true)) ||
+                    (!fileName.isNullOrBlank() && pName == fileName) ||
+                    (localPath.isNotBlank() && pPath == localPath)
+                if (matched) return msgId to element
+            }
+        }
+        return if (hasKey) null else fallback
+    }
+
+    private fun extractPttText(record: Any?): String? {
+        val elements = record?.let { invokeGetter(it, "getElements") } as? List<*> ?: return null
+        for (element in elements) {
+            val ptt = element?.let { invokeGetter(it, "getPttElement") } ?: continue
+            val text = (invokeGetter(ptt, "getText") as? String)?.trim()
+            if (!text.isNullOrBlank()) return text
+        }
+        return null
+    }
+
+    /**
+     * 调 QQ 内核 `translatePtt2Text(msgId, contact, msgElement, IOperateCallback)` 把已发语音转文字，
+     * 轮询 `getMsgsByMsgId` 等内核回填 `PttElement.text`。返回 (msgId, 文本)；不支持/失败/超时返回 null。
+     */
+    private fun translateSentPttToText(
+        chatId: String,
+        md5: String?,
+        fileName: String?,
+        localPath: String,
+    ): Pair<Long, String>? {
+        if (!isHost) return null
+        if (!ensureServices()) return null
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: return null
+        val contact = contacts[chatId] ?: ensureKernelContact(chatId, meta) ?: return null
+        val service = waitForService(timeoutMs = 1_500L) { msgService } ?: return null
+        val cl = hostClassLoader() ?: return null
+        val translateMethod = service.javaClass.methods.firstOrNull {
+            it.name == "translatePtt2Text" && it.parameterCount == 4
+        } ?: run {
+            Log.w(TAG, "voice2text: translatePtt2Text unavailable on ${service.javaClass.simpleName}")
+            return null
+        }
+        var target: Pair<Long, Any>? = null
+        for (attempt in 0 until 8) {
+            target = runCatching { findLatestSentPttElement(chatId, md5, fileName, localPath) }.getOrNull()
+            if (target != null) break
+            Thread.sleep(300L)
+        }
+        val found = target ?: run {
+            Log.w(TAG, "voice2text: sent voice not found chat=$chatId")
+            return null
+        }
+        val (msgId, element) = found
+        val callbackClass = Class.forName(
+            "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback",
+            false,
+            cl,
+        )
+        val latch = CountDownLatch(1)
+        var code = -1
+        var msg = ""
+        val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
+            if (method.name == "onResult" && args != null) {
+                code = (args.getOrNull(0) as? Number)?.toInt() ?: -1
+                msg = args.getOrNull(1) as? String ?: ""
+                latch.countDown()
+            }
+            defaultValueFor(method.returnType)
+        }
+        runCatching {
+            translateMethod.invoke(service, msgId, contact, element, callback)
+        }.onFailure { t ->
+            val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+            Log.w(TAG, "voice2text: translatePtt2Text invoke failed: ${cause.javaClass.simpleName} ${cause.message}")
+        }
+        latch.await(12, TimeUnit.SECONDS)
+        Log.i(TAG, "voice2text: translatePtt2Text msg=$msgId code=$code msg=${msg.take(80)}")
+        if (code != 0) return null
+        for (attempt in 0 until 14) {
+            val record = fetchRawMsgRecord(chatId, msgId)
+            val text = record?.let { extractPttText(it) }
+            if (!text.isNullOrBlank()) return msgId to text
+            Thread.sleep(400L)
+        }
+        Log.w(TAG, "voice2text: empty text after wait msg=$msgId")
+        return null
+    }
+
+    /** 取消应用内录音并删除临时文件（离开聊天页/切换会话）。 */
+    fun cancelVoiceRecord(): Boolean {
+        val recorder: android.media.MediaRecorder?
+        val file: java.io.File?
+        synchronized(liveVoiceRecordLock) {
+            recorder = liveVoiceRecorder
+            file = liveVoiceRecordFile
+            liveVoiceRecordTimeout?.let { mainHandler.removeCallbacks(it) }
+            liveVoiceRecorder = null
+            liveVoiceRecordFile = null
+            liveVoiceRecordChatId = null
+            liveVoiceRecordStartedAt = 0L
+            liveVoiceRecordTimeout = null
+        }
+        if (recorder == null) return false
+        runCatching { recorder.stop() }
+        runCatching { recorder.reset() }
+        runCatching { recorder.release() }
+        runCatching { file?.delete() }
+        Log.i(TAG, "voiceRecord: in-app recording cancelled")
+        return true
+    }
+
     fun startSystemVoiceRecord(chatId: String): Boolean {
         if (!isHost) return false
         if (chatId.isBlank()) return false
@@ -8947,32 +9332,48 @@ internal object QqBridge {
         digest.digest().joinToString("") { "%02x".format(it) }
     }.getOrNull()
 
+    /** 一次语音发送的结果（含 md5/文件名，供转发文字后匹配内核里的 PTT 消息）。 */
+    private data class VoiceSendOutcome(
+        val ok: Boolean,
+        val code: Int,
+        val md5: String?,
+        val fileName: String?,
+    )
+
     /** createPttElement(path, durationMs) + kernel sendMsg；返回 (ok, code)。 */
     private fun sendVoiceElement(chatId: String, path: String, durationMs: Int): Pair<Boolean, Int> {
-        if (!isHost) return false to -1
+        val outcome = sendVoiceElementDetailed(chatId, path, durationMs)
+        return outcome.ok to outcome.code
+    }
+
+    private fun sendVoiceElementDetailed(chatId: String, path: String, durationMs: Int): VoiceSendOutcome {
+        if (!isHost) return VoiceSendOutcome(false, -1, null, null)
         val file = java.io.File(path)
-        if (!file.isFile || file.length() <= 0L) return false to -1
+        if (!file.isFile || file.length() <= 0L) return VoiceSendOutcome(false, -1, null, null)
         return try {
-            val (api, apiClass) = qrouteMsgUtilApi() ?: return false to -1
+            val (api, apiClass) = qrouteMsgUtilApi() ?: return VoiceSendOutcome(false, -1, null, null)
             val method = apiClass.methods.firstOrNull {
                 it.name == "createPttElement" && it.parameterCount == 2
-            } ?: return false to -1
-            val element = method.invoke(api, path, durationMs.coerceAtLeast(1000)) ?: return false to -1
+            } ?: return VoiceSendOutcome(false, -1, null, null)
+            val element = method.invoke(api, path, durationMs.coerceAtLeast(1000))
+                ?: return VoiceSendOutcome(false, -1, null, null)
             Log.i(
                 TAG,
                 "voiceRecord: createPttElement ok durationMs=$durationMs class=${element.javaClass.simpleName}",
             )
             // 记录本地文件映射（消息回读时 filePath 可能为空）。
             // createPttElement 返回 MsgElement，md5/uuid/name 在其内部 PttElement 上（直接读 MsgElement 全是 null）。
+            var md5: String? = null
+            var name: String = file.name
             runCatching {
                 val ptt = invokeGetter(element, "getPttElement")
                 val rawMd5 = ptt?.let { invokeGetter(it, "getMd5HexStr") } as? String
                 val rawUuid = ptt?.let { invokeGetter(it, "getFileUuid") } as? String
                 val rawName = ptt?.let { invokeGetter(it, "getFileName") } as? String
                 val computedMd5 = md5HexOfFile(path)
-                val md5 = rawMd5?.takeIf { it.isNotBlank() } ?: computedMd5
+                md5 = rawMd5?.takeIf { it.isNotBlank() } ?: computedMd5
                 val uuid = rawUuid?.takeIf { it.isNotBlank() }
-                val name = rawName?.takeIf { it.isNotBlank() } ?: file.name
+                name = rawName?.takeIf { it.isNotBlank() } ?: file.name
                 val keys = LinkedHashSet<String>()
                 listOfNotNull(md5, uuid, name, file.name, file.nameWithoutExtension)
                     .filter { it.isNotBlank() }
@@ -8985,13 +9386,14 @@ internal object QqBridge {
                         "uuid=$uuid name=$name keys=${keys.toList()} path=$path",
                 )
             }
-            sendElementsResult(chatId, ArrayList<Any>().apply { add(element) })
+            val (ok, code) = sendElementsResult(chatId, ArrayList<Any>().apply { add(element) })
+            VoiceSendOutcome(ok, code, md5, name)
         } catch (t: Throwable) {
             Log.w(
                 TAG,
                 "voiceRecord: sendVoiceElement failed: ${t.javaClass.simpleName} ${t.message}",
             )
-            false to -1
+            VoiceSendOutcome(false, -1, null, null)
         }
     }
 
@@ -25827,6 +26229,14 @@ internal class QqMessageSource : MessageSource {
 
     override fun startSystemVoiceRecord(chatId: String): Boolean =
         QqBridge.startSystemVoiceRecord(chatId)
+
+    override fun startVoiceRecord(chatId: String): Boolean = QqBridge.startVoiceRecord(chatId)
+
+    override fun stopVoiceRecord(): Boolean = QqBridge.stopVoiceRecord()
+
+    override fun stopVoiceRecordAsText(): Int = QqBridge.stopVoiceRecordAsText()
+
+    override fun cancelVoiceRecord(): Boolean = QqBridge.cancelVoiceRecord()
 
     override fun loadHistoryAround(chatId: String, seq: Long, count: Int): List<ChatMessage>? =
         QqBridge.loadHistoryAround(chatId, seq, count)

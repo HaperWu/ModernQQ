@@ -240,6 +240,8 @@ private fun ChatDetailContent(
                 io.github.haperwu.modernqq.data.source.AppUiState.currentChatId = null
             }
             VoicePlaybackController.stop()
+            // 离开页面/切换会话：取消应用内录音并删除临时文件（不发送）。
+            runCatching { AppDataSources.messageSource?.cancelVoiceRecord() }
             // 兜底退出路径：页面销毁时清焦点并取消 controller 内部协程。
             clearInputFocus()
             imeController.onScreenDisposed()
@@ -1568,33 +1570,108 @@ private fun ChatDetailContent(
             listOf(AtTarget(display = "@$name", uid = message.senderUid)),
         )
     }
-    // 语音：拉起系统录音机（bridge 负责录完转 silk 并发送）；简单防抖，避免重复拉起/在途提示。
-    var voiceRecordRequesting by remember { mutableStateOf(false) }
+    // 语音：应用内 MediaRecorder，交互对齐 QQ「按住说话」：
+    // 按下开始录音并显示波形浮层，拖动到「取消」并震动提示，松手发送/取消。
+    var voiceRecordRequesting by remember(chat.id) { mutableStateOf(false) }
+    var voiceRecording by remember(chat.id) { mutableStateOf(false) }
+    var voicePressHeld by remember(chat.id) { mutableStateOf(false) }
+    var voicePressCancelled by remember(chat.id) { mutableStateOf(false) }
+    var voiceOverlayVisible by remember(chat.id) { mutableStateOf(false) }
+    var voiceZone by remember(chat.id) { mutableStateOf(VoiceHoldZone.Send) }
     val onStartVoiceRecord: () -> Unit = {
-        if (voiceRecordRequesting) {
-            android.widget.Toast.makeText(
-                context,
-                R.string.chat_voice_record_in_progress,
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        } else {
+        if (!voiceRecordRequesting && !voiceRecording) {
+            voicePressHeld = true
+            voicePressCancelled = false
+            voiceOverlayVisible = true
+            voiceZone = VoiceHoldZone.Send
             voiceRecordRequesting = true
             scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        AppDataSources.messageSource?.startSystemVoiceRecord(chat.id)
-                    }.getOrNull() ?: false
+                val source = AppDataSources.messageSource
+                val ok = if (source == null) {
+                    false
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { source.startVoiceRecord(chat.id) }.getOrNull() ?: false
+                    }
                 }
                 voiceRecordRequesting = false
-                val messageRes = when {
-                    AppDataSources.messageSource == null -> R.string.chat_voice_record_unavailable
-                    ok -> R.string.chat_voice_record_started
-                    else -> R.string.chat_voice_record_unavailable
+                if (ok) {
+                    voiceRecording = true
+                    if (!voicePressHeld) {
+                        // 录音启动还没返回用户就松手了：按松手结果立即结束（发送 / 取消）。
+                        voiceRecording = false
+                        voiceOverlayVisible = false
+                        val cancelled = voicePressCancelled
+                        if (cancelled) {
+                            withContext(Dispatchers.IO) {
+                                runCatching { source?.cancelVoiceRecord() }
+                            }
+                        } else {
+                            val sent = if (source == null) {
+                                false
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { source.stopVoiceRecord() }.getOrNull() ?: false
+                                }
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                if (sent) R.string.chat_voice_record_sending else R.string.chat_voice_record_failed,
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                } else {
+                    voiceOverlayVisible = false
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.chat_voice_record_unavailable,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
                 }
-                android.widget.Toast.makeText(context, messageRes, android.widget.Toast.LENGTH_SHORT)
-                    .show()
             }
         }
+    }
+    val onEndVoiceRecord: () -> Unit = {
+        voicePressHeld = false
+        voiceOverlayVisible = false
+        voiceZone = VoiceHoldZone.Send
+        if (voiceRecording && !voiceRecordRequesting) {
+            voiceRecording = false
+            val source = AppDataSources.messageSource
+            scope.launch {
+                val ok = if (source == null) {
+                    false
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { source.stopVoiceRecord() }.getOrNull() ?: false
+                    }
+                }
+                android.widget.Toast.makeText(
+                    context,
+                    if (ok) R.string.chat_voice_record_sending else R.string.chat_voice_record_failed,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val onCancelVoiceRecord: () -> Unit = {
+        voicePressHeld = false
+        voiceOverlayVisible = false
+        voiceZone = VoiceHoldZone.Send
+        voicePressCancelled = true
+        if (voiceRecording && !voiceRecordRequesting) {
+            voiceRecording = false
+            val source = AppDataSources.messageSource
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { source?.cancelVoiceRecord() }
+                }
+            }
+        }
+    }
+    val onVoiceZoneChange: (VoiceHoldZone) -> Unit = { zone ->
+        voiceZone = zone
     }
     // 表情包详情发送：走 MarketFace 接口（bridge 失败时内部回退图片表情），Toast 反馈。
     val onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { packId, eId ->
@@ -1800,6 +1877,11 @@ private fun ChatDetailContent(
             onAtSender = onAtSender,
             onAddToFavorite = onAddToFavorite,
             onStartVoiceRecord = onStartVoiceRecord,
+            onEndVoiceRecord = onEndVoiceRecord,
+            onCancelVoiceRecord = onCancelVoiceRecord,
+            onVoiceZoneChange = onVoiceZoneChange,
+            voiceOverlayVisible = voiceOverlayVisible,
+            voiceZone = voiceZone,
             initialMessagesLoaded = initialMessagesLoaded,
             replyTarget = replyTarget,
             onReplyRequest = { replyTarget = it },
@@ -1855,6 +1937,11 @@ private fun ChatDetailContent(
             onAtSender = onAtSender,
             onAddToFavorite = onAddToFavorite,
             onStartVoiceRecord = onStartVoiceRecord,
+            onEndVoiceRecord = onEndVoiceRecord,
+            onCancelVoiceRecord = onCancelVoiceRecord,
+            onVoiceZoneChange = onVoiceZoneChange,
+            voiceOverlayVisible = voiceOverlayVisible,
+            voiceZone = voiceZone,
             initialMessagesLoaded = initialMessagesLoaded,
             replyTarget = replyTarget,
             onReplyRequest = { replyTarget = it },

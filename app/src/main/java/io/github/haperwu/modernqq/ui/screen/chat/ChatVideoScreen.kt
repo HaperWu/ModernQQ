@@ -5,6 +5,7 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -47,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -58,6 +60,7 @@ import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.xposed.QqBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -255,7 +258,13 @@ fun ChatVideoScreen(
         mutableStateOf(videoPath.takeIf { it.isNotBlank() && File(it).isFile }.orEmpty())
     }
     var loading by remember(videoPath, chatId, msgId, elementId) { mutableStateOf(false) }
-    var fullscreen by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val deviceLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var fullscreen by remember { mutableStateOf(deviceLandscape) }
+    /** 由全屏按钮主动进入横屏（锁定 SENSOR_LANDSCAPE）；设备旋转进入的横屏不锁定，转回竖屏自动退出。 */
+    var lockedLandscape by remember { mutableStateOf(false) }
+    /** 横屏下主动退出全屏：先锁定竖屏转到竖屏，转回后再恢复跟随设备旋转。 */
+    var exitRequested by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     val zoom = rememberVideoZoomState()
     val activity = remember(context) { findHostActivity(context) }
@@ -277,18 +286,37 @@ fun ChatVideoScreen(
             controlsVisible = false
         }
     }
-    BackHandler(enabled = fullscreen) { fullscreen = false }
+    val exitFullscreen: () -> Unit = {
+        fullscreen = false
+        lockedLandscape = false
+        if (deviceLandscape) exitRequested = true
+    }
+    // 设备旋转：转横屏进入全屏；转回竖屏自动退出全屏（全屏按钮锁定的横屏不跟随竖屏）。
+    LaunchedEffect(deviceLandscape) {
+        if (deviceLandscape) {
+            fullscreen = true
+            exitRequested = false
+        } else {
+            if (!lockedLandscape) fullscreen = false
+            exitRequested = false
+        }
+    }
+    BackHandler(enabled = fullscreen) { exitFullscreen() }
 
-    // 全屏 = 横屏 + 沉浸式（隐藏状态栏/导航栏）；退出全屏还原原来的方向与系统栏。
-    LaunchedEffect(fullscreen, activity) {
+    // 全屏 = 横屏 + 沉浸式（隐藏状态栏/导航栏）；退出全屏还原方向与系统栏。
+    // 视频页存活期间屏蔽 QQ 的 pad.c.c 方向锁（见 QqBridge.setVideoRotationOverride），
+    // 否则旋转触发的 onConfigurationChanged 会把方向立刻打回竖屏。
+    LaunchedEffect(fullscreen, lockedLandscape, exitRequested, activity) {
         zoom.reset()
         val act = activity ?: return@LaunchedEffect
+        val target = when {
+            fullscreen && lockedLandscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            fullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            exitRequested -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        }
         runCatching {
-            act.requestedOrientation = if (fullscreen) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                originalOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
+            act.requestedOrientation = target
         }.onFailure { Log.w("ModernQQ", "videoFullscreen: set orientation failed: ${it.message}") }
         runCatching {
             val window = act.window
@@ -303,7 +331,9 @@ fun ChatVideoScreen(
         }.onFailure { Log.w("ModernQQ", "videoFullscreen: system bars failed: ${it.message}") }
     }
     DisposableEffect(activity) {
+        QqBridge.setVideoRotationOverride(true)
         onDispose {
+            QqBridge.setVideoRotationOverride(false)
             val act = activity
             if (act != null) {
                 runCatching {
@@ -329,7 +359,12 @@ fun ChatVideoScreen(
 
     val playback = rememberVideoPlaybackState(source)
     val onToggleFullscreen: () -> Unit = {
-        fullscreen = !fullscreen
+        if (fullscreen) {
+            exitFullscreen()
+        } else {
+            lockedLandscape = true
+            fullscreen = true
+        }
         controlsVisible = true
     }
     val onToggleControls: () -> Unit = { controlsVisible = !controlsVisible }
