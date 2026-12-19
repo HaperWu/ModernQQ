@@ -4999,6 +4999,107 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 图片/视频查看器用：复用聊天页「加载更早消息」链路向上翻完整历史，收集全部图片与视频消息（升序）。
+     * 返回的 ChatMessage 可能包含为多元素消息合成的 IMAGE 镜像消息；阻塞，需在 IO 线程调用。
+     */
+    fun loadAllChatImages(chatId: String): List<ChatMessage>? {
+        if (!isHost) return null
+        if (!ensureServices()) return null
+        if (contacts[chatId] == null) return null
+        val out = LinkedHashMap<String, ChatMessage>()
+
+        fun addMedia(message: ChatMessage) {
+            fun addImage(elementId: Long, path: String?, width: Int, height: Int, emoji: Boolean) {
+                if (emoji) return
+                val key = "${message.msgId}:$elementId"
+                if (out.containsKey(key)) return
+                if (message.type == ChatMessageType.IMAGE && message.elementId == elementId) {
+                    out[key] = message
+                } else {
+                    out[key] = message.copy(
+                        id = "${message.id}_img_$elementId",
+                        type = ChatMessageType.IMAGE,
+                        content = "[图片]",
+                        imagePath = path,
+                        imageWidth = width,
+                        imageHeight = height,
+                        elementId = elementId,
+                        isEmojiImage = false,
+                        mediaPath = path,
+                        parts = emptyList(),
+                    )
+                }
+            }
+            when (message.type) {
+                ChatMessageType.IMAGE -> {
+                    addImage(message.elementId, message.imagePath, message.imageWidth, message.imageHeight, message.isEmojiImage)
+                }
+                ChatMessageType.VIDEO -> {
+                    if (message.msgId != 0L) out["${message.msgId}:${message.elementId}"] = message
+                }
+                else -> Unit
+            }
+            message.parts.forEach { part ->
+                if (part.kind == ChatPartKind.IMAGE) {
+                    addImage(part.elementId, part.imagePath, part.imageWidth, part.imageHeight, part.emojiImage)
+                }
+            }
+        }
+
+        fun collect(messages: List<ChatMessage>?) {
+            messages?.forEach { addMedia(it) }
+        }
+
+        // 退出图片查看器会置位会话取消标记：每页前/等待回调期间检查，尽快停止历史扫描。
+        val sessionCancelled: () -> Boolean = { imageViewerSessionCancelled[chatId]?.get() == true }
+        if (sessionCancelled()) {
+            Log.i(TAG, "loadAllChatImages($chatId): cancelled before start")
+            return null
+        }
+        // 最近一页（最多 100 条）先收进来，补齐首屏 40 条之外的最近图片/视频。
+        // 注意：历史扫描只读消息记录，不调用 triggerMissingImageDownloads 批量下载缩略图/原图，
+        // 否则会把整个会话历史图片全部加入内核下载队列（退出页面后仍持续跑流量）；媒体改为查看时按页按需加载。
+        collect(runCatching {
+            loadMessages(chatId, 100, triggerDownloads = false, shouldCancel = sessionCancelled)
+        }.getOrNull())
+        if (sessionCancelled()) {
+            Log.i(TAG, "loadAllChatImages($chatId): cancelled after first page")
+            return null
+        }
+        val deadline = perfUptime() + 8_000L
+        var lastOlderSize = -1
+        var steps = 0
+        while (steps < 80 && perfUptime() < deadline) {
+            if (sessionCancelled()) {
+                Log.i(TAG, "loadAllChatImages($chatId): cancelled steps=$steps")
+                return null
+            }
+            val older = runCatching {
+                loadOlderMessages(chatId, 100, triggerDownloads = false, shouldCancel = sessionCancelled)
+            }.getOrNull() ?: break
+            if (sessionCancelled()) {
+                Log.i(TAG, "loadAllChatImages($chatId): cancelled steps=$steps")
+                return null
+            }
+            collect(older)
+            if (older.size == lastOlderSize) break
+            lastOlderSize = older.size
+            val nextSeq = olderStates[chatId]?.nextSeq ?: 0L
+            if (nextSeq <= 0L) break
+            steps++
+        }
+        val result = out.values.sortedWith(compareBy({ it.timestampMs }, { it.seq }))
+        Log.i(
+            TAG,
+            "loadAllChatImages($chatId): total=${result.size} images=${result.count { it.type == ChatMessageType.IMAGE }} " +
+                "videos=${result.count { it.type == ChatMessageType.VIDEO }} steps=$steps olderSize=$lastOlderSize " +
+                "downloads=off",
+        )
+        return result
+    }
+
+
     /** 发送一组消息元素。阻塞，需在 IO 线程调用。 */
     private fun sendElements(chatId: String, elements: ArrayList<Any>): Boolean {
         if (!isHost) return false
@@ -8385,6 +8486,212 @@ internal object QqBridge {
     }.getOrNull()
 
     private class ElementVideoMeta(val filePath: String?, val thumbPath: String?)
+
+    // ---- QQ 原生图片编辑器（IAELaunchEditPic.startEditPic；相册选图后「编辑」） ----
+    private const val IMAGE_EDIT_REQUEST_CODE = 0x4D34
+    private const val PHOTO_CONST_SINGLE_PHOTO_PATH = "PhotoConst.SINGLE_PHOTO_PATH"
+
+    private data class PendingImageEdit(val chatId: String, val originalPath: String, val at: Long)
+
+    @Volatile
+    private var pendingImageEdit: PendingImageEdit? = null
+
+    /** QQ 原生图片编辑器是否可用（宿主进程 + QRoute 接口存在）。 */
+    fun canStartNativeImageEdit(): Boolean {
+        if (!isHost) return false
+        return runCatching {
+            val cl = hostClassLoader() ?: return false
+            val apiClass = Class.forName(
+                "com.tencent.aelight.camera.qqstory.api.IAELaunchEditPic", false, cl,
+            )
+            apiClass.methods.any {
+                it.name == "startEditPic" && it.parameterCount >= 2 &&
+                    it.parameterTypes[0].isAssignableFrom(Activity::class.java) &&
+                    it.parameterTypes[1] == String::class.java
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 用 QQ 自带图片编辑器（涂鸦/裁剪/马赛克/文字）编辑一张本地图片；编辑完成后通过
+     * [handleImageEditActivityResult] 或 [handleNativeImageEditResultIntent] 收回结果并复制进缓存。
+     * 阻塞很短，IO/主线程均可调用。
+     */
+    fun startNativeImageEdit(chatId: String, imagePath: String): Boolean {
+        if (!isHost || chatId.isBlank()) return false
+        val file = java.io.File(imagePath)
+        if (!file.isFile || file.length() <= 0L) {
+            Log.w(TAG, "imageEdit: source missing path=${imagePath.take(120)}")
+            return false
+        }
+        if (pendingImageEdit != null) {
+            Log.i(TAG, "imageEdit: ignored (another edit in flight) chat=$chatId")
+            return false
+        }
+        val activity = lastResumedActivity.get() ?: hostActivity() ?: run {
+            Log.w(TAG, "imageEdit: no host activity")
+            return false
+        }
+        val cl = hostClassLoader() ?: return false
+        val intent = runCatching {
+            val qroute = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+            val apiMethod = qroute.methods.firstOrNull {
+                it.name == "api" && it.parameterCount == 1
+            } ?: return@runCatching null
+            val apiClass = Class.forName(
+                "com.tencent.aelight.camera.qqstory.api.IAELaunchEditPic", false, cl,
+            )
+            val api = apiMethod.invoke(null, apiClass) ?: return@runCatching null
+            val method = api.javaClass.methods
+                .filter {
+                    it.name == "startEditPic" && it.parameterCount >= 2 &&
+                        it.parameterTypes[0].isAssignableFrom(Activity::class.java) &&
+                        it.parameterTypes[1] == String::class.java
+                }
+                .minByOrNull { it.parameterCount }
+                ?: return@runCatching null
+            val args = arrayOfNulls<Any?>(method.parameterCount)
+            args[0] = activity
+            args[1] = file.absolutePath
+            for (i in 2 until method.parameterCount) {
+                args[i] = when (method.parameterTypes[i]) {
+                    Boolean::class.javaPrimitiveType -> true
+                    Int::class.javaPrimitiveType -> IMAGE_EDIT_REQUEST_CODE
+                    Long::class.javaPrimitiveType -> 0L
+                    String::class.java -> ""
+                    else -> null
+                }
+            }
+            method.invoke(api, *args) as? Intent
+        }.onFailure { t ->
+            val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+            Log.w(TAG, "imageEdit: build intent failed: ${cause.javaClass.simpleName} ${cause.message}")
+        }.getOrNull()
+        if (intent == null) {
+            Log.w(TAG, "imageEdit: startEditPic returned null")
+            return false
+        }
+        pendingImageEdit = PendingImageEdit(chatId, file.absolutePath, System.currentTimeMillis())
+        return runCatching {
+            mainHandler.post {
+                runCatching {
+                    UiHost.expectExternalLaunch()
+                    Activity::class.java.getMethod(
+                        "startActivityForResult",
+                        Intent::class.java,
+                        Int::class.javaPrimitiveType,
+                    ).invoke(activity, intent, IMAGE_EDIT_REQUEST_CODE)
+                    Log.i(
+                        TAG,
+                        "imageEdit: launched chat=$chatId path=${file.name} " +
+                            "requestCode=$IMAGE_EDIT_REQUEST_CODE via=${activity.javaClass.simpleName}",
+                    )
+                }.onFailure { t ->
+                    pendingImageEdit = null
+                    Log.w(TAG, "imageEdit: launch failed: ${t.javaClass.simpleName} ${t.message}")
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** UiHost.dispatchActivityResult 最先调用：命中图片编辑请求码时消费，返回 true。 */
+    fun handleImageEditActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ): Boolean {
+        if (requestCode != IMAGE_EDIT_REQUEST_CODE) return false
+        val pending = pendingImageEdit ?: return false
+        pendingImageEdit = null
+        if (resultCode != Activity.RESULT_OK) {
+            Log.i(TAG, "imageEdit: cancelled chat=${pending.chatId} resultCode=$resultCode")
+            return true
+        }
+        Log.i(TAG, "imageEdit: activity result chat=${pending.chatId}")
+        finishNativeImageEdit(pending, data)
+        return true
+    }
+
+    /**
+     * QQ 图片编辑器完成后可能直接把调用方 Activity 重新拉起并带 `PhotoConst.SINGLE_PHOTO_PATH`；
+     * QqUiHook 在 onNewIntent / 冷启动恢复 intent 时调用这里。命中并消费返回 true。
+     */
+    fun handleNativeImageEditResultIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val edited = runCatching {
+            intent.getStringExtra(PHOTO_CONST_SINGLE_PHOTO_PATH)
+        }.getOrNull()
+        if (edited.isNullOrBlank()) return false
+        val pending = pendingImageEdit ?: return false
+        pendingImageEdit = null
+        Log.i(TAG, "imageEdit: result intent chat=${pending.chatId} path=${edited.take(120)}")
+        finishNativeImageEdit(pending, intent)
+        return true
+    }
+
+    /** 把编辑后的文件复制到 cacheDir/chat_media/edited_*，再通知 UI（无订阅者时暂存待下次进入会话发送）。 */
+    private fun finishNativeImageEdit(pending: PendingImageEdit, data: Intent?) {
+        val editedPath = runCatching {
+            data?.getStringExtra(PHOTO_CONST_SINGLE_PHOTO_PATH)?.takeIf { it.isNotBlank() }
+                ?: data?.data?.path?.takeIf { it.isNotBlank() }
+                ?: data?.getStringArrayListExtra("PhotoConst.PHOTO_PATHS")?.firstOrNull()
+        }.getOrNull()
+        if (editedPath.isNullOrBlank()) {
+            Log.w(TAG, "imageEdit: result has no edited path chat=${pending.chatId}")
+            return
+        }
+        Thread {
+            runCatching {
+                val src = java.io.File(editedPath)
+                if (!src.isFile || src.length() <= 0L) {
+                    Log.w(TAG, "imageEdit: edited file missing path=${editedPath.take(120)}")
+                    return@runCatching
+                }
+                val context = appContext() ?: hostContext() ?: return@runCatching
+                val ext = src.extension.takeIf { it.length in 2..5 } ?: "jpg"
+                val dir = java.io.File(
+                    context.cacheDir,
+                    "chat_media/edited_${System.currentTimeMillis()}_${System.nanoTime()}",
+                ).apply { mkdirs() }
+                val target = java.io.File(dir, "edited.$ext")
+                src.inputStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+                Log.i(
+                    TAG,
+                    "imageEdit: cached edited chat=${pending.chatId} " +
+                        "size=${target.length()} path=${target.name}",
+                )
+                val delivered = LiveEvents.emitImageEditResult(
+                    io.github.haperwu.modernqq.data.source.ImageEditResult(
+                        chatId = pending.chatId,
+                        originalPath = pending.originalPath,
+                        editedPath = target.absolutePath,
+                    ),
+                )
+                if (!delivered) {
+                    // 聊天页已不在前台（Activity 被重建等）：清掉暂存结果，直接把编辑后的图片发到原会话，
+                    // 避免用户以为编辑白做了，也避免下次进会话重复发送。
+                    LiveEvents.takePendingImageEditResult(pending.chatId)
+                    val bounds = android.graphics.BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    android.graphics.BitmapFactory.decodeFile(target.absolutePath, bounds)
+                    val sent = sendImageMessage(
+                        pending.chatId,
+                        target.absolutePath,
+                        bounds.outWidth.coerceAtLeast(0),
+                        bounds.outHeight.coerceAtLeast(0),
+                    )
+                    Log.i(TAG, "imageEdit: no ui subscriber, direct send chat=${pending.chatId} ok=$sent")
+                    if (sent) refreshChatsSoon()
+                }
+            }.onFailure { t ->
+                Log.w(TAG, "imageEdit: cache edited failed: ${t.javaClass.simpleName} ${t.message}")
+            }
+        }.start()
+    }
 
     // ---------------------------------------------------------------------
     // 系统录音机 → 语音消息（MediaStore.RECORD_SOUND + QqUiHook.onActivityResult）
@@ -25507,6 +25814,9 @@ internal class QqMessageSource : MessageSource {
         elementId: Long,
         requestId: Long,
     ): String? = QqBridge.loadChatImageOriginalCancellable(chatId, msgId, elementId, requestId)
+
+    override fun loadAllChatImages(chatId: String): List<ChatMessage>? =
+        QqBridge.loadAllChatImages(chatId)
 
     override fun beginImageViewerSession(chatId: String) = QqBridge.beginImageViewerSession(chatId)
 

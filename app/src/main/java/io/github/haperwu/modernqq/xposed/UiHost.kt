@@ -352,7 +352,8 @@ internal object UiHost {
         resultCode: Int,
         data: android.content.Intent?,
     ) {
-        // 系统录音机等桥接自有 requestCode 优先消费，避免继续派发给 Compose ActivityResultRegistry。
+        // QQ 图片编辑器 / 系统录音机等桥接自有 requestCode 优先消费，避免继续派发给 Compose ActivityResultRegistry。
+        if (QqBridge.handleImageEditActivityResult(requestCode, resultCode, data)) return
         if (QqBridge.handleVoiceRecordActivityResult(requestCode, resultCode, data)) return
         HostOwners.get(activity)?.dispatchActivityResult(requestCode, resultCode, data)
     }

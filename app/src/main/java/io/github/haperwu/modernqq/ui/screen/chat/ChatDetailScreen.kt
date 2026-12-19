@@ -268,6 +268,59 @@ private fun ChatDetailContent(
         mergeHistoryMessages(olderMessages, baseMessages + localMessages)
     }
 
+    // 同步当前会话所有可见图片到查看器相册（供左右滑动切换 + 九宫格列表）。
+    LaunchedEffect(chat.id, messages) {
+        val items = ArrayList<ChatGalleryImage>()
+        val seen = HashSet<String>()
+        fun addImage(path: String?, msgId: Long, elementId: Long, width: Int, height: Int) {
+            if (path.isNullOrBlank()) return
+            val key = "i:$msgId:$elementId"
+            if (!seen.add(key)) return
+            items.add(
+                ChatGalleryImage(
+                    imagePath = path,
+                    chatId = chat.id,
+                    msgId = msgId,
+                    elementId = elementId,
+                    width = width,
+                    height = height,
+                ),
+            )
+        }
+        fun addVideo(message: ChatMessage) {
+            if (message.msgId == 0L) return
+            val key = "v:${message.msgId}:${message.elementId}"
+            if (!seen.add(key)) return
+            items.add(
+                ChatGalleryImage(
+                    imagePath = message.videoThumbPath.orEmpty(),
+                    chatId = chat.id,
+                    msgId = message.msgId,
+                    elementId = message.elementId,
+                    width = message.imageWidth,
+                    height = message.imageHeight,
+                    isVideo = true,
+                    videoPath = message.videoPath.orEmpty(),
+                ),
+            )
+        }
+        messages.forEach { message ->
+            when (message.type) {
+                ChatMessageType.IMAGE -> if (!message.isEmojiImage) {
+                    addImage(message.imagePath, message.msgId, message.elementId, message.imageWidth, message.imageHeight)
+                }
+                ChatMessageType.VIDEO -> addVideo(message)
+                else -> Unit
+            }
+            message.parts.forEach { part ->
+                if (part.kind == ChatPartKind.IMAGE && !part.emojiImage) {
+                    addImage(part.imagePath, message.msgId, part.elementId, part.imageWidth, part.imageHeight)
+                }
+            }
+        }
+        if (items.isNotEmpty()) ChatImageGallery.update(chat.id, items)
+    }
+
     // 静默加载一页更早历史（不经过下拉刷新 UI，不产生下拉动画）。
     suspend fun loadOlderPage(quiet: Boolean): Boolean {
         if (!liveMessages || isLoadingOlder || !hasMoreOlder) return false
@@ -696,6 +749,8 @@ private fun ChatDetailContent(
     // ---------- 加号菜单：照片 / 拍照 / 文件（调用系统原生选择器与相机） ----------
     var pendingCameraUri by remember(chat.id) { mutableStateOf<Uri?>(null) }
     var pendingCameraVideoUri by remember(chat.id) { mutableStateOf<Uri?>(null) }
+    // 相册选中的图片：先放进待发送列表，用户可选择用 QQ 自带图片编辑器编辑后再发送。
+    var pendingImageDrafts by remember(chat.id) { mutableStateOf<List<PickedImageDraft>>(emptyList()) }
 
     fun appendLocalMessage(message: ChatMessage) {
         localMessages = localMessages + message
@@ -764,8 +819,14 @@ private fun ChatDetailContent(
     suspend fun copyAndSendPickedImage(
         uri: Uri,
         fallbackName: String = "image_${System.currentTimeMillis()}.jpg",
+        deleteSource: Boolean = false,
     ) {
-        val file = withContext(Dispatchers.IO) { copyUriToCache(context, uri, fallbackName) } ?: return
+        val file = withContext(Dispatchers.IO) {
+            val copied = copyUriToCache(context, uri, fallbackName)
+            // 相机临时照片：复制进缓存后立刻从 MediaStore 删除，避免留在系统相册里（复制失败则保留原图）。
+            if (deleteSource && copied != null) deleteTemporaryMediaUri(context, uri, "image")
+            copied
+        } ?: return
         val size = withContext(Dispatchers.IO) { decodeImageSize(file) }
         sendPickedMedia("image", file, size.first, size.second)
     }
@@ -779,9 +840,17 @@ private fun ChatDetailContent(
      * 失败 Toast 并移除乐观消息。
      * 元数据读取失败时跳过该项（Toast），仅首帧失败仍照常发送（thumbPath=null）。
      */
-    suspend fun copyAndSendPickedVideo(uri: Uri, index: Int, mime: String) {
+    suspend fun copyAndSendPickedVideo(
+        uri: Uri,
+        index: Int,
+        mime: String,
+        deleteSource: Boolean = false,
+    ) {
         val file = withContext(Dispatchers.IO) {
-            copyPickedVideoToCache(context, uri, index, mime)
+            val copied = copyPickedVideoToCache(context, uri, index, mime)
+            // 相机录制的临时视频：复制进缓存后从 MediaStore 删除，不留在系统相册/视频列表。
+            if (deleteSource && copied != null) deleteTemporaryMediaUri(context, uri, "video")
+            copied
         }
         if (file == null) {
             android.widget.Toast.makeText(
@@ -877,15 +946,48 @@ private fun ChatDetailContent(
     }
 
     /** 单张图片入口（拍照回调等）：内部切后台复制/解码，主线程调用点无需改动。 */
-    fun handlePickedImage(uri: Uri) {
+    fun handlePickedImage(uri: Uri, deleteSource: Boolean = false) {
         scope.launch {
-            copyAndSendPickedImage(uri)
+            copyAndSendPickedImage(uri, deleteSource = deleteSource)
         }
     }
 
     fun handlePickedFile(uri: Uri) {
         val file = copyUriToCache(context, uri, "file_${System.currentTimeMillis()}") ?: return
         sendPickedMedia("file", file)
+    }
+    // QQ 图片编辑器返回：聊天页在前台时替换待发送列表里的原图；编辑器把 Activity 重建导致事件丢失时，
+    // 用 LiveEvents 暂存的结果在重新进入会话后直接发送。
+    LaunchedEffect(chat.id) {
+        suspend fun handleEditedResult(result: io.github.haperwu.modernqq.data.source.ImageEditResult) {
+            if (result.chatId != chat.id) return
+            val editedFile = File(result.editedPath)
+            if (!editedFile.isFile) return
+            val drafts = pendingImageDrafts
+            val index = drafts.indexOfFirst { it.path == result.originalPath }
+            if (index >= 0) {
+                val size = withContext(Dispatchers.IO) { decodeImageSize(editedFile) }
+                pendingImageDrafts = drafts.toMutableList().also {
+                    it[index] = PickedImageDraft(
+                        path = editedFile.absolutePath,
+                        width = size.first,
+                        height = size.second,
+                        edited = true,
+                    )
+                }
+                android.widget.Toast.makeText(
+                    context,
+                    context.getString(R.string.chat_image_edit_dialog_edited),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } else if (drafts.isEmpty()) {
+                // 待发送列表已不在（Activity 重建等）：直接按编辑后的文件发送。
+                val size = withContext(Dispatchers.IO) { decodeImageSize(editedFile) }
+                sendPickedMedia("image", editedFile, size.first, size.second)
+            }
+        }
+        LiveEvents.takePendingImageEditResult(chat.id)?.let { handleEditedResult(it) }
+        LiveEvents.imageEditResults.collect { result -> handleEditedResult(result) }
     }
     /** 点击收藏表情：先本地回显一条表情图片消息，再通过宿主内核以「表情」形态发送。 */
     fun sendCustomEmoji(emoji: CustomEmoji) {
@@ -949,14 +1051,14 @@ private fun ChatDetailContent(
     }
 
     // 「相册」用系统媒体选择器多选（最多 9 项，图片 + 视频）：
-    // 图片仍走「复制到缓存 → 解码尺寸 → 后台发送」；视频先复制到缓存并**临时按文件消息发送**，
-    // 等 bridge 的 sendVideo 接入后再换成真正的视频消息（后续任务）。
+    // 图片复制到缓存后放进待发送确认层（可选择调用 QQ 自带图片编辑器）；视频直接发送。
     val photoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK_IMAGES),
     ) { uris ->
         // 多选：协程内按选择顺序逐项处理（每项 await 完再下一项，本地回显顺序=选择顺序）；
         // 复制/解码在 IO 线程，避免选多张云端图/大视频时主线程卡顿/ANR。
         scope.launch {
+            val drafts = ArrayList<PickedImageDraft>()
             uris.forEachIndexed { index, uri ->
                 // MIME 优先；部分 provider 拿不到 MIME 时用显示名扩展名兜底判断视频。
                 val (mime, displayName) = withContext(Dispatchers.IO) {
@@ -972,11 +1074,62 @@ private fun ChatDetailContent(
                 } else {
                     // 文件名带 nanoTime + 索引，避免多张图同一毫秒被覆盖
                     //（fallbackName 仅在没有显示名时生效）。
-                    copyAndSendPickedImage(uri, "image_${System.nanoTime()}_$index.jpg")
+                    val file = withContext(Dispatchers.IO) {
+                        copyUriToCache(context, uri, "image_${System.nanoTime()}_$index.jpg")
+                    } ?: return@forEachIndexed
+                    val size = withContext(Dispatchers.IO) { decodeImageSize(file) }
+                    drafts.add(
+                        PickedImageDraft(
+                            path = file.absolutePath,
+                            width = size.first,
+                            height = size.second,
+                        ),
+                    )
+                }
+            }
+            if (drafts.isEmpty()) return@launch
+            val canEdit = runCatching {
+                io.github.haperwu.modernqq.xposed.QqBridge.canStartNativeImageEdit()
+            }.getOrDefault(false)
+            if (canEdit) {
+                pendingImageDrafts = drafts
+            } else {
+                // 独立 App / 宿主编辑器不可用：保持原来的直接发送行为。
+                drafts.forEach { draft ->
+                    sendPickedMedia("image", File(draft.path), draft.width, draft.height)
                 }
             }
         }
     }
+
+    val onEditPickedImage: (Int) -> Unit = { index ->
+        val draft = pendingImageDrafts.getOrNull(index)
+        if (draft != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        io.github.haperwu.modernqq.xposed.QqBridge.startNativeImageEdit(chat.id, draft.path)
+                    }.getOrDefault(false)
+                }
+                if (!ok) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.chat_image_edit_launch_failed),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
+    val onSendPickedImages: () -> Unit = {
+        val drafts = pendingImageDrafts
+        pendingImageDrafts = emptyList()
+        drafts.forEach { draft ->
+            val file = File(draft.path)
+            if (file.isFile) sendPickedMedia("image", file, draft.width, draft.height)
+        }
+    }
+    val onCancelPickedImages: () -> Unit = { pendingImageDrafts = emptyList() }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -987,20 +1140,26 @@ private fun ChatDetailContent(
     ) { success ->
         val uri = pendingCameraUri
         pendingCameraUri = null
-        if (success && uri != null) handlePickedImage(uri)
+        if (success && uri != null) {
+            // 拍照成功：复制进缓存后自动删除 MediaStore 里的临时照片。
+            handlePickedImage(uri, deleteSource = true)
+        } else if (uri != null) {
+            // 取消/失败：清理预创建的空条目。
+            scope.launch(Dispatchers.IO) { deleteTemporaryMediaUri(context, uri, "image") }
+        }
     }
 
-    // 录像：MediaStore 预创建输出 uri → CaptureVideo；成功走既有 copyAndSendPickedVideo 发送链路。
+    // 录像：MediaStore 预创建输出 uri → CaptureVideo；成功复制进缓存后自动删除临时视频。
     val cameraVideoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CaptureVideo(),
     ) { success ->
         val uri = pendingCameraVideoUri
         pendingCameraVideoUri = null
         if (success && uri != null) {
-            scope.launch { copyAndSendPickedVideo(uri, 0, "video/mp4") }
+            scope.launch { copyAndSendPickedVideo(uri, 0, "video/mp4", deleteSource = true) }
         } else if (uri != null) {
             // 取消/失败：清理 MediaStore 里预创建的条目，避免留下空文件。
-            runCatching { context.contentResolver.delete(uri, null, null) }
+            scope.launch(Dispatchers.IO) { deleteTemporaryMediaUri(context, uri, "video") }
         }
     }
 
@@ -1740,6 +1899,15 @@ private fun ChatDetailContent(
         )
         }
 
+        if (pendingImageDrafts.isNotEmpty()) {
+            PickedImagesEditDialog(
+                images = pendingImageDrafts,
+                onEdit = onEditPickedImage,
+                onConfirm = onSendPickedImages,
+                onDismiss = onCancelPickedImages,
+            )
+        }
+
         CardSharePicker(
             show = cardShareVisible,
             recentChats = cardShareChats,
@@ -2217,6 +2385,17 @@ private fun copyPickedVideoToCache(context: Context, uri: Uri, index: Int, mime:
     )
     return copied
 }
+
+/** 删除相机写入 MediaStore 的临时条目（只用于我们自己 insert 的 Uri；失败只打日志不抛）。 */
+private fun deleteTemporaryMediaUri(context: Context, uri: Uri, kind: String) {
+    runCatching {
+        val deleted = context.contentResolver.delete(uri, null, null)
+        Log.i(MediaLogTag, "camera temp $kind delete: uri=$uri rows=$deleted")
+    }.onFailure { t ->
+        Log.w(MediaLogTag, "camera temp $kind delete failed: uri=$uri ${t.javaClass.simpleName} ${t.message}")
+    }
+}
+
 
 /** 视频常见扩展名（MIME 为空时的兜底判断）。 */
 private val VideoFileExtensions = setOf("mp4", "mov", "3gp", "3gpp", "webm", "mkv", "avi", "m4v")

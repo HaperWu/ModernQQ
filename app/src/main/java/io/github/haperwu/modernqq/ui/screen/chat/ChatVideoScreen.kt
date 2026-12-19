@@ -1,6 +1,10 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
+import android.app.Activity
 import android.app.DownloadManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -13,6 +17,13 @@ import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,21 +43,191 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import kotlin.math.max
+
+/** 视频画面缩放状态：scale/offset 由手势与双击动画共同维护；全屏切换/退页时复位。 */
+internal class VideoZoomState {
+    var scale by mutableFloatStateOf(1f)
+    var offset by mutableStateOf(Offset.Zero)
+    internal var animJob: Job? = null
+
+    fun reset() {
+        animJob?.cancel()
+        animJob = null
+        scale = 1f
+        offset = Offset.Zero
+    }
+}
+
+@Composable
+internal fun rememberVideoZoomState(): VideoZoomState = remember { VideoZoomState() }
+
+/** 从 Compose LocalContext 的包装链里找 Activity（宿主可能包了 ContextThemeWrapper）。 */
+internal fun findHostActivity(context: Context): Activity? {
+    var ctx: Context? = context
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
+
+/** 按视频宽高比算填满页面后的实际画面尺寸（与 [VideoSurface] 的布局规则保持一致）。 */
+private fun videoContentSize(viewW: Float, viewH: Float, ratio: Float): Pair<Float, Float> {
+    if (viewW <= 0f || viewH <= 0f) return viewW to viewH
+    val r = ratio.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+    return if (r >= 1f) viewW to viewW / r else viewH * r to viewH
+}
+
+/**
+ * 视频页手势：双指捏合缩小/放大（1x–4x）、放大后单指拖动、双击以点击点为中心 2.5x 放大/还原（220ms 动画）、
+ * 单击切换控制条。子控件（播放键/进度条等）消费过的事件不再当单击处理。
+ */
+internal fun Modifier.videoZoomGestures(
+    zoom: VideoZoomState,
+    ratio: Float,
+    scope: CoroutineScope,
+    onSingleTap: () -> Unit,
+): Modifier = pointerInput(ratio) {
+    val maxScale = 4f
+    fun clamp(raw: Offset, viewW: Float, viewH: Float, scale: Float): Offset {
+        val (contentW, contentH) = videoContentSize(viewW, viewH, ratio)
+        val maxX = ((contentW * scale - contentW) / 2f).coerceAtLeast(0f)
+        val maxY = ((contentH * scale - contentH) / 2f).coerceAtLeast(0f)
+        return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+    }
+    var lastTapUptime = 0L
+    var lastTapPos = Offset.Zero
+    var pendingSingleTap: Job? = null
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var childTook = down.isConsumed
+        // 手指按下立即取消进行中的双击动画，手势从当前帧继续，避免动画与手势抢状态。
+        zoom.animJob?.cancel()
+        var moved = false
+        var maxPointerCount = 1
+        var totalPan = Offset.Zero
+        while (true) {
+            val event = awaitPointerEvent()
+            val pressed = event.changes.filter { it.pressed }
+            if (event.changes.any { it.isConsumed }) childTook = true
+            val zoomChange = event.calculateZoom()
+            val pan = event.calculatePan()
+            maxPointerCount = max(maxPointerCount, pressed.size)
+            totalPan += pan
+            if (maxPointerCount > 1 || totalPan.getDistance() > 8f) moved = true
+            val newScale = (zoom.scale * zoomChange).coerceIn(1f, maxScale)
+            if (newScale <= 1.01f) {
+                zoom.scale = 1f
+                zoom.offset = Offset.Zero
+            } else {
+                zoom.scale = newScale
+                zoom.offset = clamp(
+                    Offset(zoom.offset.x + pan.x, zoom.offset.y + pan.y),
+                    size.width.toFloat(),
+                    size.height.toFloat(),
+                    newScale,
+                )
+            }
+            // 只有放大或多指时才消费事件；1x 单指点击/滑动留给子控件与单击判定。
+            if (moved && (zoom.scale > 1.01f || maxPointerCount > 1)) {
+                event.changes.forEach {
+                    if (it.positionChanged()) it.consume()
+                }
+            }
+            if (pressed.isEmpty()) break
+        }
+        if (!moved && !childTook) {
+            val now = System.currentTimeMillis()
+            val tapPos = down.position
+            val isDoubleTap = now - lastTapUptime < 320L &&
+                (tapPos - lastTapPos).getDistance() < 100f
+            if (isDoubleTap) {
+                pendingSingleTap?.cancel()
+                pendingSingleTap = null
+                lastTapUptime = 0L
+                val startScale = zoom.scale
+                val startOffset = zoom.offset
+                val targetScale: Float
+                val targetOffset: Offset
+                if (zoom.scale > 1.2f) {
+                    targetScale = 1f
+                    targetOffset = Offset.Zero
+                } else {
+                    targetScale = 2.5f.coerceAtMost(maxScale)
+                    targetOffset = clamp(
+                        Offset(
+                            x = (targetScale - 1f) * (size.width / 2f - tapPos.x),
+                            y = (targetScale - 1f) * (size.height / 2f - tapPos.y),
+                        ),
+                        size.width.toFloat(),
+                        size.height.toFloat(),
+                        targetScale,
+                    )
+                }
+                zoom.animJob?.cancel()
+                zoom.animJob = scope.launch {
+                    coroutineScope {
+                        launch {
+                            animate(
+                                initialValue = startScale,
+                                targetValue = targetScale,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            ) { value, _ -> zoom.scale = value }
+                        }
+                        launch {
+                            animate(
+                                initialValue = startOffset.x,
+                                targetValue = targetOffset.x,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            ) { value, _ -> zoom.offset = zoom.offset.copy(x = value) }
+                        }
+                        launch {
+                            animate(
+                                initialValue = startOffset.y,
+                                targetValue = targetOffset.y,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            ) { value, _ -> zoom.offset = zoom.offset.copy(y = value) }
+                        }
+                    }
+                }
+            } else {
+                lastTapUptime = now
+                lastTapPos = tapPos
+                val expected = now
+                pendingSingleTap?.cancel()
+                pendingSingleTap = scope.launch {
+                    delay(320L)
+                    if (lastTapUptime == expected) onSingleTap()
+                }
+            }
+        }
+    }
+}
 
 /**
  * 视频播放页：状态与播放引擎都在这里，渲染按 [UiMode] 分派给
@@ -75,6 +257,9 @@ fun ChatVideoScreen(
     var loading by remember(videoPath, chatId, msgId, elementId) { mutableStateOf(false) }
     var fullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
+    val zoom = rememberVideoZoomState()
+    val activity = remember(context) { findHostActivity(context) }
+    val originalOrientation = remember(activity) { activity?.requestedOrientation }
 
     LaunchedEffect(videoPath, chatId, msgId, elementId) {
         if (source.isNotBlank()) return@LaunchedEffect
@@ -94,6 +279,46 @@ fun ChatVideoScreen(
     }
     BackHandler(enabled = fullscreen) { fullscreen = false }
 
+    // 全屏 = 横屏 + 沉浸式（隐藏状态栏/导航栏）；退出全屏还原原来的方向与系统栏。
+    LaunchedEffect(fullscreen, activity) {
+        zoom.reset()
+        val act = activity ?: return@LaunchedEffect
+        runCatching {
+            act.requestedOrientation = if (fullscreen) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                originalOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }.onFailure { Log.w("ModernQQ", "videoFullscreen: set orientation failed: ${it.message}") }
+        runCatching {
+            val window = act.window
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (fullscreen) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }.onFailure { Log.w("ModernQQ", "videoFullscreen: system bars failed: ${it.message}") }
+    }
+    DisposableEffect(activity) {
+        onDispose {
+            val act = activity
+            if (act != null) {
+                runCatching {
+                    act.requestedOrientation =
+                        originalOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                runCatching {
+                    val window = act.window
+                    WindowCompat.getInsetsController(window, window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+
     val ratio = remember(videoWidth, videoHeight) {
         if (videoWidth > 0 && videoHeight > 0) {
             videoWidth.toFloat() / videoHeight
@@ -108,6 +333,12 @@ fun ChatVideoScreen(
         controlsVisible = true
     }
     val onToggleControls: () -> Unit = { controlsVisible = !controlsVisible }
+    val gestureModifier = Modifier.videoZoomGestures(
+        zoom = zoom,
+        ratio = ratio,
+        scope = scope,
+        onSingleTap = onToggleControls,
+    )
     // 「用其他应用打开」：把这条视频交给系统里能播它的应用（相册/播放器/编辑器）。
     // 内置播放页自己就能播（见 VideoSurface），这个入口是"想用别的应用看/剪辑"时的出口。
     val onOpenExternal: () -> Unit = {
@@ -146,6 +377,8 @@ fun ChatVideoScreen(
             onOpenExternal = onOpenExternal,
             onToggleFullscreen = onToggleFullscreen,
             onToggleControls = onToggleControls,
+            zoom = zoom,
+            gestureModifier = gestureModifier,
         )
         UiMode.Material -> ChatVideoMaterial(
             source = source,
@@ -160,6 +393,8 @@ fun ChatVideoScreen(
             onOpenExternal = onOpenExternal,
             onToggleFullscreen = onToggleFullscreen,
             onToggleControls = onToggleControls,
+            zoom = zoom,
+            gestureModifier = gestureModifier,
         )
     }
 }

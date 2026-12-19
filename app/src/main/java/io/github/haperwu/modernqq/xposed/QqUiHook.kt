@@ -224,6 +224,7 @@ internal object QqUiHook {
             val activity = chain.thisObject as? Activity
             val intent = chain.args.firstOrNull() as? android.content.Intent
             if (activity?.javaClass?.name == MAIN_ACTIVITY) {
+                runCatching { QqBridge.handleNativeImageEditResultIntent(intent) }
                 runCatching {
                     io.github.haperwu.modernqq.data.source.NavigationRequests.requestFromIntent(intent)
                 }
@@ -606,6 +607,8 @@ internal object QqUiHook {
         if (activity.isFinishing) return
         if (hostEvent) {
             loginRetryAttempts = 0
+            // QQ 图片编辑器可能把调用方 Activity 重新拉起并带 PhotoConst.SINGLE_PHOTO_PATH。
+            runCatching { QqBridge.handleNativeImageEditResultIntent(activity.intent) }
             // 冷启动：从通知点进来时 launcher intent 带会话 id（热启动走 hookNewIntent）。
             // 只在宿主自己的生命周期回调里读：读一次就会 removeExtra，重试时不必再碰。
             runCatching {

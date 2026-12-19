@@ -64,7 +64,44 @@ data class DataUpdate(
     }
 }
 
+/** QQ 图片编辑器返回：原图 path → 编辑后缓存文件 path。 */
+data class ImageEditResult(
+    val chatId: String,
+    val originalPath: String,
+    val editedPath: String,
+)
+
 object LiveEvents {
+
+    private val _imageEditResults = MutableSharedFlow<ImageEditResult>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** QQ 原生图片编辑器编辑完成事件（仅在聊天页在前台时直接派发）。 */
+    val imageEditResults: SharedFlow<ImageEditResult> = _imageEditResults.asSharedFlow()
+
+    /** 没有订阅者时暂存（例如编辑器返回时 Activity 被重建），下次进入会话再消费。 */
+    @Volatile
+    private var pendingImageEditResult: ImageEditResult? = null
+
+    /** @return true=已派发给当前聊天页（UI 会把编辑后的图片替换进待发送列表）；false=无订阅者，已暂存。 */
+    fun emitImageEditResult(result: ImageEditResult): Boolean {
+        if (_imageEditResults.subscriptionCount.value > 0) {
+            _imageEditResults.tryEmit(result)
+            return true
+        }
+        pendingImageEditResult = result
+        return false
+    }
+
+    @Synchronized
+    fun takePendingImageEditResult(chatId: String): ImageEditResult? {
+        val pending = pendingImageEditResult ?: return null
+        if (pending.chatId != chatId) return null
+        pendingImageEditResult = null
+        return pending
+    }
 
     private val _messageEvents = MutableSharedFlow<MessageEvent>(
         extraBufferCapacity = 64,

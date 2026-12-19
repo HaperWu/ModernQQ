@@ -183,6 +183,12 @@ interface MessageSource {
      */
     fun startSystemVoiceRecord(chatId: String): Boolean = false
 
+    /**
+     * 加载该会话**全部历史图片**（不含表情图），供图片查看器左右滑动与九宫格使用。
+     * 返回按时间升序的图片消息列表（可能为空）；宿主不可用/失败返回 null。阻塞，需在 IO 线程调用。
+     */
+    fun loadAllChatImages(chatId: String): List<ChatMessage>? = null
+
     /** 加载更早的一页消息；返回累计已加载的更早消息（升序），null 表示失败。 */
     fun loadOlderMessages(chatId: String, count: Int = 40): List<ChatMessage>?
 

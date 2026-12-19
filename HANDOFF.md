@@ -1,3 +1,43 @@
+### 09:12 发版 v0.9.6（versionCode 22）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 22` / `versionName = "0.9.6"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.6` / `versionCode=22`。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，**4,691,025 B**，sha256 `4e0c12b64976c7c3ee6e964fd7e119e73f815f85b21518d3fd25aa628f16967c`；`aapt2 dump badging` → `versionCode='22' versionName='0.9.6'`。
+- 本版内容：VHAqq 迁移 P1（图片查看器左右滑/九宫格「聊天图片/视频」/历史上拉分页收集/视频播放进全屏/超长图区域解码/相册选图确认 + QQ 编辑器/相机临时文件复制后删除）；本地补丁：图片查看器双击放大/还原 220ms 缓动动画、视频查看器双指/双击放大 + 全屏横屏（SENSOR_LANDSCAPE + 隐藏系统栏）。
+- 未做：P2 语音（按住说话、MediaRecorder、录音浮层、震动、转文字）。
+
+### 09:08 视频查看器支持双指/双击放大 + 全屏横屏（本地补丁，未提交）
+
+- 改动三文件：`ui/screen/chat/ChatVideoScreen.kt`、`ui/screen/chat/ChatVideoMaterial.kt`、`ui/screen/chat/ChatVideoMiuix.kt`。
+- `ChatVideoScreen.kt`：
+  - 新增 `internal class VideoZoomState { var scale; var offset; var animJob; fun reset() }`、`rememberVideoZoomState()`、`findHostActivity(context)`、`videoContentSize(viewW, viewH, ratio)`；
+  - 新增 `Modifier.videoZoomGestures(zoom, ratio, scope, onSingleTap)`：双指缩放 `1f..4f` + 平移 clamp 到内容边界；双击以点为中心 2.5x / 还原（与图片查看器同款 220ms `FastOutSlowInEasing` 三路并行 `animate` 过渡，`zoomAnimJob` 可被新手势取消）；单击延时 320ms 调 `onSingleTap` 切换控制条；子控件消费过的触摸（`childTook`）不触发单击/双击；
+  - `ChatVideoScreen`：`rememberVideoZoomState()` + `findHostActivity` + `LaunchedEffect(fullscreen, activity)`：全屏时 `requestedOrientation = SCREEN_ORIENTATION_SENSOR_LANDSCAPE` 并 `WindowInsetsControllerCompat.hide(systemBars)`，退出全屏恢复 `originalOrientation` + `show(systemBars)`；`DisposableEffect(activity)` 离页时兜底还原方向与系统栏；失败只打日志 `videoFullscreen: set orientation failed` / `videoFullscreen: system bars failed`；切换全屏时 `zoom.reset()`。通过 `gestureModifier` 把缩放手势交给两套 UI。
+- `ChatVideoMaterial.kt` / `ChatVideoMiuix.kt`：函数签名新增 `zoom: VideoZoomState, gestureModifier: Modifier`；播放区 Box 由 `.clickable(...)` 改为 `.fillMaxSize().then(gestureModifier)`；`VideoSurface(... modifier = Modifier.align(Alignment.Center).graphicsLayer { scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.offset.x; translationY = zoom.offset.y })`；移除不再使用的 `clickable`/`MutableInteractionSource`/`remember` import。
+- 说明：缩放通过 `graphicsLayer` 作用于 `VideoSurface` 外层，默认渲染器 `TEXTURE` 下生效；若用户手动切到 `videoview/surface_on_top` 等 SurfaceView 渲染器，放大画面可能不跟随（SurfaceView 不支持变换），此为已知限制。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → **BUILD SUCCESSFUL in 3s**（仅原有 deprecated 警告）；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m**；APK 4,690,969 B，sha256 `8deb464f4d4857f97f3116f5bf46e8c99b66024a4e5892542f199e5090b7550a`；versionCode 21 / versionName 0.9.5 未改。
+- 装机 `7d047e79`：`pm install -r` → Success；LSPosed 重新注册（`wal checkpoint: ok`，APK 路径 `/data/app/~~nSug3_0Fzowvhttwk6YszQ==/io.github.haperwu.modernqq-wvwzEdEih3FBuXl7fdF3Jg==/base.apk`）→ 推 db、reboot、解锁、冷启 QQ；`ModernQQ:` 日志出现（loadRecentChats 8 条）、`FATAL EXCEPTION` 0、列表 UI 正常。未提交。
+
+### 09:00 图片查看器双击放大/还原加动画（VHAqq P1 补丁，未提交）
+
+- 问题：双击放大/还原直接 `scale`/`offset` 赋值，无过渡动画。
+- 改动（仅 `ChatImageScreen.kt`）：`import androidx.compose.animation.core.{FastOutSlowInEasing, animate, tween}`、`kotlinx.coroutines.coroutineScope`；`ChatImagePage` 增加 `var zoomAnimJob by remember(key) { mutableStateOf<Job?>(null) }`；`awaitEachGesture` 在 `awaitFirstDown` 后 `zoomAnimJob?.cancel()`（手势优先）；双击分支改为先算 `targetScale/targetOffset`，再用 3 个并行 `animate`（220ms、FastOutSlowInEasing）分别过渡 scale、offset.x、offset.y；再次双击/按下取消旧动画并从当前帧继续。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL（3s）；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 59s；APK 4,684,845 B，sha256 `09df3a66b72eb41b063cb2c3634178baad1bd42dace3ef2a8cee5c557ffc05c1`（versionCode 21 / versionName 0.9.5 未改）。
+- 装机 `7d047e79`：push + `pm install -r` → Success；重注册 LSPosed 新 APK 路径（`wal checkpoint: ok`）→ 推回 db → reboot → 解锁 → 冷启 QQ 注入成功（`ModernQQ:` 日志在）、列表正常、`FATAL EXCEPTION` 0。未提交。
+- 待用户点按：双击图片有 220ms 缩放过渡；放大态双击平滑回到 1x；双击后立刻单指拖动不跳变。
+
+### 08:49 VHAqq 迁移 P1：图片/视频查看器（未提交，versionName 仍 0.9.5）
+
+- 来源：VHAqq `0a864a2`(24-0.9.8) / `a471559`(25-0.9.9) / `441c790`(26-0.9.10) / `c48d811`(27-0.9.11)，包名归一化到 `/tmp/vh-norm` 后按文件合并。
+- 查看器（`ChatImageScreen.kt` 1207 行，`ChatImageMaterial.kt`/`ChatImageMiuix.kt`）：左右滑 `HorizontalPager`；`ChatImageGallery`（12 会话 LRU）九宫格 overlay（`ChatImageGalleryOverlay`）；`ChatGalleryVideoPage`（封面+播放按钮 → `Route.ChatVideo` 全屏）；历史扫描用 `loadAllChatImages`（`loadMessages(100, triggerDownloads=false)` + 最多 80 次 `loadOlderMessages(100, …)`、8s deadline、会话取消标记）；超长/超宽图 `BitmapRegionDecoder` 区域解码（`ViewerBaseMaxSide=2560`、`ViewerRegionMaxPixels=24_000_000L`、`chooseRegionSample`/`visibleSourceRect`/`drawViewerBitmap`）。
+- 路由：`Route.ChatImage` 加 `isVideo/videoPath/videoWidth/videoHeight`（`Routes.kt`、`ModernQQRoot.kt`）；视频气泡点击 `openVideoMessage` 改为 `Route.ChatImage(isVideo=true)` 进混合查看器（`ChatDetailMaterial.kt`，Miuix 共用）。
+- 数据：`MessageSource.loadAllChatImages(chatId)` 默认 null；`QqMessageSource`/`QqBridge.loadAllChatImages` 实现；`ChatDetailScreen` 新增 `LaunchedEffect(chat.id, messages)` 同步可见图片/视频到 `ChatImageGallery.update`。
+- 相册确认 + QQ 编辑器：新增 `ChatPickedImagesDialog.kt`（`PickedImageDraft`、`PickedImagesEditDialog` Material/Miuix）；`ChatDetailScreen` 图片先入 `pendingImageDrafts`，可「编辑」→ `QqBridge.startNativeImageEdit`（`IAELaunchEditPic.startEditPic`，requestCode `0x4D34`）→ `QqUiHook`/`UiHost` 回收结果（`handleImageEditActivityResult` / `handleNativeImageEditResultIntent`）→ `LiveEvents.ImageEditResult` 替换草稿或直接发送；`LiveEvents.kt` 加 `ImageEditResult`、`imageEditResults`、`emitImageEditResult`、`takePendingImageEditResult`；`AppDataSources.kt` 无新 API（已新增 `loadAllChatImages`）。
+- 相机临时文件：`copyAndSendPickedImage/Video(deleteSource=true)` 复制进缓存后 `deleteTemporaryMediaUri` 删 MediaStore 条目，取消/失败也清理；`cameraLauncher`/`cameraVideoLauncher` 接入。
+- 新增字符串：`chat_image_gallery`、`chat_image_gallery_title`、`chat_image_play_video`、`chat_image_edit_dialog_*`、`chat_image_edit_launch_failed`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 7s（APK 4,685,525 B，sha256 `0b36ebc8fae0e8af4b849852cadf5d31e536fb57b51e184b51f8d811ec7ff697`，versionCode 21 / versionName 0.9.5 未改）。
+- 装机：`7d047e79` 上 push + `pm install -r` → Success；重新注册 LSPosed（新 APK 路径）→ reboot → 解锁 → 冷启 QQ 注入成功（`ModernQQ:` 日志在）、界面正常、`FATAL EXCEPTION` 0。未提交、未发版。
+- 待用户点按：图片/视频查看器左右滑、九宫格、上拉加载历史、视频进全屏、超长图放大、相册选图确认/编辑、拍照后相册无残留。
+
 ### 08:35 发版 v0.9.5（versionCode 21）
 
 - 版本号：`app/build.gradle.kts` → `versionCode = 21` / `versionName = "0.9.5"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.5` / `versionCode=21`。

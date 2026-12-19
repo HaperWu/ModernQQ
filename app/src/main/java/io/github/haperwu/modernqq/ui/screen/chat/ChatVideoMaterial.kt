@@ -7,8 +7,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,9 +36,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,9 +65,10 @@ internal fun ChatVideoMaterial(
     onOpenExternal: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleControls: () -> Unit,
+    zoom: VideoZoomState,
+    gestureModifier: Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
@@ -80,17 +79,21 @@ internal fun ChatVideoMaterial(
             source.isNotBlank() -> Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                    ) { onToggleControls() },
+                    .then(gestureModifier),
             ) {
                 VideoSurface(
                     source = source,
                     ratio = ratio,
                     fullscreen = fullscreen,
                     state = playback,
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            scaleX = zoom.scale
+                            scaleY = zoom.scale
+                            translationX = zoom.offset.x
+                            translationY = zoom.offset.y
+                        },
                 )
 
                 if (playback.buffering) {

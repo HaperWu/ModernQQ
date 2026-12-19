@@ -94,3 +94,10 @@
 - 原因：0.9.5 一次重命名 248 个文件，cherry-pick 冲突不可控；本仓库在 0.9.4 之后已有自带改动（openArkUrl、UiHost native guard 等），必须按实际文件核对。
 - 影响文件：见 `docs/VHAqq迁移.md`；P0 涉及 `QqBridge.kt`、`QqUiHook.kt`、`HostOwners.kt`、`UiHost.kt`、`ModernQQRoot.kt`、`ModernQQModule.kt`、`SettingsRepositoryImpl.kt`、`SettingsUiState.kt`、`ExternalLink.kt`、`ChatDetailScreen/Material/Miuix.kt`、`ChatImageScreen.kt`、`AppDataSources.kt`。
 - 附加决策：查看器停止流量用「会话取消标记 + requestId + 在途 HttpURLConnection 断连 + ThreadLocal 映射抑制」，旧调用默认行为不变（`triggerDownloads=true`、`shouldCancel=null`）。
+
+## 12. VHAqq P1 图片/视频查看器迁移（2026-12-19）
+
+- 背景：VHAqq 0.9.8/0.9.10/0.9.11 把单图查看器升级为图片/视频混合查看器（滑动、九宫格、历史分页、区域解码、QQ 图片编辑器、相机临时文件清理）。
+- 选择：整文件采用包名归一化后的 `ChatImageScreen.kt`/`ChatImageMaterial.kt`/`ChatImageMiuix.kt`；`ChatDetailScreen.kt` 仅按 P1 差异手工落点（不引 P2 语音）；`QqBridge` 新增 `loadAllChatImages` 与 QQ 图片编辑器桥（`IAELaunchEditPic.startEditPic`，requestCode `0x4D34`）；`LiveEvents` 新增 `ImageEditResult` 通道；`Route.ChatImage` 扩展 `isVideo/videoPath/videoWidth/videoHeight`；视频气泡改走混合查看器。
+- 原因：VHAqq 的查看器文件在该基线上是自洽整体，拆开改风险高；语音（P2）耦合在 `ChatDetailScreen`/`QqBridge` 同一批 diff 中，必须手工剥离。
+- 影响文件：`ChatImageScreen.kt`、`ChatImageMaterial.kt`、`ChatImageMiuix.kt`、`ChatPickedImagesDialog.kt`（新）、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`、`Routes.kt`、`ModernQQRoot.kt`、`AppDataSources.kt`、`LiveEvents.kt`、`QqBridge.kt`、`QqUiHook.kt`、`UiHost.kt`、`strings.xml`。
