@@ -86,3 +86,11 @@
 **影响文件**：`sync/SettingsSyncReceiver.kt`（新）、`xposed/HostSettingsPrefs.kt`、`xposed/HostPaths.kt`、`AndroidManifest.xml`。
 
 **代价 / 边界**：广播无回执（用启动时全量补发收敛）；模块 App 处于 stopped 时会被系统/OEM 自启动管理拦掉（点开一次即解除）。若将来要可靠握手，可换成「模块进程常驻 + AIDL」，但那会把模块 App 变成常驻成本。
+
+## 11. VHAqq 迁移策略（2026-12-19）
+
+- 背景：VHAqq 是 HaperWu/ModernQQ 0.9.4 的下游 fork（0.9.5–0.9.11，tag 21..27），含推送去重/返回键/卡片/查看器/语音等修复；需回流上游 ModernQQ。
+- 选择：**不 cherry-pick、不合并包名重命名**；按版本差异手工把逻辑补丁落到本仓库同名文件，保持 `io.github.haperwu.modernqq` 包名与现有导航/UI 结构；按 P0→P1→P2 分组逐批落地；品牌/图标/示例页删除/版本号不迁移。
+- 原因：0.9.5 一次重命名 248 个文件，cherry-pick 冲突不可控；本仓库在 0.9.4 之后已有自带改动（openArkUrl、UiHost native guard 等），必须按实际文件核对。
+- 影响文件：见 `docs/VHAqq迁移.md`；P0 涉及 `QqBridge.kt`、`QqUiHook.kt`、`HostOwners.kt`、`UiHost.kt`、`ModernQQRoot.kt`、`ModernQQModule.kt`、`SettingsRepositoryImpl.kt`、`SettingsUiState.kt`、`ExternalLink.kt`、`ChatDetailScreen/Material/Miuix.kt`、`ChatImageScreen.kt`、`AppDataSources.kt`。
+- 附加决策：查看器停止流量用「会话取消标记 + requestId + 在途 HttpURLConnection 断连 + ThreadLocal 映射抑制」，旧调用默认行为不变（`triggerDownloads=true`、`shouldCancel=null`）。

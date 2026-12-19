@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,6 +59,9 @@ private const val ViewerHardMaxDecodePixels = 20_000_000L
  * - 长图按「不低于屏幕像素密度 + 像素预算」解码，Fit 完整显示，可双指放大看细节；
  * - 双指缩放 / 拖动、双击放大（再次双击还原）、单击显隐顶栏；缩放/双击不会误触顶栏显隐。
  */
+/** 查看器单页原图请求序号：离开页面/切换图片时用唯一 requestId 取消在途轮询与 HTTP 下载。 */
+private val imageViewerRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
 @Composable
 fun ChatImageScreen(
     imagePath: String,
@@ -83,6 +87,20 @@ fun ChatImageScreen(
     }
     var originalLoading by remember(imagePath, chatId, msgId, elementId) { mutableStateOf(false) }
 
+    // 进入查看器登记会话；退出页面/销毁时立即结束会话（停止历史扫描、断开在途 HTTP 下载、停止轮询），
+    // 避免离开查看器后仍继续跑后台流量。
+    DisposableEffect(chatId) {
+        val source = AppDataSources.messageSource
+        if (chatId.isNotBlank() && source != null) {
+            runCatching { source.beginImageViewerSession(chatId) }
+        }
+        onDispose {
+            if (chatId.isNotBlank() && source != null) {
+                runCatching { source.endImageViewerSession(chatId) }
+            }
+        }
+    }
+
     val density = LocalDensity.current
     val screenWidthPx = with(density) {
         LocalConfiguration.current.screenWidthDp.dp.roundToPx()
@@ -96,31 +114,51 @@ fun ChatImageScreen(
     }
 
     // 宿主 + 有 msgId/elementId 时后台拉原图；失败静默保持缩略图。
-    LaunchedEffect(imagePath, chatId, msgId, elementId) {
+    // 每次进入/切换图片分配独立 requestId，离开或切换时 DisposableEffect 立即取消该请求
+    // （停止轮询与在途 HTTP 下载），避免退出查看器后仍跑后台流量。
+    val originalRequestId = remember(imagePath, chatId, msgId, elementId) {
+        imageViewerRequestSeq.incrementAndGet()
+    }
+    DisposableEffect(originalRequestId) {
+        onDispose {
+            runCatching {
+                AppDataSources.messageSource?.cancelChatImageViewerRequest(originalRequestId)
+            }
+        }
+    }
+    LaunchedEffect(imagePath, chatId, msgId, elementId, originalRequestId) {
         if (AppDataSources.messageSource == null) return@LaunchedEffect
         if (chatId.isBlank() || msgId == 0L || elementId == 0L) return@LaunchedEffect
         originalLoading = true
-        val loadedPath = withContext(Dispatchers.IO) {
-            runCatching {
-                AppDataSources.messageSource?.loadChatImageOriginal(chatId, msgId, elementId)
-            }.getOrNull()
-        }
-        if (!loadedPath.isNullOrBlank() && File(loadedPath).isFile) {
-            if (withContext(Dispatchers.IO) { isAnimatedImageFile(loadedPath) }) {
-                // 动图：继续用 AnimatedOrStaticImage（ImageDecoder 播放），不降级成静态帧。
-                originalAnimatedPath = loadedPath
-                originalPath = loadedPath
-            } else {
-                val bitmap = withContext(Dispatchers.IO) {
-                    decodeViewerBitmap(loadedPath, screenWidthPx)
-                }
-                if (bitmap != null) {
-                    originalBitmap = bitmap
+        try {
+            val loadedPath = withContext(Dispatchers.IO) {
+                runCatching {
+                    AppDataSources.messageSource?.loadChatImageOriginalCancellable(
+                        chatId,
+                        msgId,
+                        elementId,
+                        originalRequestId,
+                    )
+                }.getOrNull()
+            }
+            if (!loadedPath.isNullOrBlank() && File(loadedPath).isFile) {
+                if (withContext(Dispatchers.IO) { isAnimatedImageFile(loadedPath) }) {
+                    // 动图：继续用 AnimatedOrStaticImage（ImageDecoder 播放），不降级成静态帧。
+                    originalAnimatedPath = loadedPath
                     originalPath = loadedPath
+                } else {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        decodeViewerBitmap(loadedPath, screenWidthPx)
+                    }
+                    if (bitmap != null) {
+                        originalBitmap = bitmap
+                        originalPath = loadedPath
+                    }
                 }
             }
+        } finally {
+            originalLoading = false
         }
-        originalLoading = false
     }
 
     // 切换原图时重置缩放/位移（沿用缩略图的缩放会看起来跳一下）；不闪黑，新图直接顶上。

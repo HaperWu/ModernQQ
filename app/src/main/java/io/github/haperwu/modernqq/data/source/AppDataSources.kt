@@ -153,6 +153,30 @@ interface MessageSource {
     fun loadChatImageOriginal(chatId: String, msgId: Long, elementId: Long): String? = null
 
     /**
+     * 图片查看器会话开始：记录会话，供退出查看器时取消历史扫描与在途原图下载（停止后台流量）。
+     */
+    fun beginImageViewerSession(chatId: String) {}
+
+    /**
+     * 退出图片查看器：立即取消该会话的历史扫描、断开在途 HTTP 原图下载并停止轮询。
+     */
+    fun endImageViewerSession(chatId: String) {}
+
+    /**
+     * 可取消的原图加载：与 [loadChatImageOriginal] 相同，但支持传入 [requestId]；
+     * 页面滑走/退出时调用 [cancelChatImageViewerRequest] 可尽快终止等待与 HTTP 下载（返回 null）。
+     */
+    fun loadChatImageOriginalCancellable(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+        requestId: Long,
+    ): String? = loadChatImageOriginal(chatId, msgId, elementId)
+
+    /** 取消单个查看器页面的原图加载请求（滑走/切页/退出时调用）。 */
+    fun cancelChatImageViewerRequest(requestId: Long) {}
+
+    /**
      * 用系统录音机录音并作为语音消息发送到 [chatId]：拉起 MediaStore.RECORD_SOUND，
      * 结果经 QqUiHook.onActivityResult → 桥接复制/转码 → QQ 语音发送链路。
      * 返回 false 表示没有前台 Activity / 已有记录进行中（独立 App 默认 false）。

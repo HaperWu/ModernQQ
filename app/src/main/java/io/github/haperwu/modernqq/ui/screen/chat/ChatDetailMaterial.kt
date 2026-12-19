@@ -2663,7 +2663,7 @@ private fun ContactCardBubbleMaterial(
                         ),
                     )
                     message.arkJumpUrl.isNotBlank() ->
-                        io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, message.arkJumpUrl)
+                        openArkCard(context, message.arkJumpUrl)
                     else -> android.widget.Toast
                         .makeText(context, failedText, android.widget.Toast.LENGTH_SHORT)
                         .show()
@@ -2766,7 +2766,7 @@ private fun ArkCardBubbleMaterial(
                             // 群公告 ARK 卡片：进入本群群公告页，不按外部链接打开。
                             onArkGroupNoticeClick(message)
                         } else {
-                            io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, jumpUrl)
+                            openArkCard(context, jumpUrl)
                         }
                     }
                 } else {

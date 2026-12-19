@@ -272,35 +272,41 @@ internal object UiHost {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (backCallbacks.containsKey(activity)) return
         try {
-            val callback = object : android.window.OnBackAnimationCallback {
-                override fun onBackStarted(backEvent: android.window.BackEvent) {
-                    owners.platformBackStarted(
-                        backEvent.progress,
-                        backEvent.swipeEdge,
-                        backEvent.touchX,
-                        backEvent.touchY,
-                    )
-                }
+            val callback: Any = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                // Android 14+：带手势进度的预测性返回（NavDisplay 跟手动画依赖这些回调）。
+                object : android.window.OnBackAnimationCallback {
+                    override fun onBackStarted(backEvent: android.window.BackEvent) {
+                        owners.platformBackStarted(
+                            backEvent.progress,
+                            backEvent.swipeEdge,
+                            backEvent.touchX,
+                            backEvent.touchY,
+                        )
+                    }
 
-                override fun onBackProgressed(backEvent: android.window.BackEvent) {
-                    owners.platformBackProgressed(
-                        backEvent.progress,
-                        backEvent.touchX,
-                        backEvent.touchY,
-                    )
-                }
+                    override fun onBackProgressed(backEvent: android.window.BackEvent) {
+                        owners.platformBackProgressed(
+                            backEvent.progress,
+                            backEvent.touchX,
+                            backEvent.touchY,
+                        )
+                    }
 
-                override fun onBackInvoked() {
-                    owners.platformBackInvoked()
-                }
+                    override fun onBackInvoked() {
+                        owners.platformBackInvoked()
+                    }
 
-                override fun onBackCancelled() {
-                    owners.platformBackCancelled()
+                    override fun onBackCancelled() {
+                        owners.platformBackCancelled()
+                    }
                 }
+            } else {
+                // Android 13：只有普通 OnBackInvokedCallback（没有跟手进度），至少保证返回被正确接管。
+                android.window.OnBackInvokedCallback { owners.platformBackInvoked() }
             }
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                callback,
+                callback as android.window.OnBackInvokedCallback,
             )
             backCallbacks[activity] = callback
             Log.i(TAG, "predictive back registered on ${activity.javaClass.simpleName}")

@@ -216,9 +216,9 @@ class ModernQQModule : XposedModule() {
             .onFailure { Log.w(TAG, "probe file dir failed: ${it.message}") }
         try {
             // 宿主 manifest 里默认不参与预测性返回；是否开启跟随模块设置里的
-            // 「预测性返回手势」开关（enable_predictive_back，默认关闭）。
+            // 「预测性返回手势」开关（enable_predictive_back，默认开启，保留开关可兼容老系统）。
             // onPackageReady 阶段设置才来得及影响后续窗口创建。
-            val enabled = readHostBoolSetting(param.applicationInfo.dataDir, "enable_predictive_back", false)
+            val enabled = readHostBoolSetting(param.applicationInfo.dataDir, "enable_predictive_back", true)
             io.github.haperwu.modernqq.ModernQQApplication.setEnableOnBackInvokedCallback(param.applicationInfo, enabled)
             Log.i(TAG, "enableOnBackInvokedCallback=$enabled for ${param.packageName}")
         } catch (t: Throwable) {

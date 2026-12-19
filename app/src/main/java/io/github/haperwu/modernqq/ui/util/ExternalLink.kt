@@ -44,8 +44,10 @@ internal object ExternalLink {
         "com.google.android.apps.chrome",
     )
 
-    fun open(context: Context, url: String) {
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+    fun open(context: Context, url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return false
         val host = uri.host?.lowercase().orEmpty()
         val isQqLink = host.isNotEmpty() && qqDomains.any { domain ->
             host == domain || host.endsWith(".$domain")
@@ -62,10 +64,10 @@ internal object ExternalLink {
             val opened = runCatching { context.startActivity(internal) }
                 .onFailure { Log.w(TAG, "open qq link in QQ failed: ${it.message}") }
                 .isSuccess
-            if (opened) return
+            if (opened) return true
         }
-        if (openCustomTab(context, uri)) return
-        openWithSystemBrowser(context, uri)
+        if (openCustomTab(context, uri)) return true
+        return openWithSystemBrowser(context, uri)
     }
 
     /** 默认浏览器优先：系统里解析到的「默认浏览器」如果是 Custom Tabs 提供者就用它。 */
@@ -106,12 +108,13 @@ internal object ExternalLink {
         }
     }
 
-    private fun openWithSystemBrowser(context: Context, uri: Uri) {
+    private fun openWithSystemBrowser(context: Context, uri: Uri): Boolean {
         val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
         }
         UiHost.expectExternalLaunch()
-        runCatching { context.startActivity(browserIntent) }
+        return runCatching { context.startActivity(browserIntent) }
             .onFailure { Log.w(TAG, "open browser failed: ${it.message}") }
+            .isSuccess
     }
 }

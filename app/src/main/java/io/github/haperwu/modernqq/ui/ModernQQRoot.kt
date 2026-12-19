@@ -244,6 +244,14 @@ fun ModernQQRoot(
                     )
                 }
 
+                // 根级返回兜底：NavDisplay 内部返回处理器未生效（或不同 QQ/系统版本手势分发差异）时，
+                // 只要返回栈里还有上一页就由这里 pop，绝不把聊天页的返回直接退到桌面。
+                NavigationBackHandler(
+                    state = rememberNavigationEventState(NavigationEventInfo.None),
+                    isBackEnabled = navigator.backStackSize() > 1,
+                    onBackCompleted = { navigator.pop() },
+                )
+
                 val navDisplay = @Composable {
                     NavDisplay(
                         backStack = navigator.backStack,

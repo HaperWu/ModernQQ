@@ -37,6 +37,18 @@
       - 若再复现：hook `MainFragment` / `SplashActivity.doOnBackPressed` 打点，并与 stock（`enabled=0`）对比。
 
 # TODO
+## VHAqq → ModernQQ 迁移（P0 已随 v0.9.5 发版，待用户点按验证）
+
+- [x] P0-1 推送去重：删模块自建通知，交 QQ 原生推送（2026-12-19，编译通过）
+- [x] P0-2 返回键/手势：去重、预测性返回默认开启、根级 NavigationBackHandler、hook 继承链（2026-12-19，编译通过）
+- [x] P0-3 消息卡片：入群 JSON 灰条、邮箱卡片兜底 mail.qq.com、ARK 跨层字段、openArkCard 接入两套 UI（2026-12-19，编译通过）
+- [x] P0-4 会话列表 [无消息] 兜底：后台 `getAioFirstViewLatestMsgs` 摘要缓存 + 刷新（2026-12-19，编译通过）
+- [x] P0-5 查看器退出停止后台流量：会话取消/断连/映射抑制/分块可取消（2026-12-19，编译通过；本仓库为单图查看器，历史扫描取消接入 P1）
+- [ ] P0 真机点按验收：① 新消息不再弹模块通知；② 聊天页/空列表预测性返回动画与退出不连跳；③ 入群灰条显示「加入了群聊」、QQ 邮箱提醒卡片可点、第三方 ARK/小程序卡片可点；④ 只有灰条的会话显示摘要而不是 [无消息]；⑤ 打开大图后退出，`logcat` 出现 `imageOriginal: cancelled` / 不再有 HTTP 下载日志
+- [ ] P1 图片/视频查看器（左右滑、九宫格、历史分页、视频全屏、超长图区域解码、相册确认+QQ 编辑器、相机临时文件）
+- [ ] P2 语音（按住说话、MediaRecorder 转码、录音浮层、震动、转文字）
+- [x] 迁移完成后：提交 + 更新 HANDOFF/TODO/DECISIONS（P0 随 v0.9.5 提交，tag `21-0.9.5`）
+
 - [x] 图片 / 视频详情页补齐 Miuix 版本（2026-12-12 16:40）：都按「Screen 持状态 + Material/Miuix 只渲染」拆成三文件；图片页两套 UI 外观一致，视频页 Miuix 用 `MiuixIcons` + Miuix `Slider` + 文字「全屏/退出全屏」（图标集没有 Fullscreen）。真机两套均验证通过
       - 顺带修掉两个真 bug：① 视频页黑底失效（`VideoView` 的 `SurfaceView` 打洞透出下层）→ `holder.setFormat(PixelFormat.OPAQUE)` + `setBackgroundColor(BLACK)`；② 视频播不出来（`setVideoPath` 把无 scheme 的绝对路径当 content URI → `No content provider`）→ 本地文件改走 `setVideoURI(Uri.fromFile(file))`
       - 剩余：Miuix 图标集（156 个）没有 `Fullscreen`/`FullscreenExit`，全屏切换暂时只能用文字按钮；等图标集补齐再换成图标

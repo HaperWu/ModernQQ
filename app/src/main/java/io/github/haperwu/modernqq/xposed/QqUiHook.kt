@@ -172,21 +172,43 @@ internal object QqUiHook {
      * 抓不到；必须直接 hook `mqq.app.AppActivity.onBackPressed`。
      */
     private fun hookBackPressed(module: ModernQQModule, classLoader: ClassLoader) {
-        val hookTarget = runCatching {
-            classLoader.loadClass("mqq.app.AppActivity").getDeclaredMethod("onBackPressed")
-        }.getOrNull()
-        if (hookTarget == null) {
-            Log.w(TAG, "AppActivity.onBackPressed not found; back key passthrough")
-            return
-        }
-        module.hook(hookTarget).intercept { chain ->
-            val activity = chain.thisObject as? Activity
-            if (activity != null && activity.javaClass.name == MAIN_ACTIVITY && UiHost.consumeBack(activity)) {
-                null
-            } else {
-                chain.proceed()
+        // 不能只 hook mqq.app.AppActivity：SplashActivity / QBaseActivity 可能自己重写 onBackPressed
+        // 且不调用 super，那样系统返回键会直接走到 QQ 原生返回逻辑（把整个任务 finish/退后台）。
+        // 沿 SplashActivity 继承链找到第一处声明 onBackPressed 的类 hook；再兜底 AppActivity / Activity。
+        val seen = HashSet<String>()
+        var hooked = 0
+        for (startName in listOf(MAIN_ACTIVITY, "mqq.app.AppActivity")) {
+            var cls: Class<*>? = runCatching { classLoader.loadClass(startName) }.getOrNull()
+            while (cls != null && cls != Any::class.java) {
+                val target = runCatching { cls!!.getDeclaredMethod("onBackPressed") }.getOrNull()
+                if (target != null) {
+                    val key = "${cls!!.name}#onBackPressed"
+                    if (seen.add(key)) {
+                        val hookedOk = runCatching {
+                            module.hook(target).intercept { chain ->
+                                val activity = chain.thisObject as? Activity
+                                if (activity != null && activity.javaClass.name == MAIN_ACTIVITY &&
+                                    UiHost.consumeBack(activity)
+                                ) {
+                                    null
+                                } else {
+                                    chain.proceed()
+                                }
+                            }
+                            true
+                        }.getOrDefault(false)
+                        if (hookedOk) {
+                            hooked++
+                            Log.i(TAG, "hook onBackPressed on ${cls!!.name}")
+                        }
+                    }
+                    // 找到最上层重写就够（子类若调 super 也会经过这里）；同一条链不再重复 hook。
+                    break
+                }
+                cls = cls.superclass
             }
         }
+        if (hooked == 0) Log.w(TAG, "onBackPressed not found; back key passthrough")
     }
 
     /**

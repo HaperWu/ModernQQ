@@ -85,6 +85,15 @@ internal class HostOwners(private val activity: Activity) :
     /** 平台预测性返回手势是否已经开始（决定 onBackInvoked 是「完成手势」还是「按键返回」）。 */
     private var platformBackInProgress = false
 
+    /** 上一次已处理的返回时间戳：同一次手势可能同时触发平台回调与 onBackPressed/doOnKeyDown，去重防连跳两页。 */
+    private var lastBackHandledAt = 0L
+    private fun isDuplicateBack(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastBackHandledAt in 0..BACK_DEDUP_WINDOW_MS) return true
+        lastBackHandledAt = now
+        return false
+    }
+
     /** Compose 的 NavigationBackHandler / NavDisplay 依赖它。 */
     override val navigationEventDispatcher: NavigationEventDispatcher =
         NavigationEventDispatcher(OnBackCompletedFallback { backFallbackUsed.set(true) })
@@ -182,6 +191,10 @@ internal class HostOwners(private val activity: Activity) :
             return
         }
         platformBackInProgress = false
+        if (isDuplicateBack()) {
+            android.util.Log.i("ModernQQ", "platformBackInvoked duplicate ignored")
+            return
+        }
         backFallbackUsed.set(false)
         runCatching { directInput.backCompleted() }
         val handled = !backFallbackUsed.get()
@@ -201,8 +214,10 @@ internal class HostOwners(private val activity: Activity) :
     private fun legacyDispatchBack(): Boolean {
         return try {
             backFallbackUsed.set(false)
+            // 旧式返回（返回键/未开启预测性返回时的系统手势）：进度保持 0，让提交后
+            // NavDisplay 从 0 播放到 1 的退出过渡；原来直接给 1 会瞬间跳到终点导致返回动画丢失。
             directInput.backStarted(NavigationEvent(NavigationEvent.EDGE_NONE, 0f))
-            directInput.backProgressed(NavigationEvent(NavigationEvent.EDGE_NONE, 1f))
+            directInput.backProgressed(NavigationEvent(NavigationEvent.EDGE_NONE, 0f))
             directInput.backCompleted()
             !backFallbackUsed.get()
         } catch (t: Throwable) {
@@ -217,6 +232,10 @@ internal class HostOwners(private val activity: Activity) :
      */
     fun dispatchBack(): Boolean {
         if (!initialized || destroyed) return false
+        if (isDuplicateBack()) {
+            android.util.Log.i("ModernQQ", "dispatchBack duplicate ignored")
+            return true
+        }
         val handled = legacyDispatchBack()
         android.util.Log.i("ModernQQ", "dispatchBack handled=$handled")
         if (!handled) {
@@ -226,6 +245,7 @@ internal class HostOwners(private val activity: Activity) :
     }
 
     companion object {
+        private const val BACK_DEDUP_WINDOW_MS = 150L
         private val owners: MutableMap<Activity, HostOwners> =
             Collections.synchronizedMap(WeakHashMap<Activity, HostOwners>())
 

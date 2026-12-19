@@ -26,6 +26,7 @@ import android.content.Intent
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import io.github.haperwu.modernqq.ui.util.ExternalLink
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -2044,6 +2045,35 @@ private const val MediaLogTag = "ModernQQ"
 /** 创建系统相机拍照输出用的 MediaStore Uri（无需 FileProvider）。 */
 /**
  * ARK 卡片点击跳转（M3E/Miuix 共用）：
+ * - 小程序通用链接（m.q.qq.com）/ mqqapi:// 等 QQ 私有 scheme：必须先交给 QQ 自己的
+ *   JumpActivity / JumpAction 分发（[MessageSource.openArkUrl]），否则系统浏览器打不开；
+ * - 普通第三方 http(s) 链接：走 [ExternalLink]（Custom Tabs / QQ 浏览器），失败再回退宿主分发。
+ */
+internal fun openArkCard(context: Context, url: String) {
+    if (url.isBlank()) return
+    val uri = runCatching { Uri.parse(url) }.getOrNull()
+    val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
+    val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
+    val isHttp = scheme == "http" || scheme == "https"
+    val prefersQqDispatch = !isHttp ||
+        host == "m.q.qq.com" ||
+        host == "mqq.qq.com" ||
+        host == "qm.qq.com" ||
+        host.endsWith(".q.qq.com")
+    if (prefersQqDispatch) {
+        val handled = AppDataSources.messageSource?.openArkUrl(url) == true ||
+            AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
+        if (handled) return
+        // 宿主分发失败：普通网页链接再退回浏览器；非 http(s) 无法交给浏览器时只打日志。
+        if (!isHttp) return
+    }
+    if (ExternalLink.open(context, url)) return
+    // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpActivity 再试一次（某些第三方链接只有 QQ 能路由）。
+    AppDataSources.messageSource?.openArkUrl(url)
+}
+
+/**
+ * ARK 卡片点击跳转（旧入口，保留供兼容）：
  * 1) 宿主要求优先走 QQ 的 JumpActivity（classLoader + 显式组件名两种方式）；
  * 2) 失败回退系统 ACTION_VIEW；
  * 3) 都失败 Toast 提示，不影响其它消息。

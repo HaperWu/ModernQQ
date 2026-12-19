@@ -1,3 +1,23 @@
+### 08:35 发版 v0.9.5（versionCode 21）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 21` / `versionName = "0.9.5"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.5` / `versionCode=21`。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，**4,649,865 B**，sha256 `aa19a80e3785d60fc2ad9b1867d460ec805eb9acc5d54cf82da66471d1ebc375`；`aapt2 dump badging` → `versionCode='21' versionName='0.9.5'`。
+- 装机（新机 `7d047e79`）：`adb push … /data/local/tmp/mq.apk` + `pm install -r` → `Success`；`dumpsys package` → `versionCode=21 versionName=0.9.5`；拉 LSPosed `modules_config.db`(+wal/shm) → `tools/lspd_enable.py` 重新注册新 APK 路径 → `wal checkpoint: ok` → 推回并删 `-wal/-shm` → reboot。
+- 本版内容：VHAqq 迁移 P0 批次（推送去重交 QQ 原生推送；返回键多层兜底 + 去重 + 预测性返回默认开启；入群 JSON 灰条/QQ 邮箱卡片兜底/第三方 ARK 卡片修复；会话列表 `[无消息]` 摘要兜底；图片查看器退出即取消在途下载并抑制映射副作用）。
+- 未做：P1 图片/视频查看器（左右滑、九宫格、历史分页、视频全屏、超长图解码、相册确认+QQ 编辑器、相机临时文件）、P2 语音（按住说话、MediaRecorder、录音浮层、震动、转文字）。
+
+### 12-19 02:40 迁移 VHAqq（0.9.5–0.9.11）P0 批次
+
+- 来源 clone：`/tmp/vhaqq-src`（HEAD `c48d811` / tag `27-0.9.11`）；差异报告见 [docs/VHAqq迁移.md](docs/VHAqq迁移.md)。
+- P0-1 推送去重：删 `QqBridge.kt` 整块自建通知与 `handleKernelMsgPush` NEW 分支通知调用，统一交 QQ 原生推送。
+- P0-2 返回键：`enable_predictive_back` 默认改 `true`（`ModernQQModule.kt` / `SettingsRepositoryImpl.kt` / `SettingsUiState.kt`）；`HostOwners` 150ms 去重 + `legacyDispatchBack` 进度 0f；`ModernQQRoot` 根级 `NavigationBackHandler`；`UiHost.registerPredictiveBack` API34/API33 分叉；`QqUiHook.hookBackPressed` 沿 `MAIN_ACTIVITY`/`mqq.app.AppActivity` 继承链找第一处 `onBackPressed`。
+- P0-3 消息卡片：`QqBridge.jsonGrayTipText`（`JsonGrayTipElement.getJsonStr` → 入群灰条「xxx加入了群聊」）、`xmlGrayText` 去标签不留空格；`describeArkElement` 改跨 candidates 取 title/desc/tag/preview/jumpUrl，`template.public` 兜底 `https://mail.qq.com/`；`ExternalLink.open` 改返回 `Boolean`；`ChatDetailScreen.openArkCard`（`MessageSource.openArkUrl` / `openArkJumpUrl` / `ExternalLink`）接入 `ChatDetailMaterial.kt` 与 `ChatDetailMiuix.kt` 各 2 处（`jumpUrl` 与名片兜底）。
+- P0-4 [无消息] 兜底：`QqBridge` 新增 `emptyAbstractPreviewCache`、`chatListPreviewOf`、`fetchLatestPreviewMessage`（`getAioFirstViewLatestMsgs(contact,5,cb)`）、`scheduleEmptyAbstractPreviewFetch`（15s 节流），`mapRecentContact` 在 `lastContent` 为空时用 `previewChatId` 触发并回填 `fallbackPreview`，完成后 `scheduleLiveChatsRefresh()`；日志 `previewFetch: chat=... preview=...`。
+- P0-5 查看器退出停止流量：`MessageSource`/`QqMessageSource`/`QqBridge` 新增 `beginImageViewerSession`/`endImageViewerSession`/`loadChatImageOriginalCancellable`/`cancelImageViewerRequest`、在途 `activeImageViewerConnections` 断连、`downloadOriginImageByUrl` 分块 16KB 可取消、`loadChatImageOriginalInternal` 多处取消早退、`awaitLatchWithCancel`、`galleryMappingSuppression` + `withoutMappingSideEffects`，`loadMessages/loadOlderMessages` 加 `triggerDownloads`/`shouldCancel` 参数并抑制映射副作用（头像/ARK 预览/语音/视频缩略图/图片 URL/表情包/红包状态）；`ChatImageScreen` `DisposableEffect(chatId)` 会话 + 每图 `originalRequestId` 取消。当前仓库查看器是单图版（无九宫格/历史扫描），批量历史扫描取消留给 P1。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL`；`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 52s`（APK 4,649,865 B）。
+- 新机装机：`7d047e79` 上 `pm install -r /data/local/tmp/mq.apk` → Success；LSPosed 用 `su -c cat` 拉 db+wal+shm → `tools/lspd_enable.py` → 推回 → reboot；冷启 QQ 后 `ModernQQ: onModuleLoaded ... onPackageReady`、UI 正常、`FATAL EXCEPTION` 0。
+- 未提交（按规则不擅自 commit/push）。
+
 ### 12-19 01:59 新测试机（OnePlus 9 Pro / LE2120）
 
 - 设备序列号 `7d047e79`（旧机 `3B157N001GB00000` 已不在线）；Android 16（SDK 36），1440x3216，`wm density` 覆盖值 640；KernelSU + LSPosed（zygisk_lsposed），QQ 9.2.55（12840）。
