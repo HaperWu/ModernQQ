@@ -57,6 +57,7 @@ class SettingsSyncReceiver : BroadcastReceiver() {
                 false
             }
             Log.i(TAG, "settingsSync: receiver write clear=$clear written=$written ok=$ok")
+            if (ok) LauncherIconController.apply(context)
         } catch (t: Throwable) {
             Log.w(TAG, "settingsSync: receiver failed ${t.javaClass.simpleName} ${t.message}")
         }

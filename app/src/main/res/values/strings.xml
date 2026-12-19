@@ -111,6 +111,10 @@
     <string name="settings_layout_section">布局</string>
     <string name="settings_show_top_app_bar">显示顶栏</string>
     <string name="settings_show_top_app_bar_summary">在页面顶部显示应用栏</string>
+    <string name="settings_nav_transition_style">导航转场</string>
+    <string name="settings_nav_transition_style_summary">选择页面切换动画风格</string>
+    <string name="settings_nav_transition_style_miuix">MiuiX</string>
+    <string name="settings_nav_transition_style_aosp">AOSP</string>
     <string name="settings_top_app_bar_style">顶栏风格</string>
     <string name="settings_show_navigation_bar">显示底栏</string>
     <string name="settings_show_navigation_bar_summary">在页面底部显示导航栏</string>
@@ -146,6 +150,8 @@
     <string name="about_license">开源许可</string>
     <string name="about_credits">界面设计与实现参考 Material3 TIM（@linx3141，GPL-3.0）、KernelSU Manager（GPL-3.0）与 Miuix（Apache-2.0），遵循各自开源许可。</string>
     <string name="about_github">GitHub</string>
+    <string name="about_hide_desktop_icon">隐藏桌面图标</string>
+    <string name="about_hide_desktop_icon_summary">隐藏后仍可从 QQ 内的 ModernQQ「关于」页重新显示</string>
     <string name="about_github_url">https://github.com/HaperWu/ModernQQ</string>
     <string name="about_third_party">使用的开源项目</string>
 
@@ -547,10 +553,10 @@
     <string name="chat_image_gallery_title">聊天图片与视频（%d）</string>
     <string name="chat_image_play_video">播放视频</string>
     <string name="chat_image_edit_dialog_title">发送图片</string>
-    <string name="chat_image_edit_dialog_summary">已选 %d 张图片，可先用 QQ 图片编辑器编辑后再发送</string>
+    <string name="chat_image_edit_dialog_summary">已选 %d 张图片，可先用 QQ 图片编辑器编辑；确定后进入输入框下方，可继续输入文字一起发送</string>
     <string name="chat_image_edit_dialog_edit">编辑</string>
     <string name="chat_image_edit_dialog_edited">已用 QQ 编辑</string>
-    <string name="chat_image_edit_dialog_send">发送（%d）</string>
+    <string name="chat_image_edit_dialog_send">确定（%d）</string>
     <string name="chat_image_edit_unavailable">无法打开 QQ 图片编辑器，已直接发送原图</string>
     <string name="chat_image_edit_launch_failed">无法打开 QQ 图片编辑器</string>
 </resources>

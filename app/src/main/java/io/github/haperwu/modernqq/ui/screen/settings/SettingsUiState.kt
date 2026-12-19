@@ -38,16 +38,19 @@ data class SettingsUiState(
     val floatingNavigationBarStyle: Int = 1,
     /** 悬浮底栏位置（仅 Original 风格）：0=居中，1=靠左，2=靠右。 */
     val floatingNavigationBarPosition: Int = 0,
+    /** 导航转场风格：0=Miuix 默认，1=AOSP 跨应用/预测性返回风格。 */
+    val navTransitionStyle: Int = 0,
     /** 宽屏侧栏风格：0=Original（NavigationRail 独占一列），1=Glass（悬浮玻璃侧栏）。 */
     val navigationRailStyle: Int = 0,
     val pageScale: Float = 1.0f,
+    /** 隐藏桌面图标（独立 App 入口 alias）。 */
+    val hideDesktopIcon: Boolean = false,
 )
 
 @Immutable
 data class SettingsScreenActions(
     val onOpenTheme: () -> Unit,
     val onSetUiModeIndex: (Int) -> Unit,
-    val onOpenAbout: () -> Unit,
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,
     val onSetShowChatTopBarAvatar: (Boolean) -> Unit,
 )

@@ -59,7 +59,7 @@ internal data class PickedImageDraft(
 
 /**
  * 相册选图后的发送前确认层：列出已选图片，每张可打开 QQ 自带图片编辑器（裁剪/涂鸦/马赛克），
- * 确认后统一发送。两套 UI 视觉各自实现，交互一致。
+ * 确认后放入输入框下方待发送预览条（可继续输入文字组成图文复合消息）。两套 UI 视觉各自实现，交互一致。
  */
 @Composable
 internal fun PickedImagesEditDialog(

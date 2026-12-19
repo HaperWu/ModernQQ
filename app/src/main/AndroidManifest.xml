@@ -39,14 +39,39 @@
 
         <activity
             android:name=".ui.MainActivity"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.ModernQQ.Starting"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 桌面图标入口：独立成 activity-alias，供「隐藏桌面图标」开关启停；
+             MainActivity 本身保留给显式内部跳转与注入形态使用。 -->
+        <activity-alias
+            android:name=".ui.LauncherAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:targetActivity=".ui.MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <!-- 常开的信息入口：PackageManager.getLaunchIntentForPackage() 在解析不到
+             LAUNCHER 时会优先解析 MAIN + INFO。隐藏桌面图标（禁用 LauncherAlias）后，
+             LSPosed 管理器等通过 getLaunchIntentForPackage 启动模块时仍能落到这里。
+             该 category 不会出现在桌面应用列表中。 -->
+        <activity-alias
+            android:name=".ui.InfoAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
+            </intent-filter>
+        </activity-alias>
     </application>
 
     <!-- 为接管 QQ 界面预留的可见性声明 -->

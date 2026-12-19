@@ -1,4 +1,6 @@
 ## Material3TIM v0.3.0 → ModernQQ 迁移（2026-12-19 进行中，未提交）
+- [x] QQ 宿主内「关于/设置」精简：`About*` 增加 `showStandaloneEntries`（示例页面/界面风格/隐藏桌面图标仅独立 App 显示）；`Settings*` 删除「关于」条目与 `onOpenAbout`；assembleRelease 通过并装机 7d047e79（FATAL 0，未提交）
+- [ ] 待用户点按验收：QQ → 我的 → 关于 不再显示 示例页面/界面风格/隐藏桌面图标；QQ → 我的 → 设置 不再显示 关于；独立 App 主界面保持三项
 
 > 评估表/执行顺序见 `docs/Material3TIM-v0.3.0迁移.md`。策略：不改包名/版本号，不整目录覆盖，两套 UI 同步，逐项构建。
 
@@ -12,9 +14,35 @@
 - [ ] P0-6 未迁：频道 `openInTimBrowser` / 多账号 / 切号清缓存（ModernQQ 无对应功能，待后续）
 - [ ] P0 待用户点按验收 P0-4 媒体乐观回显
 - [x] P0-7 聊天页返回滚动错位/回到底部失效（`3a2a678` + `92a48a1`，新增 `ChatScrollStateStore.kt`，两套 UI 同步；compileDebugKotlin + assembleRelease 通过；未装机）
-- [ ] P0-7 未迁：上游 Miuix 顶栏头像几何测量（同 commit）、`ChatAutoFollow.kt` 共享状态机（自动跟随仍用 `!canScrollForward`）
+- [x] P0-7 补齐（12-19 12:4x，未提交）：新增 `ChatAutoFollow.kt` + `ChatScrollAnimator.kt`；两套 UI 接 `rememberChatAutoFollow`，回底按钮用 `animateToBottomWithSpring`，FAB 增加 `newMessageCount` 徽标；`ChatScrollStateStore.kt` 移除旧辅助函数；Miuix 顶栏头像几何测量（同 `3a2a678`）已迁；compileDebugKotlin 通过
+- [ ] P0-7 待用户点按验收：新消息跟随、上滑后新消息角标、回底动画不瞬移、Miuix 顶栏头像不压返回键/标题过长省略（已装机 7d047e79，compileDebugKotlin + assembleRelease 通过，FATAL 0）
 - [ ] P0 依赖项：频道 Cookie/身份隔离（依赖 P2 频道页）、拖动呼出键盘开关（依赖输入区重构 `ImeInsetDragController`）
-- [ ] P1：通知接管、消息发送状态/离线同步、AOSP 转场、机器人 Markdown/内联键盘、图文复合/多图/身份徽标、多选逐条/合并转发
+- [x] P1-1 多选消息逐条转发 / 合并转发（`01e9bd0` + `QqBridge.multiForwardMessages`；`Route.Forward.merged`；两套 UI 顶栏转发菜单；`strings_chat.xml` 两条；compileDebugKotlin + assembleRelease 通过；已装机 7d047e79，FATAL 0）
+- [ ] P1-1 待用户点按验收：多选转发菜单两项、合并转发对端收到聊天记录卡片、逐条转发同旧版、两套 UI 正常
+- [x] P1-2 AOSP 风格导航转场（`5a25a3d`）：`CrossActivityTransition.kt` 新增、`navTransitionStyle` 设置持久化、两套 UI 下拉、`NavDisplay` 按设置切换 `NavTransitions.MiuixDefault` / `CrossActivityTransition`；compileDebugKotlin + assembleRelease 通过；已装机 7d047e79，FATAL 0
+- [ ] P1-2 待用户点按验收：设置里「导航转场」两项可切换并立即生效；AOSP 转场 push/pop 滑动与预测性返回卡片、bounce、回弹；MiuiX 默认恢复正常
+- [x] 修复：点击 QQ 原生通知不跳转（`NavigationRequests.readChatId` 解析 QQ 通知 `key_peerId`/`key_chat_type` → `tim_<chatType>_<peerId>`；`hookNewIntent` 先于宿主处理读取；编译/构建通过，已装机 7d047e79，FATAL 0，未提交）
+- [ ] 待用户点按验收：QQ 后台通知点击 / 冷启动通知点击进入对应会话页；logcat `ModernQQ: nav: request chat=`
+- [x] P1-3 `8b13a8e` 子项：多图消息按 elementId 维度缓存（`downloadedImageThumbsByElement`/`downloadedImageOrigByElement`、`downloadedOriginFor`、`resolvePicPart(..., allowMsgIdFallback)`；compileDebugKotlin + assembleRelease 通过；已装机 7d047e79，FATAL 0）
+- [ ] P1-3 待用户点按验收：多张图消息各张显示自己的图/原图不串图，单图不变
+- [x] P1-4 `8b13a8e` 子项：会话列表按 id 去重 + 群助手置顶本地持久化（`assistantPinnedLocal`、`setChatPinned` 按 chatType 分流 `setContactListTop`/`setContactLocalTop`；compileDebugKotlin + assembleRelease 通过；已装机 7d047e79，FATAL 0）
+- [ ] P1-4 待用户点按验收：会话列表无重复、群助手置顶/取消置顶刷新后仍生效、其他会话置顶正常
+- [x] P1-3 `8b13a8e` 子项：多图消息按 elementId 缓存（compile + assembleRelease 通过，已装机，FATAL 0）
+- [x] P1-4 `8b13a8e` 子项：会话列表按 id 去重 + 群助手置顶本地持久化（compile + assembleRelease 通过，已装机，FATAL 0）
+- [x] P1-5 `8b13a8e` 子项：群主/管理员身份徽标（`toGroupRoleMap`/`groupRoleOf`/`loadGroupMemberRoles`，两套 UI 同步；compile + assembleRelease 通过，已装机，FATAL 0）
+- [ ] P1 待用户点按验收：多图不串图、会话去重/群助手置顶、群主/管理员徽标
+- [x] P1-6 `8b13a8e` 子项：图文复合消息 + 待发图片预览条（`PendingImage`、`ChatComposerState.pendingImages`、`ChatPendingImageStrip.kt`、`sendImagesWithText`、两套输入栏发送/加号逻辑、`ChatDetailScreen` 选图入队；与 VHAqq 选图确认层/QQ 图片编辑器流程合并；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0）
+- [ ] P1-6 待用户点按验收：相册/拍照选图 → 确认（可编辑）→ 预览条 → 空输入发图 / 带文字图文复合 / 移除图片 / 乐观气泡与回显不重复 / 独立 App 不崩 / 两套 UI
+- [x] P1-7 `d27e32f` 子项：机器人 Markdown 渲染（新增 `ui/component/markdown/MarkdownText.kt`、`ChatMessage.markdown`、`ElementInfo.markdown`、`describeElements`/`describeElementsWithParts` 的 MARKDOWN 提取与协议头剥离、`resolvePicPart` sourcePath `pathUsable`、`requestPicThumb` 图片内核下载、`ChatComposerState.setInlineCommand/pendingImeWake`、`ChatDetailScreen` `onInlineCmd` + `LocalMarkdownInlineCmd`、两套 `TextBubble*` 渲染 Markdown + 输入栏 pendingImeWake 聚焦；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0）
+- [ ] P1-7 待用户点按验收：机器人 Markdown 气泡（标题/列表/引用/代码块/链接/图片）、代码块复制、图片点击预览、内联命令点击填入并拉起键盘、enter 命令直接发送
+- [x] P1-7 余项（`d27e32f`）：互通卡片跳转修复（`ExternalLink.openInQq` + `open(..., forceExternal)`；两套 ARK 卡片 `com.tencent.miniapp.lua` 优先交给完整版 QQ，失败/不可用退回外部浏览器；`openArkCard` 增加 `forceExternal` 参数；compile + assembleRelease 通过，已装机 7d047e79，FATAL 0）
+- [ ] P1-7 待用户点按验收：点击微信互通小程序卡片（lua）交给 QQ 打开；普通 ARK 卡片与群公告行为不变
+- [x] P1-8 内联键盘 `e8acd3b`..`61b8a9e`（type 17 `robotButtons`/`clickInlineKeyboardButton`/识别标记 `isRobot`、首页/顶栏/昵称旁机器人图标）——`RobotButtonItem`、`ChatMessage.isRobot/robotButtons`、`ChatItem.isRobot`、`MessageSource.clickRobotButton`、`QqBridge` 解析 `ELEMENT_TYPE_INLINE_KEYBOARD=17` + `clickRobotButton` + `isRobotUin`、两套 UI `RobotInlineKeyboard*` + 三处 `SmartToy` 图标、`robot_badge`/`robot_button_failed`；compile + assembleRelease 通过，已装机 7d047e79；未提交
+- [ ] P1-8 待用户点按验收：机器人内联键盘按钮排（多按钮等分/单按钮整行）、点击成功/失败 Toast、首页/顶栏/昵称旁机器人图标、两套 UI、独立 App 不崩
+- [x] P1-9 频道 Cookie（`8b13a8e`）：`QqBridge.channelWebCookie` + 当前 uin 校验/切号重取 + `QqMessageSource` override；compileDebugKotlin 通过
+- [x] P1-10 消息发送状态 / 离线同步（`7efb8ec` + `32d8f66`）：`ChatSendState`/`ChatMessage.sendState`、`requestMessageSync`/`loadNewerMessages`/`resendMessage`/`onHostUiAttached`/`resetSessionState`、失败重试标记与对话框、新消息缺口加载；两套 UI 同步；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0
+- [x] P1-11 通知接管（`7560401`/`b3444af`/`229124e`/`af39608` 等）：QqBridge 通知块 + 快捷回复/常用语/表情、`MiPushHook`/`MsfWakeHook`/`NativeNotifyHook`/`PushWarmupHook`/`ReplyReceiver`/`StandbyNotifyHook`、`QqFaceEmoji`、`NavigationRequests` push extras、QqUiHook/ModernQQModule 接线；compileDebugKotlin + assembleRelease 通过，已装机 7d047e79，FATAL 0
+- [ ] P1-9/10/11 待用户点按验收：断网发送失败标记与重试、离线消息同步与缺口加载、模块通知样式/快捷回复/表情/常用语/点击跳转、原生通知去重、MiPush 离线推送跳转、:MSF 待机通知
 - [ ] P2：多账号切换、频道页、超级表情动画、TimBridge 拆分设计文档
 
 ## 语音（进行中）
@@ -463,3 +491,4 @@
 
 - 已改为「复用真机原始 JSON」：`nativeContactCardArk[uin]` 缓存 + `sendContactCard` 模板优先，取不到才自建（`12:16` 已用 716B 模板发给 HaHa）。
 - 已确认对端可用（12:16）。模板来源 = 历史里收到过的同名/同 uin 名片；没有历史模板时退回自建 JSON（可能对方收不到）。
+- [ ] 待用户点按验收隐藏桌面图标：独立 App 关于页开关 → 桌面图标消失/恢复；QQ 内「我的→关于」同名开关可反转；两套 UI 同步

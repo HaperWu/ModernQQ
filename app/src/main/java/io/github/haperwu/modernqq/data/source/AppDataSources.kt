@@ -5,9 +5,12 @@ import io.github.haperwu.modernqq.data.model.GroupAssistantData
 import io.github.haperwu.modernqq.data.model.GroupNotice
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.model.PendingImage
+import io.github.haperwu.modernqq.data.model.RobotButtonItem
 import io.github.haperwu.modernqq.data.model.FileItem
 import io.github.haperwu.modernqq.data.model.StorageInfo
 import io.github.haperwu.modernqq.data.model.ChatMember
+import io.github.haperwu.modernqq.data.model.GroupMemberRole
 import io.github.haperwu.modernqq.data.model.ContactDetail
 import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.data.model.AddFriendGroup
@@ -57,6 +60,9 @@ interface ChatSource {
      * 独立 App 默认 null；失败 null。IO 线程调用。
      */
     fun loadGroupMembers(chatId: String): List<ChatMember>? = null
+
+    /** 群成员角色映射（用于消息发送者「群主/管理员」徽标）；失败 null。IO 线程调用。 */
+    fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? = null
 }
 
 /** @ 目标：[isAll]=true 表示 @全体成员（[uid] 为空）。[display] 是插入到文本里的「@昵称 」片段。 */
@@ -147,6 +153,12 @@ interface MessageSource {
     fun loadMessages(chatId: String): List<ChatMessage>?
 
     /**
+     * 点击机器人消息的内联键盘按钮（内核 IKernelMsgService.clickInlineKeyboardButton）。
+     * 阻塞（含 5s 回调等待），需在 IO 线程调用；失败返回 false。
+     */
+    fun clickRobotButton(chatId: String, button: RobotButtonItem): Boolean = false
+
+    /**
      * 图片查看器用：取一条图片消息的**原图**本地路径（阻塞，IO 线程调用）。
      * 优先已缓存原图 → 内核原图下载 → originImageUrl HTTP 兜底；失败 null。
      */
@@ -220,6 +232,9 @@ interface MessageSource {
     /** 直接按 seq 取目标消息附近的一段历史（用于点击引用跳转到很早的消息）。 */
     fun loadHistoryAround(chatId: String, seq: Long, count: Int = 60): List<ChatMessage>? = null
 
+    /** 加载 seq 之后（更新）的一页消息，用于跳转到旧消息后向下补齐中间历史。 */
+    fun loadNewerMessages(chatId: String, afterSeq: Long, count: Int = 40): List<ChatMessage>? = null
+
     fun sendText(chatId: String, text: String): Boolean
 
     /** 发送联系人名片（推荐好友）；[contactUid] 为好友 uid。失败返回 false。 */
@@ -239,10 +254,29 @@ interface MessageSource {
     fun forwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean = false
 
     /**
+     * 合并转发消息（QQ 内核 multiForwardMsg，生成一张聊天记录卡片）；[dstChatIds] 每个会话各发一张。
+     * 失败返回 false；独立 App 恒为 false。阻塞，需在 IO 线程调用。
+     */
+    fun multiForwardMessages(
+        srcChatId: String,
+        msgIds: List<Long>,
+        dstChatIds: List<String>,
+    ): Boolean = false
+
+    /**
      * 给一条消息 +1（QQ 的点赞/表情回应）；成功返回 true。
      * 宿主里由 QQ 内核实现，独立 App 恒为 false（UI 提示需在宿主内使用）。
      */
     fun sendPlusOne(chatId: String, msgId: Long): Boolean = false
+
+    /** 读取 QQ 内置浏览器（TBS/X5）里指定 URL 的登录 Cookie，用于我们自己的 WebView 复用登录态。 */
+    fun channelWebCookie(url: String): String? = null
+
+    /** 请求 QQ 内核拉取离线消息（登录后/下拉刷新时调用，对应 QQ 自己的 startMsgSync）。 */
+    fun requestMessageSync() {}
+
+    /** 重新发送一条发送失败的消息（走 QQ 内核 resendMsg，保留原消息元素）。 */
+    fun resendMessage(chatId: String, msgId: Long): Boolean = false
 
     /** 发送带引用的文本消息；默认退化为普通文本。 */
     fun sendTextWithReply(
@@ -267,6 +301,19 @@ interface MessageSource {
     fun canRecallOthers(chatId: String): Boolean = false
 
     /** 发送本地图片（相册选择 / 拍照得到的文件）。 */
+    /**
+     * 发送「文字 + 多图」复合消息（一个 MsgRecord 内多个元素）。
+     * [text] 为空则仅图片；[images] 为空则退化为普通文本发送。
+     */
+    fun sendImagesWithText(
+        chatId: String,
+        text: String,
+        images: List<PendingImage>,
+        replyToMsgId: Long = 0L,
+        replySenderUid: String = "",
+        replySourceText: String = "",
+    ): Boolean = false
+
     fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean
 
     /** 发送本地文件（系统文件选择器得到的文件）。 */

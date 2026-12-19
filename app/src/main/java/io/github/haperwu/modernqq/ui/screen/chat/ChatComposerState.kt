@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import io.github.haperwu.modernqq.data.model.PendingImage
 import io.github.haperwu.modernqq.data.source.AtTarget
 
 /** 聊天页底部当前展开的面板（表情面板 / 附件面板互斥）。 */
@@ -27,6 +28,7 @@ internal class ChatComposerState(
     text: String = "",
     panel: ChatPanel = ChatPanel.None,
     attachHintVisible: Boolean = true,
+    pendingImages: List<PendingImage> = emptyList(),
 ) {
     var text: String by mutableStateOf(text)
         private set
@@ -36,6 +38,22 @@ internal class ChatComposerState(
 
     var attachHintVisible: Boolean by mutableStateOf(attachHintVisible)
         private set
+
+    /** 输入框下方待发送的图片（选中相册图片后先预览，不立即发送）。 */
+    var pendingImages: List<PendingImage> by mutableStateOf(pendingImages)
+        private set
+
+    fun addPendingImages(images: List<PendingImage>) {
+        if (images.isNotEmpty()) pendingImages = pendingImages + images
+    }
+
+    fun removePendingImage(image: PendingImage) {
+        pendingImages = pendingImages.filterNot { it.path == image.path }
+    }
+
+    fun clearPendingImages() {
+        pendingImages = emptyList()
+    }
 
     /** 待发送的 @ 目标（@成员 / @全体成员）；发送成功后由页面清空。 */
     var atTargets: List<AtTarget> by mutableStateOf(emptyList())
@@ -128,6 +146,24 @@ internal class ChatComposerState(
         atTargets = emptyList()
     }
 
+    /**
+     * bot 内联命令填入：群聊自动前置 @bot（at 元素带真实 uid 才能唤醒），私聊纯命令。
+     * 不走 selectAt（面板追加语义），整体设置；atTargets 与文本同步重建。
+     */
+    /** bot 内联命令填入后待唤醒 IME 的标志（输入栏消费：聚焦 + 拉起键盘，然后清零）。 */
+    var pendingImeWake: Boolean by mutableStateOf(false)
+        private set
+
+    fun setInlineCommand(botAt: AtTarget?, command: String) {
+        atTargets = botAt?.let { listOf(it) } ?: emptyList()
+        text = if (botAt != null) botAt.display + " " + command else command
+        pendingImeWake = true
+    }
+
+    fun consumePendingImeWake() {
+        pendingImeWake = false
+    }
+
     fun appendEmoji(emoji: String) {
         text += emoji
     }
@@ -162,14 +198,34 @@ internal fun rememberChatComposerState(): ChatComposerState = rememberSaveable(s
 
 private val ChatComposerStateSaver = listSaver<ChatComposerState, String>(
     save = { state ->
-        listOf(state.text, state.panel.name, state.attachHintVisible.toString(), state.voiceMode.toString())
+        listOf(
+            state.text,
+            state.panel.name,
+            state.attachHintVisible.toString(),
+            state.voiceMode.toString(),
+            // 待发图片：path\u0002width\u0002height，多条用 \u0001 分隔。
+            state.pendingImages.joinToString("\u0001") { "${it.path}\u0002${it.width}\u0002${it.height}" },
+        )
     },
     restore = { values ->
+        val pending = values.getOrElse(4) { "" }
+            .split("\u0001")
+            .mapNotNull { entry ->
+                if (entry.isBlank()) return@mapNotNull null
+                val parts = entry.split("\u0002")
+                val path = parts.getOrNull(0).orEmpty()
+                if (path.isBlank()) null else PendingImage(
+                    path = path,
+                    width = parts.getOrNull(1)?.toIntOrNull() ?: 0,
+                    height = parts.getOrNull(2)?.toIntOrNull() ?: 0,
+                )
+            }
         ChatComposerState(
             text = values.getOrElse(0) { "" },
             panel = runCatching { ChatPanel.valueOf(values.getOrElse(1) { ChatPanel.None.name }) }
                 .getOrDefault(ChatPanel.None),
             attachHintVisible = values.getOrElse(2) { "true" }.toBoolean(),
+            pendingImages = pending,
         ).apply {
             setVoiceInputMode(values.getOrElse(3) { "false" }.toBoolean())
         }

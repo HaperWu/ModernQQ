@@ -31,6 +31,8 @@ class ModernQQApplication : Application(), ViewModelStoreOwner {
     override fun onCreate() {
         super.onCreate()
         AppEnvironment.init(applicationContext)
+        // 启动时把桌面图标状态与持久化开关对齐（独立 App 进程里才真正改得到 alias）。
+        io.github.haperwu.modernqq.sync.LauncherIconController.apply(this)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val enable = SettingsRepositoryImpl().enablePredictiveBack

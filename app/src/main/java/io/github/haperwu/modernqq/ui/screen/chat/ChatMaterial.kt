@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.GroupAdd
@@ -543,6 +544,15 @@ internal fun ChatListRowMaterial(
                             color = colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                        )
+                    }
+                    // 机器人会话：名称后机器头像标
+                    if (chat.isRobot) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                            contentDescription = stringResource(R.string.robot_badge),
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }

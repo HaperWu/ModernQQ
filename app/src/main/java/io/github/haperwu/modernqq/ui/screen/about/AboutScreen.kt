@@ -31,6 +31,7 @@ fun AboutScreen() {
     when (LocalUiMode.current) {
         UiMode.Miuix -> AboutMiuix(
             onBack = onBack,
+            showStandaloneEntries = standalone,
             onOpenSamples = { navigator.push(Route.Samples) },
             onOpenUiStyle = { styleDialogVisible = !styleDialogVisible },
             uiStyleLabel = styleLabel,
@@ -39,10 +40,13 @@ fun AboutScreen() {
                 viewModel.setUiMode(uiModeFromIndex(index))
                 styleDialogVisible = false
             },
+            hideDesktopIcon = uiState.hideDesktopIcon,
+            onSetHideDesktopIcon = viewModel::setHideDesktopIcon,
         )
 
         UiMode.Material -> AboutMaterial(
             onBack = onBack,
+            showStandaloneEntries = standalone,
             onOpenSamples = { navigator.push(Route.Samples) },
             onOpenUiStyle = { styleDialogVisible = !styleDialogVisible },
             uiStyleLabel = styleLabel,
@@ -51,6 +55,8 @@ fun AboutScreen() {
                 viewModel.setUiMode(uiModeFromIndex(index))
                 styleDialogVisible = false
             },
+            hideDesktopIcon = uiState.hideDesktopIcon,
+            onSetHideDesktopIcon = viewModel::setHideDesktopIcon,
         )
     }
 

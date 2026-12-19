@@ -24,6 +24,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
@@ -613,6 +615,18 @@ private fun ChatRowContentMiuix(
                             fontWeight = FontWeight(550),
                             color = colorScheme.primary,
                             maxLines = 1,
+                        )
+                    }
+                    // 机器人会话：名称后机器头像标
+                    if (chat.isRobot) {
+                        Spacer(Modifier.width(4.dp))
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.graphics.vector.rememberVectorPainter(
+                                androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                            ),
+                            contentDescription = stringResource(R.string.robot_badge),
+                            modifier = Modifier.size(15.dp),
+                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(titleColor),
                         )
                     }
                 }

@@ -219,6 +219,8 @@ internal object UiHost {
         io.github.haperwu.modernqq.data.source.AppDataSources.searchSource = QqSearchSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.callSource = QqCallSource()
         io.github.haperwu.modernqq.data.source.AppDataSources.friendManageSource = QqFriendManageSource()
+        // 登出后重新登录 / Activity 重建时，重新挂载 UI 需要刷新会话与聊天数据。
+        QqBridge.onHostUiAttached()
         io.github.haperwu.modernqq.data.repository.LiveChats.update(null)
         java.util.concurrent.Executors.newSingleThreadExecutor().execute {
             runCatching {
@@ -378,6 +380,8 @@ internal object UiHost {
             return
         }
         val view = hosted[activity] ?: return
+        // 回前台时补一次离线消息同步（内部 15s 节流）：后台期间可能断线重连漏消息。
+        runCatching { QqBridge.requestMessageSync() }
         configureWindow(activity)
         HostOwners.get(activity)?.onResume()
         if (view.parent == null) attachToDecor(activity, view)

@@ -64,6 +64,7 @@ fun ColorPaletteScreen() {
         onSetNavigationBarMode = viewModel::setNavigationBarMode,
         onSetFloatingNavigationBarStyle = viewModel::setFloatingNavigationBarStyle,
         onSetFloatingNavigationBarPosition = viewModel::setFloatingNavigationBarPosition,
+        onSetNavTransitionStyle = viewModel::setNavTransitionStyle,
         onSetNavigationRailStyle = viewModel::setNavigationRailStyle,
         onSetEnablePredictiveBack = { enabled ->
             viewModel.setEnablePredictiveBack(enabled)

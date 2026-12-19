@@ -1,4 +1,8 @@
 package io.github.haperwu.modernqq.ui.screen.chat
+import io.github.haperwu.modernqq.ui.component.material.trackPressPosition
+import io.github.haperwu.modernqq.ui.component.material.OffsetAnchoredExpressiveMenu
+import androidx.compose.ui.unit.round
+import androidx.compose.material3.DropdownMenuItem
 
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.DisposableEffect
@@ -88,12 +92,14 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
@@ -111,6 +117,7 @@ import androidx.compose.material.icons.filled.Redeem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Badge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -148,6 +155,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.haperwu.modernqq.ui.component.markdown.MarkdownColors
+import io.github.haperwu.modernqq.ui.component.markdown.MarkdownText
+import io.github.haperwu.modernqq.ui.component.markdown.inlineCmdSender
+import io.github.haperwu.modernqq.ui.util.ExternalLink
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -173,6 +185,9 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.model.GroupMemberRole
+import io.github.haperwu.modernqq.data.model.groupRoleOf
+import io.github.haperwu.modernqq.data.model.RobotButtonItem
 import io.github.haperwu.modernqq.data.model.ChatPart
 import io.github.haperwu.modernqq.data.repository.LiveProfile
 import io.github.haperwu.modernqq.data.source.AppDataSources
@@ -182,6 +197,7 @@ import io.github.haperwu.modernqq.data.model.SuperEmojiItem
 import io.github.haperwu.modernqq.data.model.SystemFaceItem
 import io.github.haperwu.modernqq.data.source.AtTarget
 import io.github.haperwu.modernqq.data.model.ChatMessageType
+import io.github.haperwu.modernqq.data.model.ChatSendState
 import io.github.haperwu.modernqq.data.model.ChatPartKind
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
 import io.github.haperwu.modernqq.ui.component.SuperEmojiAnimation
@@ -193,6 +209,8 @@ import io.github.haperwu.modernqq.ui.component.VoicePlaybackController
 import io.github.haperwu.modernqq.ui.component.WavyProgressBar
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
+import io.github.haperwu.modernqq.ui.component.material.ExpressiveToggleButton
+import io.github.haperwu.modernqq.ui.component.material.expressiveToggleButtonColors
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -241,16 +259,23 @@ internal fun ChatDetailMaterial(
     onToggleSelectMessage: (ChatMessage) -> Unit = {},
     onEnterSelection: (ChatMessage) -> Unit = {},
     onExitSelection: () -> Unit = {},
-    onForwardSelected: () -> Unit = {},
+    onForwardSelected: (merged: Boolean) -> Unit = {},
     onForwardMessage: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
     plusOneMessageIds: Set<Long> = emptySet(),
     showPlusOne: Boolean = false,
+    failedMessageIds: Set<String> = emptySet(),
+    onRetryFailedMessage: (ChatMessage) -> Unit = {},
     jumpTarget: ChatMessage? = null,
     onJumpConsumed: () -> Unit = {},
+    /** 群成员角色映射：用于发送者昵称前的群主/管理员徽标。 */
+    memberRoles: Map<String, GroupMemberRole> = emptyMap(),
     onLoadOlder: () -> Unit = {},
     isLoadingOlder: Boolean = false,
     hasMoreOlder: Boolean = true,
+    newerGapActive: Boolean = false,
+    newerGapBoundary: Int = -1,
+    onRequestNewerMessages: () -> Unit = {},
     onAttachAction: (ChatAttachAction) -> Unit = {},
     onCameraAction: (Boolean) -> Unit = {},
     onSendCustomEmoji: (CustomEmoji) -> Unit = {},
@@ -288,27 +313,16 @@ internal fun ChatDetailMaterial(
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     var composerBarHeightPx by remember { mutableIntStateOf(0) }
-    var canScrollForward by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.canScrollForward }.collect { canScrollForward = it }
-    }
-    // 「回到底部」按钮的显示时机：滑动过程中一律不显示，停手 1s 后才出现。
-    // 只看 canScrollForward 会在拖拽途中就弹出来，手指还按着按钮就在下面闪。
-    var scrollInProgress by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { scrollInProgress = it }
-    }
-    // 对齐 Material3TIM 92a48a1：距底部 ≤ 2 个动态气泡高度视为在底部，不显示「回到底部」按钮。
-    val nearChatBottom = rememberNearChatBottom(listState, messages)
-    var bottomFabVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(nearChatBottom, scrollInProgress, chat.id) {
-        if (!nearChatBottom && !scrollInProgress) {
-            kotlinx.coroutines.delay(1_000)
-            bottomFabVisible = true
-        } else {
-            bottomFabVisible = false
-        }
-    }
+    // 新消息自动到底部：共享状态机（M3E/Miuix 共用），动画曲线由各自 UI 传入。
+    // 「回到底部」按钮显示时机由状态机统一决定（距底 > 2 个气泡高度才显示，跟随动画期间抑制）。
+    val backToBottomSpring = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val autoFollow = rememberChatAutoFollow(
+        chatId = chat.id,
+        listState = listState,
+        messages = messages,
+        isChatPageTop = isChatPageTop,
+        followSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+    )
     // 右上角「向上箭头」跳转：把未读 @我 消息与最近会话 msgBox 事件消息
     // （有新文件 / 有人回复我 / 群公告 / 红包等，来自 chat.previewEventSeqs）合并，
     // 按列表位置从新到旧逐条跳转；全部跳完后按钮隐藏。
@@ -340,11 +354,7 @@ internal fun ChatDetailMaterial(
     // 不再按手势方向即时收起：正常滑动/停顿/惯性回弹时按钮不会闪来闪去。
     val fabScope = rememberCoroutineScope()
 
-    // 非 reverseLayout 列表的滚动锚定：进入时到底部、有新消息且原本在底部时跟随；
     // 加载更早消息时的视口保持由下面的 pendingOlderAnchor 逻辑处理。
-    var scrollAnchor by remember(chat.id) {
-        mutableStateOf(ChatScrollAnchor(count = -1, lastId = null, atBottom = true))
-    }
     val latestMessagesForRefresh = androidx.compose.runtime.rememberUpdatedState(messages)
     val latestLoadingForRefresh = androidx.compose.runtime.rememberUpdatedState(isLoadingOlder)
 
@@ -421,35 +431,6 @@ internal fun ChatDetailMaterial(
         }
         olderCorrectionTarget = null
     }
-    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
-        if (messages.isEmpty()) return@LaunchedEffect
-        val prev = scrollAnchor
-        val newLastId = messages.lastOrNull()?.id
-        // 实时是否在底部（用户翻看历史时为 false）：不要用上一次消息事件时的旧 atBottom，
-        // 否则「停在历史记录里 → 来新消息」会被误判为在底部而强行拉到底。
-        val atBottomNow = !canScrollForward
-        when {
-            // 首次定位已由上面的 SideEffect 完成；这里不再重复滚动，避免多个恢复逻辑互相覆盖。
-            prev.count < 0 -> Unit
-            newLastId != prev.lastId -> {
-                val lastIsMe = messages.lastOrNull()?.isMe == true
-                // 自己刚发的消息：无论当前在哪个位置都滚到底部；
-                // 别人新消息：只有当前确实在底部时才跟随，翻看历史时不打断阅读。
-                // 聊天页不在顶层（正在看聊天记录/图片等）时不要偷偷滚到底部，
-                // 否则返回时用户会看到位置被改掉。
-                if (isChatPageTop) {
-                    if (lastIsMe || atBottomNow) {
-                        listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                    }
-                }
-            }
-        }
-        scrollAnchor = ChatScrollAnchor(
-            count = messages.size,
-            lastId = newLastId,
-            atBottom = atBottomNow,
-        )
-    }
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -474,6 +455,16 @@ internal fun ChatDetailMaterial(
         }
     }
 
+    // 跳转到旧消息后，滚动到「已加载历史」末尾附近时向后补页，避免直接跳到最新几条聊天记录。
+    LaunchedEffect(listState, newerGapActive, newerGapBoundary, groupedMessages.size) {
+        if (!newerGapActive || newerGapBoundary <= 0) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastIndex ->
+                if (lastIndex >= newerGapBoundary - 3) {
+                    onRequestNewerMessages()
+                }
+            }
+    }
 
     val chatInputFocusRequester = remember { FocusRequester() }
     // 打开面板前记录键盘是否展开：关闭面板时若之前是展开状态则恢复键盘，否则保持收起不动 IME。
@@ -599,10 +590,46 @@ internal fun ChatDetailMaterial(
                         }
                     },
                     actions = {
-                        TextButton(
-                            onClick = onForwardSelected,
-                            enabled = selectedMessageIds.isNotEmpty(),
-                        ) { Text("转发") }
+                        var forwardMenuExpanded by remember { mutableStateOf(false) }
+                        var forwardMenuAnchor by remember {
+                            mutableStateOf(androidx.compose.ui.unit.IntOffset.Zero)
+                        }
+                        Box(
+                            modifier = Modifier.trackPressPosition { offset ->
+                                forwardMenuAnchor = offset.round()
+                            },
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    if (selectedMessageIds.isNotEmpty()) {
+                                        forwardMenuExpanded = true
+                                    }
+                                },
+                                enabled = selectedMessageIds.isNotEmpty(),
+                            ) { Text("转发") }
+                            if (forwardMenuExpanded) {
+                                OffsetAnchoredExpressiveMenu(
+                                    expanded = true,
+                                    onDismissRequest = { forwardMenuExpanded = false },
+                                    anchorOffset = forwardMenuAnchor,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.forward_mode_one_by_one)) },
+                                        onClick = {
+                                            forwardMenuExpanded = false
+                                            onForwardSelected(false)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.forward_mode_merged)) },
+                                        onClick = {
+                                            forwardMenuExpanded = false
+                                            onForwardSelected(true)
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     },
                     colors = expressiveTopAppBarColors(),
                 )
@@ -700,6 +727,8 @@ internal fun ChatDetailMaterial(
                                 onReplyQuoteClick = onReplyQuoteClick,
                                 plusOneMessageIds = plusOneMessageIds,
                                 showPlusOne = showPlusOne,
+                                failedMessageIds = failedMessageIds,
+                                onRetryFailedMessage = onRetryFailedMessage,
                                 onPlusOne = onPlusOne,
                                 onFileClick = onFileClick,
                                 downloadingFileMsgId = downloadingFileMsgId,
@@ -710,6 +739,7 @@ internal fun ChatDetailMaterial(
                                 onAvatarClick = onAvatarClick,
                                 isGroupChat = chat.isGroup,
                                 selfGroupName = selfGroupName,
+                                senderRole = item.message.groupRoleOf(memberRoles),
                                 onArkGroupNoticeClick = onArkGroupNoticeClick,
                             )
                         }
@@ -737,6 +767,10 @@ internal fun ChatDetailMaterial(
                 onEndVoiceRecord = onEndVoiceRecord,
                 onCancelVoiceRecord = onCancelVoiceRecord,
                 onVoiceZoneChange = onVoiceZoneChange,
+            )
+            ChatPendingImageStrip(
+                images = composer.pendingImages,
+                onRemove = { composer.removePendingImage(it) },
             )
             // 表情面板：与参考图一致，位于输入栏下方（占据键盘位）。
             AnimatedVisibility(
@@ -777,8 +811,9 @@ internal fun ChatDetailMaterial(
         }
         // 右下角浮动按钮层：底部距离 = 输入栏高度 + margin（与右侧 margin 相同）。
         ChatFloatingActionsMaterial(
-            bottomButtonVisible = bottomFabVisible,
+            bottomButtonVisible = autoFollow.bottomButtonVisible,
             jumpVisible = hasJumpTargets,
+            newMessageCount = autoFollow.newMessagesBelowCount,
             bottomOffsetPx = composerBarHeightPx,
             keyboardBottomInset = keyboardHeightState,
             onJumpEvent = {
@@ -791,8 +826,10 @@ internal fun ChatDetailMaterial(
             },
             onBackToBottom = {
                 fabScope.launch {
-                    val target = groupedMessages.lastIndex.coerceAtLeast(0)
-                    listState.animateScrollToItem(target, Int.MAX_VALUE)
+                    listState.animateToBottomWithSpring(
+                        backToBottomSpring,
+                        groupedMessages.lastIndex,
+                    )
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -822,12 +859,25 @@ internal fun ChatDetailMaterial(
 private fun ChatTopBarTitleMaterial(chat: ChatItem, modifier: Modifier = Modifier) {
     val subtitle = chatSubtitle(chat)
     Column(modifier = modifier) {
-        Text(
-            text = chat.name,
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = chat.name,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            // 机器人会话：顶栏名称后机器头像标
+            if (chat.isRobot) {
+                Spacer(Modifier.width(5.dp))
+                Icon(
+                    imageVector = androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                    contentDescription = stringResource(R.string.robot_badge),
+                    modifier = Modifier.size(19.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
         if (subtitle != null) {
             Text(
                 text = subtitle,
@@ -899,6 +949,8 @@ internal fun ChatMessageItemMaterial(
     onReplyQuoteClick: (ChatMessage) -> Unit = {},
     plusOneMessageIds: Set<Long> = emptySet(),
     showPlusOne: Boolean = false,
+    failedMessageIds: Set<String> = emptySet(),
+    onRetryFailedMessage: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
@@ -909,6 +961,7 @@ internal fun ChatMessageItemMaterial(
     onAvatarClick: (ChatMessage) -> Unit = {},
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
+    senderRole: GroupMemberRole? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
     val message = item.message
@@ -933,6 +986,15 @@ internal fun ChatMessageItemMaterial(
                 onReplyQuoteClick = onReplyQuoteClick,
                 plusOne = message.chatRecordMsgId in plusOneMessageIds,
                 showPlusOne = showPlusOne,
+                failed = message.id in failedMessageIds ||
+                    message.sendState == ChatSendState.FAILED,
+                onRetryFailed = if (message.id in failedMessageIds ||
+                    message.sendState == ChatSendState.FAILED
+                ) {
+                    { onRetryFailedMessage(message) }
+                } else {
+                    null
+                },
                 onPlusOne = onPlusOne,
                 onFileClick = onFileClick,
                 downloadingFileMsgId = downloadingFileMsgId,
@@ -943,6 +1005,7 @@ internal fun ChatMessageItemMaterial(
                 onAvatarClick = onAvatarClick,
                 isGroupChat = isGroupChat,
                 selfGroupName = selfGroupName,
+                senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
             )
         }
@@ -956,6 +1019,8 @@ private fun MessageRowMaterial(
     onReplyQuoteClick: (ChatMessage) -> Unit = {},
     plusOne: Boolean = false,
     showPlusOne: Boolean = false,
+    failed: Boolean = false,
+    onRetryFailed: (() -> Unit)? = null,
     onPlusOne: (ChatMessage) -> Unit = {},
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
@@ -966,6 +1031,7 @@ private fun MessageRowMaterial(
     onAvatarClick: (ChatMessage) -> Unit = {},
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
+    senderRole: GroupMemberRole? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1009,28 +1075,46 @@ private fun MessageRowMaterial(
             // 群聊：别人消息按 showSenderName 显示；自己消息（bridge showSenderName=false）在群聊里同样显示昵称。
             val showSenderLabel = group.isGroupStart && if (isMe) isGroupChat else message.showSenderName
             if (showSenderLabel) {
-                Text(
-                    text = if (isMe) {
-                        // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                        message.senderName
-                            .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
-                            ?: selfGroupName
-                            ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.chat_sender_me)
-                    } else {
-                        message.senderName
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // 自己的昵称右对齐到气泡右侧（别人左对齐），间距与别人一致。
+                val senderText = if (isMe) {
+                    // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
+                    message.senderName
+                        .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
+                        ?: selfGroupName
+                        ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.chat_sender_me)
+                } else {
+                    message.senderName
+                }
+                Row(
                     modifier = if (isMe) {
                         Modifier.padding(end = 4.dp, bottom = 2.dp)
                     } else {
                         Modifier.padding(start = 4.dp, bottom = 2.dp)
                     },
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (senderRole == GroupMemberRole.OWNER || senderRole == GroupMemberRole.ADMIN) {
+                        SenderRoleBadgeMaterial(senderRole)
+                    }
+                    Text(
+                        text = senderText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    // 机器人：昵称后机器头像标（官方同款位置）
+                    if (message.isRobot) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                            contentDescription = stringResource(R.string.robot_badge),
+                            modifier = Modifier.size(14.dp),
+                            tint = colorScheme.primary,
+                        )
+                    }
+                }
             }
             if (message.hasReply || message.replyToContent.isNotBlank() || message.replyToName.isNotBlank()) {
                 ReplyQuoteMaterial(message, onClick = { onReplyQuoteClick(message) })
@@ -1064,18 +1148,23 @@ private fun MessageRowMaterial(
                     }
                 }
             }
-            if (showPlusOne && !selectionActive) {
-                // 自己的气泡 +1 在左，对方气泡 +1 在右；圆钮与气泡中心线对齐（不含时间/已读行）。
+            if (isMe && (failed || (showPlusOne && !selectionActive))) {
+                // 自己的气泡 +1 在左；发送失败时同位置显示红色感叹号替代 +1。
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isMe) {
+                    if (failed) {
+                        SendFailedBadgeMaterial(onClick = onRetryFailed)
+                    } else {
                         PlusOneCircleMaterial(plusOne = plusOne, onClick = { onPlusOne(message) })
-                        Spacer(Modifier.width(8.dp))
                     }
+                    Spacer(Modifier.width(8.dp))
                     Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContent() }
-                    if (!isMe) {
-                        Spacer(Modifier.width(8.dp))
-                        PlusOneCircleMaterial(plusOne = plusOne, onClick = { onPlusOne(message) })
-                    }
+                }
+            } else if (!isMe && showPlusOne && !selectionActive) {
+                // 对方气泡 +1 在右。
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContent() }
+                    Spacer(Modifier.width(8.dp))
+                    PlusOneCircleMaterial(plusOne = plusOne, onClick = { onPlusOne(message) })
                 }
             } else {
                 Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContent() }
@@ -1100,6 +1189,26 @@ private fun MessageRowMaterial(
                 group = group,
                 trailing = true,
                 onAvatarClick = onAvatarClick,
+            )
+        }
+    }
+}
+
+/** 发送失败徽标：位置与自己的 +1 圆钮一致（气泡左侧）。 */
+@Composable
+private fun SendFailedBadgeMaterial(onClick: (() -> Unit)? = null) {
+    Surface(
+        onClick = { onClick?.invoke() },
+        modifier = Modifier.size(26.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.PriorityHigh,
+                contentDescription = stringResource(R.string.chat_send_failed),
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -1283,6 +1392,85 @@ private fun ChatBubbleMaterial(
 }
 
 @Composable
+private fun RobotInlineKeyboardMaterial(
+    rows: List<List<RobotButtonItem>>,
+    busy: Boolean,
+    onClick: (RobotButtonItem) -> Unit,
+) {
+    if (rows.isEmpty()) return
+    Column(
+        modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        rows.forEach { row ->
+            val fullWidthRow = row.size == 1 || row.any { it.anchor != 0 }
+            if (fullWidthRow) {
+                row.forEach { button ->
+                    RobotExpressiveButton(
+                        button = button,
+                        enabled = !busy,
+                        shapes = androidx.compose.material3.ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                        onClick = { onClick(button) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        androidx.compose.material3.ButtonGroupDefaults.ConnectedSpaceBetween,
+                    ),
+                ) {
+                    row.forEachIndexed { index, button ->
+                        RobotExpressiveButton(
+                            button = button,
+                            enabled = !busy,
+                            shapes = when (index) {
+                                0 -> androidx.compose.material3.ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                row.lastIndex -> androidx.compose.material3.ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> androidx.compose.material3.ButtonGroupDefaults.connectedMiddleButtonShapes()
+                            },
+                            onClick = { onClick(button) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RobotExpressiveButton(
+    button: RobotButtonItem,
+    enabled: Boolean,
+    shapes: androidx.compose.material3.ToggleButtonShapes,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ExpressiveToggleButton(
+        checked = false,
+        onCheckedChange = { checked -> if (checked) onClick() },
+        shapes = shapes,
+        modifier = modifier,
+        enabled = enabled,
+        colors = expressiveToggleButtonColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    ) {
+        Text(
+            text = button.label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+@Composable
 private fun TextBubbleMaterial(
     message: ChatMessage,
     container: Color,
@@ -1311,42 +1499,136 @@ private fun TextBubbleMaterial(
             val mentionScope = rememberCoroutineScope()
             val mentionFailed = stringResource(R.string.chat_mention_open_failed)
             var numberAction by remember { mutableStateOf<Pair<String, LinkSpanKind>?>(null) }
-            Text(
-                text = linkifyContent(
-                    displayText,
-                    if (message.isMe) content else MaterialTheme.colorScheme.primary,
-                    // 自己的气泡是 primary 底，@ 用 inversePrimary 才看得清。
-                    mentionColor = if (message.isMe) {
-                        MaterialTheme.colorScheme.inversePrimary
-                    } else {
-                        MaterialTheme.colorScheme.primary
+            var robotButtonBusy by remember(message.id) { mutableStateOf(false) }
+            fun runRobotButton(button: RobotButtonItem) {
+                if (robotButtonBusy) return
+                robotButtonBusy = true
+                mentionScope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            io.github.haperwu.modernqq.data.source.AppDataSources.messageSource
+                                ?.clickRobotButton(message.chatId, button) == true
+                        }.getOrDefault(false)
+                    }
+                    robotButtonBusy = false
+                    if (!ok) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.robot_button_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+            if (message.markdown.isNotBlank()) {
+                Column {
+                MarkdownText(
+                    markdown = message.markdown,
+                    colors = MarkdownColors(
+                        link = if (message.isMe) content else MaterialTheme.colorScheme.primary,
+                        codeText = content,
+                        codeBackground = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        codeString = Color(0xFF4E9A51),
+                        codeNumber = Color(0xFF0B8A8B),
+                        codeComment = MaterialTheme.colorScheme.onSurfaceVariant,
+                        quoteBar = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        divider = content.copy(alpha = 0.25f),
+                        heading = content,
+                    ),
+                    bodyStyle = MaterialTheme.typography.bodyLarge.copy(color = content),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    onText = { text, style, modifier ->
+                        Text(text = text, style = style, modifier = modifier)
                     },
-                    mentionDisplays = message.atList.map { it.display },
-                    // 疑似 QQ 号 / 电话号码同样着色，点击弹「复制 / 呼叫 / 加通讯录 / 找人」。
-                    numberColor = if (message.isMe) {
-                        MaterialTheme.colorScheme.inversePrimary
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    onNumber = { value, kind -> numberAction = value to kind },
-                    onMention = { name ->
-                        openMentionProfile(
-                            context = context,
-                            navigator = navigator,
-                            scope = mentionScope,
-                            chatId = message.chatId,
-                            name = name,
-                            failedMessage = mentionFailed,
-                            uid = message.atList
-                                .firstOrNull { it.display.removePrefix("@").trim() == name }
-                                ?.uid
-                                .orEmpty(),
+                    onButton = { label, onInvoke ->
+                        // bot 内联命令：只保留蓝色可点击文字，不加浅色按钮底。
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(onClick = onInvoke)
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
                         )
                     },
-                ),
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = (locationClick ?: Modifier).padding(horizontal = 14.dp, vertical = 9.dp),
-            )
+                    onInlineCommand = inlineCmdSender(message),
+                    onImage = { bitmap, widthDp, heightDp, _, localPathNow ->
+                        if (bitmap != null) {
+                            val localPath = localPathNow?.invoke()
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .width(if (widthDp > 0) widthDp.dp else 200.dp)
+                                    .aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = localPath != null) {
+                                        localPath?.let {
+                                            navigator.push(
+                                                Route.ChatImage(
+                                                    imagePath = it,
+                                                    chatId = message.chatId,
+                                                    msgId = message.msgId,
+                                                    elementId = 0L,
+                                                ),
+                                            )
+                                        }
+                                    },
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(if (widthDp > 0) widthDp.dp else 200.dp)
+                                    .height(if (heightDp > 0) heightDp.dp else 120.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+                                    ),
+                            )
+                        }
+                    },
+                )
+                // 内联键盘（type 17）：按服务端 rows 分行、行内均分撑满；点击经内核 clickInlineKeyboardButton。
+                RobotInlineKeyboardMaterial(rows = message.robotButtons, busy = robotButtonBusy, onClick = ::runRobotButton)
+                }
+            } else {
+                Text(
+                    text = linkifyContent(
+                        displayText,
+                        if (message.isMe) content else MaterialTheme.colorScheme.primary,
+                        // 自己的气泡是 primary 底，@ 用 inversePrimary 才看得清。
+                        mentionColor = if (message.isMe) {
+                            MaterialTheme.colorScheme.inversePrimary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        mentionDisplays = message.atList.map { it.display },
+                        // 疑似 QQ 号 / 电话号码同样着色，点击弹「复制 / 呼叫 / 加通讯录 / 找人」。
+                        numberColor = if (message.isMe) {
+                            MaterialTheme.colorScheme.inversePrimary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        onNumber = { value, kind -> numberAction = value to kind },
+                        onMention = { name ->
+                            openMentionProfile(
+                                context = context,
+                                navigator = navigator,
+                                scope = mentionScope,
+                                chatId = message.chatId,
+                                name = name,
+                                failedMessage = mentionFailed,
+                                uid = message.atList
+                                    .firstOrNull { it.display.removePrefix("@").trim() == name }
+                                    ?.uid
+                                    .orEmpty(),
+                            )
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = (locationClick ?: Modifier).padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
             numberAction?.let { (value, kind) ->
                 NumberActionSheet(number = value, kind = kind) { numberAction = null }
             }
@@ -2244,6 +2526,18 @@ private fun ChatInputBarMaterial(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     // @/面板打开时收键盘 + 清焦点（标准做法），其余 IME 逻辑交给 ChatImeController。
+    // bot 内联命令填入（pendingImeWake）：聚焦拉起 IME 进入编辑态；已聚焦时
+    // requestFocus 不触发 focus 事件，350ms 后键盘仍未起则显式 requestShow 兜底。
+    LaunchedEffect(composer.pendingImeWake) {
+        if (composer.pendingImeWake) {
+            composer.consumePendingImeWake()
+            inputFocusRequester?.let { req -> runCatching { req.requestFocus() } }
+            delay(350)
+            if (!imeController.isImeVisibleNow()) {
+                imeController.requestShow("inlineCmd")
+            }
+        }
+    }
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
     var voicePressed by remember { mutableStateOf(false) }
@@ -2281,7 +2575,7 @@ private fun ChatInputBarMaterial(
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
         val text = composer.text.trim()
-        if (text.isNotEmpty()) {
+        if (text.isNotEmpty() || composer.pendingImages.isNotEmpty()) {
             onSend(text)
             composer.clearText()
             composer.closePanels()
@@ -2436,7 +2730,7 @@ private fun ChatInputBarMaterial(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            composer.text.isEmpty() || composer.voiceMode -> IconButton(
+            (composer.text.isEmpty() && composer.pendingImages.isEmpty()) || composer.voiceMode -> IconButton(
                 onClick = onAttachClick,
                 modifier = Modifier.size(44.dp),
             ) {
@@ -2795,8 +3089,12 @@ private fun ArkCardBubbleMaterial(
                         if (message.arkGroupNotice) {
                             // 群公告 ARK 卡片：进入本群群公告页，不按外部链接打开。
                             onArkGroupNoticeClick(message)
+                        } else if (jumpUrl.isNotBlank() && message.arkApp == "com.tencent.miniapp.lua" &&
+                            ExternalLink.openInQq(context, jumpUrl)
+                        ) {
+                            // 微信互通小程序（lua）：交给完整版 QQ 打开（本机装了 QQ 时用它的 runtime 拉起）。
                         } else {
-                            openArkCard(context, jumpUrl)
+                            openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua")
                         }
                     }
                 } else {
@@ -3188,6 +3486,7 @@ private fun ChatPreviewSkeletonMaterial(isMe: Boolean) {
 private fun ChatFloatingActionsMaterial(
     bottomButtonVisible: Boolean,
     jumpVisible: Boolean,
+    newMessageCount: Int = 0,
     bottomOffsetPx: Int,
     keyboardBottomInset: State<Dp>,
     onJumpEvent: () -> Unit,
@@ -3226,11 +3525,25 @@ private fun ChatFloatingActionsMaterial(
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.85f),
         ) {
-            SmallFloatingActionButton(onClick = onBackToBottom, shape = CircleShape) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.chat_back_to_bottom),
-                )
+            Box {
+                SmallFloatingActionButton(onClick = onBackToBottom, shape = CircleShape) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.chat_back_to_bottom),
+                    )
+                }
+                if (newMessageCount > 0) {
+                    Badge(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 4.dp, y = (-4).dp),
+                    ) {
+                        Text(
+                            text = if (newMessageCount > 99) "99+" else newMessageCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
             }
         }
         AnimatedVisibility(
@@ -3248,5 +3561,32 @@ private fun ChatFloatingActionsMaterial(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SenderRoleBadgeMaterial(role: GroupMemberRole) {
+    val owner = role == GroupMemberRole.OWNER
+    val container = if (owner) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val content = if (owner) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = RoundedCornerShape(5.dp),
+    ) {
+        Text(
+            text = stringResource(if (owner) R.string.chat_role_owner else R.string.chat_role_admin),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 11.sp),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+        )
     }
 }

@@ -58,6 +58,7 @@ class MainActivityViewModel(
             navigationBarMode = settingRepo.navigationBarMode,
             floatingNavigationBarStyle = settingRepo.floatingNavigationBarStyle,
             floatingNavigationBarPosition = settingRepo.floatingNavigationBarPosition,
+            navTransitionStyle = settingRepo.navTransitionStyle,
             navigationRailStyle = settingRepo.navigationRailStyle,
             enableSwipeDismiss = settingRepo.enableSwipeDismiss,
             pagerInterceptionMode = settingRepo.pagerInterceptionMode,

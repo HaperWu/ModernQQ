@@ -14,6 +14,8 @@ import io.github.haperwu.modernqq.xposed.UiHost
  *   多任务里仍显示 QQ，右上角菜单有「在 Chrome 浏览器中打开 / 正在 Chrome 应用内运行」）；
  *   没有任何 Custom Tabs 提供者时退回系统 ACTION_VIEW。
  * - QQ/腾讯自家域名：交给 QQ 自己的 QQBrowserActivity。
+ * - [forceExternal]=true 跳到外部浏览器（微信互通小程序卡片专用：模块容器里没有 lua
+ *   运行时，中转页在 QQ 浏览器容器内只会显示「请到最新版 QQ 使用」降级页）。
  */
 internal object ExternalLink {
 
@@ -44,12 +46,38 @@ internal object ExternalLink {
         "com.google.android.apps.chrome",
     )
 
-    fun open(context: Context, url: String): Boolean {
+    /**
+     * 用完整版 QQ 打开链接（mqqapi forward/url schema，QQ 的 JumpActivity 外跳通道）。
+     *
+     * 微信互通小程序卡片（com.tencent.miniapp.lua）专用：模块内没有 lua 小程序运行时，
+     * 中转页在宿主容器里只会显示「请到最新版QQ使用」；装了完整版 QQ 的设备把链接交给 QQ，
+     * 用它的 runtime 正常拉起（QQ 未登录时会先进登录页，属预期）。
+     * 返回 false 表示 QQ 未安装/无法处理，调用方回退外部浏览器。
+     */
+    fun openInQq(context: Context, url: String): Boolean {
+        val schema = "mqqapi://forward/url?url=${Uri.encode(url)}&src=${context.packageName}"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schema)).apply {
+            setPackage("com.tencent.mobileqq")
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            UiHost.expectExternalLaunch()
+            context.startActivity(intent)
+            Log.i(TAG, "opened in QQ: ${url.take(120)}")
+            true
+        }.getOrElse {
+            Log.w(TAG, "open in QQ failed: ${it.javaClass.simpleName} ${it.message}")
+            false
+        }
+    }
+
+    fun open(context: Context, url: String, forceExternal: Boolean = false): Boolean {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (scheme != "http" && scheme != "https") return false
         val host = uri.host?.lowercase().orEmpty()
-        val isQqLink = host.isNotEmpty() && qqDomains.any { domain ->
+        val isQqLink = !forceExternal && host.isNotEmpty() && qqDomains.any { domain ->
             host == domain || host.endsWith(".$domain")
         }
         if (isQqLink) {

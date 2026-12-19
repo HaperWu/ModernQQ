@@ -54,8 +54,10 @@ class SettingsViewModel(
                     navigationBarMode = repo.navigationBarMode,
                     floatingNavigationBarStyle = repo.floatingNavigationBarStyle,
                     floatingNavigationBarPosition = repo.floatingNavigationBarPosition,
+                    navTransitionStyle = repo.navTransitionStyle,
                     navigationRailStyle = repo.navigationRailStyle,
                     pageScale = repo.pageScale,
+                    hideDesktopIcon = repo.hideDesktopIcon,
                 )
             }
         }
@@ -69,6 +71,19 @@ class SettingsViewModel(
     fun setDoubleTapPlusOne(enabled: Boolean) {
         repo.enableDoubleTapPlusOne = enabled
         _uiState.update { it.copy(enableDoubleTapPlusOne = enabled) }
+    }
+
+    /**
+     * 隐藏/显示桌面图标。独立 App 进程里直接生效；宿主（QQ）进程里写入走设置同步广播，
+     * 由模块 App 进程的 [io.github.haperwu.modernqq.sync.SettingsSyncReceiver] 落盘后应用。
+     */
+    fun setHideDesktopIcon(enabled: Boolean) {
+        repo.hideDesktopIcon = enabled
+        _uiState.update { it.copy(hideDesktopIcon = enabled) }
+        val ctx = runCatching { io.github.haperwu.modernqq.AppEnvironment.context }.getOrNull() ?: return
+        if (ctx.packageName == io.github.haperwu.modernqq.BuildConfig.APPLICATION_ID) {
+            io.github.haperwu.modernqq.sync.LauncherIconController.apply(ctx)
+        }
     }
 
     fun setUiMode(mode: String) {
@@ -209,6 +224,12 @@ class SettingsViewModel(
         val value = style.coerceIn(0, 2)
         repo.floatingNavigationBarStyle = value
         _uiState.update { it.copy(floatingNavigationBarStyle = value) }
+    }
+
+    fun setNavTransitionStyle(style: Int) {
+        val value = style.coerceIn(0, 1)
+        repo.navTransitionStyle = value
+        _uiState.update { it.copy(navTransitionStyle = value) }
     }
 
     fun setNavigationRailStyle(style: Int) {

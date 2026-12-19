@@ -104,6 +104,10 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getInt("floating_navigation_bar_position", 0)
         set(value) = prefs.edit { putInt("floating_navigation_bar_position", value.coerceIn(0, 2)) }
 
+    override var navTransitionStyle: Int
+        get() = prefs.getInt("nav_transition_style", 0)
+        set(value) = prefs.edit { putInt("nav_transition_style", value.coerceIn(0, 1)) }
+
     override var navigationRailStyle: Int
         get() = prefs.getInt("navigation_rail_style", 0)
         set(value) = prefs.edit { putInt("navigation_rail_style", value.coerceIn(0, 1)) }
@@ -115,6 +119,10 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var pageScale: Float
         get() = prefs.getFloat("page_scale", 1.0f)
         set(value) = prefs.edit { putFloat("page_scale", value) }
+
+    override var hideDesktopIcon: Boolean
+        get() = prefs.getBoolean("hide_desktop_icon", false)
+        set(value) = prefs.edit { putBoolean("hide_desktop_icon", value) }
 }
 
 /** 监听 UI 相关设置项的变化。 */
@@ -135,8 +143,10 @@ val UI_SETTINGS_KEYS = setOf(
     "navigation_bar_mode",
     "floating_navigation_bar_style",
     "floating_navigation_bar_position",
+    "nav_transition_style",
     "navigation_rail_style",
     "enable_swipe_dismiss",
     "pager_interception_mode",
     "ui_mode",
+    "hide_desktop_icon",
 )

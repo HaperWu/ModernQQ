@@ -60,10 +60,13 @@ import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.model.DataLine
 import io.github.haperwu.modernqq.data.model.ChatMember
+import io.github.haperwu.modernqq.data.model.GroupMemberRole
+import io.github.haperwu.modernqq.data.model.toGroupRoleMap
 import io.github.haperwu.modernqq.data.model.CustomEmoji
 import io.github.haperwu.modernqq.data.model.SuperEmojiItem
 import io.github.haperwu.modernqq.data.model.SystemFaceItem
 import io.github.haperwu.modernqq.data.model.ChatMessageType
+import io.github.haperwu.modernqq.data.model.ChatSendState
 import io.github.haperwu.modernqq.data.model.ChatPartKind
 import io.github.haperwu.modernqq.data.repository.ChatRepository
 import io.github.haperwu.modernqq.data.repository.LiveChats
@@ -259,6 +262,10 @@ private fun ChatDetailContent(
     }
     var localMessages by remember(chat.id) { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var localSeq by remember(chat.id) { mutableIntStateOf(0) }
+    // 乐观消息发送失败：保留气泡并在 +1 位置显示感叹号（点击可重发）。
+    var failedLocalMessageIds by remember(chat.id) { mutableStateOf<Set<String>>(emptySet()) }
+    /** 点击失败感叹号后待确认重发的消息。 */
+    var retryMessage by remember(chat.id) { mutableStateOf<ChatMessage?>(null) }
 
     // 「加载更早消息」：olderMessages 为已加载的历史（升序），与最新一页合并去重。
     var olderMessages by remember(chat.id) { mutableStateOf<List<ChatMessage>>(emptyList()) }
@@ -266,9 +273,49 @@ private fun ChatDetailContent(
     var initialMessagesLoaded by remember(chat.id) { mutableStateOf(false) }
     var isLoadingOlder by remember(chat.id) { mutableStateOf(false) }
     var hasMoreOlder by remember(chat.id) { mutableStateOf(true) }
+    // 「跳转到旧消息」后，olderMessages 与最新一页之间可能存在一段未加载的中间历史：
+    // 用户向下滚动到已加载区域末尾时，按 seq 向后补页，避免直接跳到最近几条。
+    var hasNewerGap by remember(chat.id) { mutableStateOf(false) }
+    var newerCursorSeq by remember(chat.id) { mutableStateOf(0L) }
+    var loadingNewerPage by remember(chat.id) { mutableStateOf(false) }
     val messages = remember(baseMessages, localMessages, olderMessages) {
         mergeHistoryMessages(olderMessages, baseMessages + localMessages)
     }
+
+    fun refreshNewerGap(older: List<ChatMessage>) {
+        val oldMaxSeq = older.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.maxOrNull() ?: 0L
+        val baseMinSeq = baseMessages.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
+        if (oldMaxSeq > 0L && baseMinSeq > 0L) {
+            newerCursorSeq = oldMaxSeq
+            hasNewerGap = oldMaxSeq < baseMinSeq
+        } else {
+            hasNewerGap = false
+        }
+    }
+
+    suspend fun loadNewerPage() {
+        if (!hasNewerGap || loadingNewerPage) return
+        loadingNewerPage = true
+        try {
+            val page = withContext(Dispatchers.IO) {
+                AppDataSources.messageSource?.loadNewerMessages(chat.id, newerCursorSeq, 60)
+            }.orEmpty()
+            if (page.isEmpty()) {
+                hasNewerGap = false
+                return
+            }
+            olderMessages = (olderMessages + page)
+                .distinctBy { it.chatRecordMsgId }
+                .sortedBy { it.timestampMs }
+            val pageMaxSeq = page.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.maxOrNull() ?: 0L
+            val baseMinSeq = baseMessages.mapNotNull { it.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
+            newerCursorSeq = pageMaxSeq
+            hasNewerGap = page.size >= 60 && pageMaxSeq > 0L && baseMinSeq > 0L && pageMaxSeq < baseMinSeq
+        } finally {
+            loadingNewerPage = false
+        }
+    }
+    val onRequestNewerMessages: () -> Unit = { scope.launch { loadNewerPage() } }
 
     // 同步当前会话所有可见图片到查看器相册（供左右滑动切换 + 九宫格列表）。
     LaunchedEffect(chat.id, messages) {
@@ -445,11 +492,11 @@ private fun ChatDetailContent(
         val id = message.chatRecordMsgId
         if (id != 0L) selectedMessageIds = selectedMessageIds + id
     }
-    val onForwardSelected: () -> Unit = {
+    val onForwardSelected: (merged: Boolean) -> Unit = { merged ->
         val ids = selectedMessageIds.toList()
         if (ids.isNotEmpty()) {
             onExitSelection()
-            navigator.push(Route.Forward(chat.id, ids))
+            navigator.push(Route.Forward(chat.id, ids, merged = merged))
         }
     }
 
@@ -635,7 +682,10 @@ private fun ChatDetailContent(
                 }
                 if (found) {
                     // 只有找到目标时才更新列表并跳转，避免找不到时把列表顶上去。
-                    if (allOlder.isNotEmpty()) olderMessages = allOlder
+                    if (allOlder.isNotEmpty()) {
+                        olderMessages = allOlder
+                        refreshNewerGap(allOlder)
+                    }
                     pendingJumpMessage = source
                 } else {
                     android.widget.Toast.makeText(
@@ -669,6 +719,7 @@ private fun ChatDetailContent(
             olderMessages = (olderMessages + chunks.flatten())
                 .distinctBy { it.chatRecordMsgId }
                 .sortedBy { it.timestampMs }
+            refreshNewerGap(olderMessages)
         }
     }
 
@@ -748,6 +799,10 @@ private fun ChatDetailContent(
             }
     }
 
+    // 输入文字 / 当前展开的面板 / 待发送图片 / 待发送 @ 在两种 UI 模式之间共享。
+    // 提前创建：选图入队、图片编辑器与相机回调都需要写入 composer.pendingImages。
+    val composer = rememberChatComposerState()
+
     // ---------- 加号菜单：照片 / 拍照 / 文件（调用系统原生选择器与相机） ----------
     var pendingCameraUri by remember(chat.id) { mutableStateOf<Uri?>(null) }
     var pendingCameraVideoUri by remember(chat.id) { mutableStateOf<Uri?>(null) }
@@ -756,6 +811,84 @@ private fun ChatDetailContent(
 
     fun appendLocalMessage(message: ChatMessage) {
         localMessages = localMessages + message
+    }
+
+    /** 把某条乐观消息标记为发送失败（保留气泡，在 +1 位置显示感叹号）。 */
+    fun markLocalSendFailed(localId: String) {
+        localMessages = localMessages.map {
+            if (it.id == localId) it.copy(sendState = ChatSendState.FAILED) else it
+        }
+        failedLocalMessageIds = failedLocalMessageIds + localId
+    }
+
+    /** 优先走内核 resendMsg（保留原元素/引用/@）；拿不到真实 msgId 时按内容重发。 */
+    fun redeliverLocalMessage(message: ChatMessage): Boolean {
+        val source = AppDataSources.messageSource ?: return false
+        val partsWithImage = message.parts.any {
+            it.kind == ChatPartKind.IMAGE && !it.imagePath.isNullOrBlank()
+        }
+        return when {
+            message.parts.any { it.kind == ChatPartKind.IMAGE && !it.imagePath.isNullOrBlank() } -> {
+                val text = message.parts.firstOrNull { it.kind == ChatPartKind.TEXT }?.text.orEmpty()
+                val images = message.parts.mapNotNull { part ->
+                    val path = part.imagePath
+                    if (part.kind == ChatPartKind.IMAGE && !path.isNullOrBlank()) {
+                        io.github.haperwu.modernqq.data.model.PendingImage(
+                            path = path,
+                            width = part.imageWidth,
+                            height = part.imageHeight,
+                        )
+                    } else {
+                        null
+                    }
+                }
+                source.sendImagesWithText(
+                    chatId = chat.id,
+                    text = text,
+                    images = images,
+                    replyToMsgId = message.replyToMsgId,
+                    replySenderUid = message.replyToSenderUid,
+                    replySourceText = message.replyToContent,
+                )
+            }
+            message.type == ChatMessageType.IMAGE && !message.imagePath.isNullOrBlank() -> {
+                if (message.isEmojiImage) {
+                    source.sendCustomEmoji(chat.id, message.imagePath) == true
+                } else {
+                    source.sendImage(chat.id, message.imagePath, message.imageWidth, message.imageHeight) == true
+                }
+            }
+            message.type == ChatMessageType.VIDEO && !message.videoPath.isNullOrBlank() -> {
+                source.sendVideo(
+                    chatId = chat.id,
+                    filePath = message.videoPath,
+                    thumbPath = message.videoThumbPath,
+                    durationMs = message.videoSeconds * 1000L,
+                    width = message.imageWidth,
+                    height = message.imageHeight,
+                ) == true
+            }
+            message.type == ChatMessageType.FILE && !message.mediaPath.isNullOrBlank() -> {
+                source.sendFile(
+                    chatId = chat.id,
+                    filePath = message.mediaPath,
+                    fileName = message.content,
+                    fileSize = runCatching { File(message.mediaPath).length() }.getOrDefault(0L),
+                ) == true
+            }
+            message.type == ChatMessageType.SUPER_EMOJI ||
+                message.type == ChatMessageType.SYS_FACE ||
+                message.type == ChatMessageType.VOICE -> false
+            message.replyToMsgId != 0L ->
+                source.sendTextWithReply(
+                    chatId = chat.id,
+                    text = message.content,
+                    replyToMsgId = message.replyToMsgId,
+                    replySenderUid = message.replyToSenderUid,
+                    replySourceText = message.replyToContent,
+                ) == true
+            else -> source.sendText(chat.id, message.content) == true
+        }
     }
 
     fun sendPickedMedia(kind: String, file: File, imageWidth: Int = 0, imageHeight: Int = 0) {
@@ -805,22 +938,17 @@ private fun ChatDetailContent(
                     io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
                 }
             } else {
-                localMessages = localMessages.filterNot { it.id == localId }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_attach_send_failed),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                markLocalSendFailed(localId)
             }
         }
     }
 
     /**
-     * 单张图片的复制 + 解码 + 回显发送（suspend 版本，供多选顺序循环直接 await）。
-     * copyUriToCache / decodeImageSize 是阻塞 IO/CPU，放 IO 线程；sendPickedMedia 内部要改 Compose 状态，
-     * 留在主线程（withContext 返回后回到 Compose scope 的 Main）。
+     * 相册/拍照选中的图片：复制到缓存并解码尺寸后，先放进输入框下方预览条，等用户按发送。
+     * copyUriToCache / decodeImageSize 是阻塞 IO/CPU，放 IO 线程；
+     * withContext 返回后回到 Compose scope 的 Main，再改写 Compose 状态。
      */
-    suspend fun copyAndSendPickedImage(
+    suspend fun copyAndStagePickedImage(
         uri: Uri,
         fallbackName: String = "image_${System.currentTimeMillis()}.jpg",
         deleteSource: Boolean = false,
@@ -832,7 +960,17 @@ private fun ChatDetailContent(
             copied
         } ?: return
         val size = withContext(Dispatchers.IO) { decodeImageSize(file) }
-        sendPickedMedia("image", file, size.first, size.second)
+        composer.addPendingImages(
+            listOf(
+                io.github.haperwu.modernqq.data.model.PendingImage(
+                    path = file.absolutePath,
+                    width = size.first,
+                    height = size.second,
+                ),
+            ),
+        )
+        // 收起附件面板，让输入框下方的待发送图片预览可见。
+        composer.closePanels()
     }
 
     /**
@@ -941,12 +1079,7 @@ private fun ChatDetailContent(
                     io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
                 }
             } else {
-                localMessages = localMessages.filterNot { it.id == localId }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_attach_send_failed),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                markLocalSendFailed(localId)
             }
         }
     }
@@ -954,7 +1087,7 @@ private fun ChatDetailContent(
     /** 单张图片入口（拍照回调等）：内部切后台复制/解码，主线程调用点无需改动。 */
     fun handlePickedImage(uri: Uri, deleteSource: Boolean = false) {
         scope.launch {
-            copyAndSendPickedImage(uri, deleteSource = deleteSource)
+            copyAndStagePickedImage(uri, deleteSource = deleteSource)
         }
     }
 
@@ -987,9 +1120,18 @@ private fun ChatDetailContent(
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             } else if (drafts.isEmpty()) {
-                // 待发送列表已不在（Activity 重建等）：直接按编辑后的文件发送。
+                // 待发送列表已不在（Activity 重建等）：把编辑后的文件放回待发送预览条。
                 val size = withContext(Dispatchers.IO) { decodeImageSize(editedFile) }
-                sendPickedMedia("image", editedFile, size.first, size.second)
+                composer.addPendingImages(
+                    listOf(
+                        io.github.haperwu.modernqq.data.model.PendingImage(
+                            path = editedFile.absolutePath,
+                            width = size.first,
+                            height = size.second,
+                        ),
+                    ),
+                )
+                composer.closePanels()
             }
         }
         LiveEvents.takePendingImageEditResult(chat.id)?.let { handleEditedResult(it) }
@@ -1047,12 +1189,7 @@ private fun ChatDetailContent(
                     io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
                 }
             } else {
-                localMessages = localMessages.filterNot { it.id == localId }
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_attach_send_failed),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+                markLocalSendFailed(localId)
             }
         }
     }
@@ -1101,10 +1238,17 @@ private fun ChatDetailContent(
             if (canEdit) {
                 pendingImageDrafts = drafts
             } else {
-                // 独立 App / 宿主编辑器不可用：保持原来的直接发送行为。
-                drafts.forEach { draft ->
-                    sendPickedMedia("image", File(draft.path), draft.width, draft.height)
-                }
+                // 独立 App / 宿主编辑器不可用：直接进入输入框下方待发送预览条。
+                composer.addPendingImages(
+                    drafts.map {
+                        io.github.haperwu.modernqq.data.model.PendingImage(
+                            path = it.path,
+                            width = it.width,
+                            height = it.height,
+                        )
+                    },
+                )
+                composer.closePanels()
             }
         }
     }
@@ -1131,10 +1275,16 @@ private fun ChatDetailContent(
     val onSendPickedImages: () -> Unit = {
         val drafts = pendingImageDrafts
         pendingImageDrafts = emptyList()
-        drafts.forEach { draft ->
-            val file = File(draft.path)
-            if (file.isFile) sendPickedMedia("image", file, draft.width, draft.height)
-        }
+        composer.addPendingImages(
+            drafts.map {
+                io.github.haperwu.modernqq.data.model.PendingImage(
+                    path = it.path,
+                    width = it.width,
+                    height = it.height,
+                )
+            },
+        )
+        composer.closePanels()
     }
     val onCancelPickedImages: () -> Unit = { pendingImageDrafts = emptyList() }
 
@@ -1330,8 +1480,6 @@ private fun ChatDetailContent(
         }
     }
 
-    // 输入文字 / 当前展开的面板在两种 UI 模式之间共享。
-    val composer = rememberChatComposerState()
     // 左滑引用：当前正在回复的消息（null 表示普通发送）
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
 
@@ -1519,6 +1667,10 @@ private fun ChatDetailContent(
     var atMembersLoading by remember(chat.id) { mutableStateOf(false) }
     var atMembersFailed by remember(chat.id) { mutableStateOf(false) }
     var canRecallOthers by remember(chat.id) { mutableStateOf(false) }
+    // 群成员角色：消息发送者昵称前的「群主 / 管理员」徽标（进入群聊时加载一次，成员事件时刷新）。
+    var memberRoles by remember(chat.id) {
+        mutableStateOf<Map<String, GroupMemberRole>>(emptyMap())
+    }
     // @ 面板按需强制拉全量成员（loadGroupMembers），避免必须先打开群成员页。
     val onRequestAtMembers: () -> Unit = {
         if (chat.isGroup && !atMembersLoading) {
@@ -1548,6 +1700,12 @@ private fun ChatDetailContent(
         canRecallOthers = withContext(Dispatchers.IO) {
             AppDataSources.messageSource?.canRecallOthers(chat.id) ?: false
         }
+        // canRecallOthers 已经触发过一次成员查询（并写入缓存），这里直接复用缓存取角色映射。
+        memberRoles = withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.chatSource?.loadGroupMemberRoles(chat.id)
+            }.getOrNull()
+        }.orEmpty()
     }
     // 群成员缓存刷新（LiveEvents MEMBERS）时同步 @ 面板成员。
     LaunchedEffect(chat.id) {
@@ -1562,6 +1720,7 @@ private fun ChatDetailContent(
                 if (!refreshed.isNullOrEmpty()) {
                     atMembers = refreshed
                     atMembersFailed = false
+                    memberRoles = refreshed.toGroupRoleMap()
                 }
             }
         }
@@ -1784,7 +1943,98 @@ private fun ChatDetailContent(
             ).show()
         }
     }
-    val onSend: (String) -> Unit = { raw ->
+    val onSend: (String) -> Unit = send@{ raw ->
+        // 图片 + 文字复合消息：待发送图片优先，输入框文字作为同一个 MsgRecord 的 TextElement。
+        val pendingImages = composer.pendingImages
+        if (pendingImages.isNotEmpty()) {
+            val text = raw.trim()
+            val target = replyTarget
+            replyTarget = null
+            localSeq += 1
+            val localMessageId = "local_${localSeq}"
+            val selfProfile = ChatRepository.profile
+            val previousSelf = baseMessages.asReversed().firstOrNull {
+                it.isMe && !it.senderAvatarPath.isNullOrBlank()
+            }
+            val selfAvatarPath = previousSelf?.senderAvatarPath ?: selfProfile.avatarPath
+            val imageOnlySingle = text.isEmpty() && pendingImages.size == 1
+            val parts = buildList {
+                if (text.isNotEmpty()) {
+                    add(
+                        io.github.haperwu.modernqq.data.model.ChatPart(
+                            kind = ChatPartKind.TEXT,
+                            text = text,
+                        ),
+                    )
+                }
+                pendingImages.forEach { image ->
+                    add(
+                        io.github.haperwu.modernqq.data.model.ChatPart(
+                            kind = ChatPartKind.IMAGE,
+                            imagePath = image.path,
+                            imageWidth = image.width,
+                            imageHeight = image.height,
+                        ),
+                    )
+                }
+            }
+            val firstImage = pendingImages.first()
+            localMessages = localMessages + ChatMessage(
+                id = localMessageId,
+                chatId = chat.id,
+                senderName = meName,
+                senderSeed = previousSelf?.senderSeed ?: selfProfile.avatarSeed,
+                isMe = true,
+                type = ChatMessageType.IMAGE,
+                content = text.ifBlank { "[图片]" },
+                timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                isRead = true,
+                imagePath = if (imageOnlySingle) firstImage.path else null,
+                imageWidth = if (imageOnlySingle) firstImage.width else 0,
+                imageHeight = if (imageOnlySingle) firstImage.height else 0,
+                mediaPath = if (imageOnlySingle) firstImage.path else null,
+                parts = if (imageOnlySingle) emptyList() else parts,
+                replyToName = target?.senderName.orEmpty(),
+                replyToContent = target?.content.orEmpty(),
+                replyToMsgId = target?.chatRecordMsgId ?: 0L,
+                replyToSenderUid = target?.senderUid.orEmpty(),
+                timestampMs = System.currentTimeMillis(),
+            )
+            composer.clearPendingImages()
+            composer.clearAtTargets()
+            composer.clearText()
+            composer.closePanels()
+            if (liveMessages) {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.sendImagesWithText(
+                            chatId = chat.id,
+                            text = text,
+                            images = pendingImages,
+                            replyToMsgId = target?.chatRecordMsgId ?: 0L,
+                            replySenderUid = target?.senderUid.orEmpty(),
+                            replySourceText = (target?.content ?: "").take(200),
+                        ) ?: false
+                    }
+                    if (ok) {
+                        delay(600)
+                        val reloaded = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource?.loadMessages(chat.id)
+                        }
+                        if (reloaded != null) {
+                            baseMessages = reloaded.adoptLocalMedia(localMessages)
+                            localMessages = localMessages.filterNot { it.id == localMessageId }
+                        }
+                        withContext(Dispatchers.IO) {
+                            io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
+                        }
+                    } else {
+                        markLocalSendFailed(localMessageId)
+                    }
+                }
+            }
+            return@send
+        }
         val text = raw.trim()
         if (text.isNotEmpty()) {
             val target = replyTarget
@@ -1793,8 +2043,9 @@ private fun ChatDetailContent(
             // 一按下发送就收起引用条（不等网络真正发出去），UI 无延迟
             replyTarget = null
             localSeq += 1
+            val textLocalId = "local_${localSeq}"
             localMessages = localMessages + ChatMessage(
-                id = "local_${localSeq}",
+                id = textLocalId,
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = ChatRepository.profile.avatarSeed,
@@ -1848,12 +2099,72 @@ private fun ChatDetailContent(
                         withContext(Dispatchers.IO) {
                             io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
                         }
+                    } else {
+                        markLocalSendFailed(textLocalId)
                     }
                 }
             }
             // 发送已提交：清空 @ 目标，避免下一条消息重复带 at 元素。
             composer.clearAtTargets()
         }
+    }
+
+    // 重发失败消息：有真实 msgId 时走内核 resendMsg（保留原元素/引用/@），否则按内容重建发送。
+    val onRetryFailedMessage: (ChatMessage) -> Unit = { message ->
+        retryMessage = null
+        val localId = message.id
+        failedLocalMessageIds = failedLocalMessageIds - localId
+        localMessages = localMessages.map {
+            if (it.id == localId) it.copy(sendState = ChatSendState.SENDING) else it
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                when {
+                    message.chatRecordMsgId != 0L ->
+                        AppDataSources.messageSource?.resendMessage(chat.id, message.chatRecordMsgId) == true
+                    else -> redeliverLocalMessage(message)
+                }
+            }
+            if (!ok) {
+                failedLocalMessageIds = failedLocalMessageIds + localId
+                localMessages = localMessages.map {
+                    if (it.id == localId) it.copy(sendState = ChatSendState.FAILED) else it
+                }
+            } else {
+                delay(400)
+                val reloaded = withContext(Dispatchers.IO) {
+                    AppDataSources.messageSource?.loadMessages(chat.id)
+                }
+                if (reloaded != null) {
+                    baseMessages = reloaded
+                    localMessages = localMessages.filterNot { it.id == localId }
+                }
+                withContext(Dispatchers.IO) {
+                    io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
+                }
+            }
+        }
+    }
+
+    // 失败消息重发确认：Material 用 ExpressiveConfirmDialog，Miuix 用 GlassConfirmDialog。
+    when (LocalUiMode.current) {
+        UiMode.Material -> io.github.haperwu.modernqq.ui.component.material.ExpressiveConfirmDialog(
+            show = retryMessage != null,
+            title = stringResource(R.string.chat_resend_title),
+            message = stringResource(R.string.chat_resend_message),
+            confirmText = stringResource(R.string.chat_resend_confirm),
+            onConfirm = { retryMessage?.let(onRetryFailedMessage) },
+            onDismissRequest = { retryMessage = null },
+        )
+        UiMode.Miuix -> io.github.haperwu.modernqq.ui.component.miuix.glass.GlassConfirmDialog(
+            show = retryMessage != null,
+            title = stringResource(R.string.chat_resend_title),
+            summary = stringResource(R.string.chat_resend_message),
+            confirmText = stringResource(R.string.chat_resend_confirm),
+            cancelText = stringResource(R.string.cancel),
+            onConfirm = { retryMessage?.let(onRetryFailedMessage) },
+            onDismissRequest = { retryMessage = null },
+        )
     }
 
     // 切换会话时强制销毁旧页面子树、重建 Composition（remember/focus/输入状态全部重置），
@@ -1882,11 +2193,29 @@ private fun ChatDetailContent(
                 if (!toChild) chatScrollHolder.initialScrollDone = false
             }
         }
+        // bot markdown 内联命令（官方 QQ 语义）：enter=false 填入输入框，enter=true 填入并
+        // 自动发送。群聊自动前置 @bot（at 元素带真实 uid 才能唤醒）；填入即聚焦拉起 IME。
+        val onInlineCmd: (String, Boolean, ChatMessage) -> Unit = { command, autoSend, msg ->
+            val botAt = if (chat.isGroup && msg.senderUid.isNotBlank()) {
+                AtTarget(
+                    display = "@" + msg.senderName.ifBlank { msg.senderUin.ifBlank { "机器人" } },
+                    uid = msg.senderUid,
+                )
+            } else {
+                null
+            }
+            composer.setInlineCommand(botAt, command)
+            if (autoSend) {
+                onSend(composer.text)
+                composer.clearText()
+            }
+        }
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
             // 通话记录气泡点击回拨：直接复用顶部那套 startTimCall（失败会 Toast）。
             LocalCallRedial provides startTimCall,
+            io.github.haperwu.modernqq.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(
@@ -1913,6 +2242,10 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            memberRoles = memberRoles,
+            newerGapActive = hasNewerGap,
+            newerGapBoundary = olderMessages.size,
+            onRequestNewerMessages = onRequestNewerMessages,
             selectionMode = selectionMode,
             selectedMessageIds = selectedMessageIds,
             onToggleSelectMessage = onToggleSelectMessage,
@@ -1921,6 +2254,8 @@ private fun ChatDetailContent(
             onForwardSelected = onForwardSelected,
             onForwardMessage = onForwardMessage,
             onPlusOne = onPlusOne,
+            failedMessageIds = failedLocalMessageIds,
+            onRetryFailedMessage = { message -> retryMessage = message },
             plusOneMessageIds = plusOneMessageIds,
             showPlusOne = showDoubleTapPlusOne,
             showTopBarAvatar = showChatTopBarAvatar,
@@ -1974,6 +2309,10 @@ private fun ChatDetailContent(
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
+            memberRoles = memberRoles,
+            newerGapActive = hasNewerGap,
+            newerGapBoundary = olderMessages.size,
+            onRequestNewerMessages = onRequestNewerMessages,
             selectionMode = selectionMode,
             selectedMessageIds = selectedMessageIds,
             onToggleSelectMessage = onToggleSelectMessage,
@@ -1982,6 +2321,8 @@ private fun ChatDetailContent(
             onForwardSelected = onForwardSelected,
             onForwardMessage = onForwardMessage,
             onPlusOne = onPlusOne,
+            failedMessageIds = failedLocalMessageIds,
+            onRetryFailedMessage = { message -> retryMessage = message },
             plusOneMessageIds = plusOneMessageIds,
             showPlusOne = showDoubleTapPlusOne,
             showTopBarAvatar = showChatTopBarAvatar,
@@ -2227,6 +2568,9 @@ private fun isOptimisticEcho(local: ChatMessage, real: ChatMessage, windowMs: Lo
         return false
     }
     if (real.type == local.type && real.content == local.content) return true
+    // 图文复合消息：服务端回显的 content 可能与本地乐观消息不同，但双方都含图片片段时视为同一条。
+    val localHasImagePart = local.parts.any { it.kind == ChatPartKind.IMAGE }
+    if (localHasImagePart && real.parts.any { it.kind == ChatPartKind.IMAGE }) return true
     return real.type == local.type &&
         (local.type == ChatMessageType.IMAGE || local.type == ChatMessageType.VIDEO)
 }
@@ -2402,7 +2746,7 @@ private const val MediaLogTag = "ModernQQ"
  *   JumpActivity / JumpAction 分发（[MessageSource.openArkUrl]），否则系统浏览器打不开；
  * - 普通第三方 http(s) 链接：走 [ExternalLink]（Custom Tabs / QQ 浏览器），失败再回退宿主分发。
  */
-internal fun openArkCard(context: Context, url: String) {
+internal fun openArkCard(context: Context, url: String, forceExternal: Boolean = false) {
     if (url.isBlank()) return
     val uri = runCatching { Uri.parse(url) }.getOrNull()
     val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
@@ -2420,7 +2764,7 @@ internal fun openArkCard(context: Context, url: String) {
         // 宿主分发失败：普通网页链接再退回浏览器；非 http(s) 无法交给浏览器时只打日志。
         if (!isHttp) return
     }
-    if (ExternalLink.open(context, url)) return
+    if (ExternalLink.open(context, url, forceExternal)) return
     // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpActivity 再试一次（某些第三方链接只有 QQ 能路由）。
     AppDataSources.messageSource?.openArkUrl(url)
 }

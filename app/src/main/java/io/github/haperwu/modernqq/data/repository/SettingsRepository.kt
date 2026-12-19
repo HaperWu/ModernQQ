@@ -38,8 +38,12 @@ interface SettingsRepository {
     var floatingNavigationBarStyle: Int
     /** 悬浮底栏位置（仅 Original 风格）：0=居中，1=靠左，2=靠右。 */
     var floatingNavigationBarPosition: Int
+    /** 导航转场风格：0=Miuix 默认（整页滑动+视差），1=AOSP 跨应用/预测性返回风格。 */
+    var navTransitionStyle: Int
     /** 宽屏侧栏风格：0=Original（NavigationRail 独占一列），1=Glass（悬浮玻璃侧栏，覆盖在页面之上）。 */
     var navigationRailStyle: Int
     var navigationRailExpanded: Boolean
     var pageScale: Float
+    /** 隐藏桌面图标（独立 App 的 activity-alias 启停）。 */
+    var hideDesktopIcon: Boolean
 }

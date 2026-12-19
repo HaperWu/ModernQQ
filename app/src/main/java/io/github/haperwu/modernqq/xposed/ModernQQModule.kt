@@ -205,6 +205,10 @@ class ModernQQModule : XposedModule() {
             return
         }
         if (!processName.isNullOrEmpty() && processName != TARGET_PACKAGE) {
+            // 非主进程（:MSF 等）仍需安装通知接管相关 hook（待机离线通知由 :MSF 发布）。
+            hostClassLoader = param.classLoader
+            runCatching { QqUiHook.installNotifyHooks(this, param.classLoader) }
+                .onFailure { Log.w(TAG, "install notify hooks failed: ${it.message}") }
             Log.i(TAG, "skip non-main process $processName")
             return
         }

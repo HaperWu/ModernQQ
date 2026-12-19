@@ -63,6 +63,7 @@ import io.github.haperwu.modernqq.ui.component.bottombar.NavigationBadgeState
 import io.github.haperwu.modernqq.ui.component.bottombar.SideRail
 import io.github.haperwu.modernqq.ui.component.bottombar.rememberMainPagerState
 import io.github.haperwu.modernqq.ui.component.bottombar.useNavigationRail
+import io.github.haperwu.modernqq.ui.navigation3.CrossActivityTransition
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Navigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
@@ -127,6 +128,7 @@ import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
@@ -253,8 +255,15 @@ fun ModernQQRoot(
                 )
 
                 val navDisplay = @Composable {
+                    // 导航转场：Miuix 默认（整页滑动+视差）或 AOSP 跨应用/预测性返回风格。
+                    val navTransition = if (uiState.navTransitionStyle == 1) {
+                        CrossActivityTransition
+                    } else {
+                        NavTransitions.MiuixDefault
+                    }
                     NavDisplay(
                         backStack = navigator.backStack,
+                        transition = navTransition,
                         effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
                         onBack = { navigator.pop() },
                     ) {
@@ -326,7 +335,7 @@ fun ModernQQRoot(
                             )
                         }
                         entry<Route.Forward>(swipeDismiss = swipeDismiss) { key ->
-                            ForwardScreen(key.srcChatId, key.msgIds, key.preview)
+                            ForwardScreen(key.srcChatId, key.msgIds, key.preview, key.merged)
                         }
                         entry<Route.ChatImage>(swipeDismiss = swipeDismiss) { key ->
                             ChatImageScreen(

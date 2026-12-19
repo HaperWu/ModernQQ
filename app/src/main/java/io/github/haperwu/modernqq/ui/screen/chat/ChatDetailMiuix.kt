@@ -1,4 +1,10 @@
 package io.github.haperwu.modernqq.ui.screen.chat
+import io.github.haperwu.modernqq.ui.component.miuix.glass.GlassMenuEntry
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+
+import kotlin.math.roundToInt
 
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.DisposableEffect
@@ -91,6 +97,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -122,6 +129,7 @@ import io.github.haperwu.modernqq.ui.theme.LocalShowTopAppBar
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.Layout
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -131,6 +139,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.haperwu.modernqq.ui.component.markdown.MarkdownColors
+import io.github.haperwu.modernqq.ui.component.markdown.MarkdownText
+import io.github.haperwu.modernqq.ui.component.markdown.inlineCmdSender
+import io.github.haperwu.modernqq.ui.util.ExternalLink
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -159,6 +172,9 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.model.GroupMemberRole
+import io.github.haperwu.modernqq.data.model.groupRoleOf
+import io.github.haperwu.modernqq.data.model.RobotButtonItem
 import io.github.haperwu.modernqq.data.model.ChatPart
 import io.github.haperwu.modernqq.data.repository.LiveProfile
 import io.github.haperwu.modernqq.data.source.AppDataSources
@@ -168,6 +184,7 @@ import io.github.haperwu.modernqq.data.model.SuperEmojiItem
 import io.github.haperwu.modernqq.data.model.SystemFaceItem
 import io.github.haperwu.modernqq.data.source.AtTarget
 import io.github.haperwu.modernqq.data.model.ChatMessageType
+import io.github.haperwu.modernqq.data.model.ChatSendState
 import io.github.haperwu.modernqq.data.model.ChatPartKind
 import io.github.haperwu.modernqq.ui.component.ChatAvatar
 import io.github.haperwu.modernqq.ui.component.SuperEmojiAnimation
@@ -259,16 +276,23 @@ internal fun ChatDetailMiuix(
     onToggleSelectMessage: (ChatMessage) -> Unit = {},
     onEnterSelection: (ChatMessage) -> Unit = {},
     onExitSelection: () -> Unit = {},
-    onForwardSelected: () -> Unit = {},
+    onForwardSelected: (merged: Boolean) -> Unit = {},
     onForwardMessage: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
     plusOneMessageIds: Set<Long> = emptySet(),
     showPlusOne: Boolean = false,
+    failedMessageIds: Set<String> = emptySet(),
+    onRetryFailedMessage: (ChatMessage) -> Unit = {},
     jumpTarget: ChatMessage? = null,
     onJumpConsumed: () -> Unit = {},
+    /** 群成员角色映射：用于发送者昵称前的群主/管理员徽标。 */
+    memberRoles: Map<String, GroupMemberRole> = emptyMap(),
     onLoadOlder: () -> Unit = {},
     isLoadingOlder: Boolean = false,
     hasMoreOlder: Boolean = true,
+    newerGapActive: Boolean = false,
+    newerGapBoundary: Int = -1,
+    onRequestNewerMessages: () -> Unit = {},
     onAttachAction: (ChatAttachAction) -> Unit = {},
     onCameraAction: (Boolean) -> Unit = {},
     onSendCustomEmoji: (CustomEmoji) -> Unit = {},
@@ -313,27 +337,16 @@ internal fun ChatDetailMiuix(
     val hasEmojiSource = remember { AppDataSources.emojiSource != null }
     // 右下角浮动按钮（@我 / 回到最底部）：输入栏 + 面板整体高度（用于让按钮贴输入栏上方）。
     var composerBarHeightPx by remember { mutableIntStateOf(0) }
-    var canScrollForward by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.canScrollForward }.collect { canScrollForward = it }
-    }
-    // 「回到底部」按钮的显示时机：滑动过程中一律不显示，停手 1s 后才出现。
-    // 只看 canScrollForward 会在拖拽途中就弹出来，手指还按着按钮就在下面闪。
-    var scrollInProgress by remember { mutableStateOf(false) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { scrollInProgress = it }
-    }
-    // 对齐 Material3TIM 92a48a1：距底部 ≤ 2 个动态气泡高度视为在底部，不显示「回到底部」按钮。
-    val nearChatBottom = rememberNearChatBottom(listState, messages)
-    var bottomFabVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(nearChatBottom, scrollInProgress, chat.id) {
-        if (!nearChatBottom && !scrollInProgress) {
-            kotlinx.coroutines.delay(1_000)
-            bottomFabVisible = true
-        } else {
-            bottomFabVisible = false
-        }
-    }
+    // 新消息自动到底部：共享状态机（M3E/Miuix 共用），动画曲线由各自 UI 传入。
+    // 「回到底部」按钮显示时机由状态机统一决定（距底 > 2 个气泡高度才显示，跟随动画期间抑制）。
+    val backToBottomSpring = folmeSpring<Float>(damping = 1f, response = 0.35f)
+    val autoFollow = rememberChatAutoFollow(
+        chatId = chat.id,
+        listState = listState,
+        messages = messages,
+        isChatPageTop = isChatPageTop,
+        followSpec = folmeSpring<Float>(damping = 1f, response = 0.35f),
+    )
     // 右上角「向上箭头」跳转：把未读 @我 消息与最近会话 msgBox 事件消息
     // （有新文件 / 有人回复我 / 群公告 / 红包等，来自 chat.previewEventSeqs）合并，
     // 按列表位置从新到旧逐条跳转；全部跳完后按钮隐藏。
@@ -365,11 +378,7 @@ internal fun ChatDetailMiuix(
     // 不再按手势方向即时收起：正常滑动/停顿/惯性回弹时按钮不会闪来闪去。
     val fabScope = rememberCoroutineScope()
 
-    // 非 reverseLayout 列表的滚动锚定：进入时到底部、有新消息且原本在底部时跟随；
     // 加载更早消息时的视口保持由下面的 pendingOlderAnchor 逻辑处理。
-    var scrollAnchor by remember(chat.id) {
-        mutableStateOf(ChatScrollAnchor(count = -1, lastId = null, atBottom = true))
-    }
     val latestMessagesForRefresh = androidx.compose.runtime.rememberUpdatedState(messages)
     val latestLoadingForRefresh = androidx.compose.runtime.rememberUpdatedState(isLoadingOlder)
 
@@ -446,35 +455,6 @@ internal fun ChatDetailMiuix(
         }
         olderCorrectionTarget = null
     }
-    LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
-        if (messages.isEmpty()) return@LaunchedEffect
-        val prev = scrollAnchor
-        val newLastId = messages.lastOrNull()?.id
-        // 实时是否在底部（用户翻看历史时为 false）：不要用上一次消息事件时的旧 atBottom，
-        // 否则「停在历史记录里 → 来新消息」会被误判为在底部而强行拉到底。
-        val atBottomNow = !canScrollForward
-        when {
-            // 首次定位已由上面的 SideEffect 完成；这里不再重复滚动，避免多个恢复逻辑互相覆盖。
-            prev.count < 0 -> Unit
-            newLastId != prev.lastId -> {
-                val lastIsMe = messages.lastOrNull()?.isMe == true
-                // 自己刚发的消息：无论当前在哪个位置都滚到底部；
-                // 别人新消息：只有当前确实在底部时才跟随，翻看历史时不打断阅读。
-                // 聊天页不在顶层（正在看聊天记录/图片等）时不要偷偷滚到底部，
-                // 否则返回时用户会看到位置被改掉。
-                if (isChatPageTop) {
-                    if (lastIsMe || atBottomNow) {
-                        listState.animateScrollToItem(messages.lastIndex, Int.MAX_VALUE)
-                    }
-                }
-            }
-        }
-        scrollAnchor = ChatScrollAnchor(
-            count = messages.size,
-            lastId = newLastId,
-            atBottom = atBottomNow,
-        )
-    }
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -497,6 +477,17 @@ internal fun ChatDetailMiuix(
             listState.animateScrollToItem(index)
             onJumpConsumed()
         }
+    }
+
+    // 跳转到旧消息后，滚动到「已加载历史」末尾附近时向后补页，避免直接跳到最新几条聊天记录。
+    LaunchedEffect(listState, newerGapActive, newerGapBoundary, groupedMessages.size) {
+        if (!newerGapActive || newerGapBoundary <= 0) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastIndex ->
+                if (lastIndex >= newerGapBoundary - 3) {
+                    onRequestNewerMessages()
+                }
+            }
     }
 
     val chatInputFocusRequester = remember { FocusRequester() }
@@ -617,15 +608,57 @@ internal fun ChatDetailMiuix(
                         )
                     },
                     actions = {
-                        TextButton(
-                            text = "转发",
-                            onClick = onForwardSelected,
-                            enabled = selectedMessageIds.isNotEmpty(),
-                        )
+                        var forwardMenuVisible by remember { mutableStateOf(false) }
+                        val forwardAnchor = rememberGlassPopupAnchor()
+                        Box {
+                            // 中心点 1dp 锚点：菜单从「转发」按钮中心展开/收缩。
+                            Box(
+                                modifier = Modifier
+                                    .align(androidx.compose.ui.Alignment.Center)
+                                    .size(1.dp)
+                                    .glassPopupAnchor(
+                                        anchor = forwardAnchor,
+                                        cornerRadius = 24.dp,
+                                        floating = true,
+                                    ),
+                            )
+                            TextButton(
+                                text = "转发",
+                                onClick = {
+                                    if (selectedMessageIds.isNotEmpty()) {
+                                        forwardMenuVisible = true
+                                    }
+                                },
+                                enabled = selectedMessageIds.isNotEmpty(),
+                            )
+                            if (forwardMenuVisible) {
+                                ForwardMenuMiuix(
+                                    anchor = forwardAnchor,
+                                    onDismiss = { forwardMenuVisible = false },
+                                    onSelect = { merged ->
+                                        forwardMenuVisible = false
+                                        onForwardSelected(merged)
+                                    },
+                                )
+                            }
+                        }
                     },
                 )
             } else {
-                Box {
+                // 顶栏实际几何测量：顶栏高度随 Glass/Original 模式变化，头像 overlay 不能写死 64dp。
+                var topBarTopRoot by remember { mutableFloatStateOf(0f) }
+                var topBarLeftRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonTopRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonLeftRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonRightRoot by remember { mutableFloatStateOf(0f) }
+                var backButtonHeightPx by remember { mutableFloatStateOf(0f) }
+                var actionsLeftRoot by remember { mutableFloatStateOf(0f) }
+                Box(
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        topBarTopRoot = coords.positionInRoot().y
+                        topBarLeftRoot = coords.positionInRoot().x
+                    },
+                ) {
                     HyperTopAppBar(
                         // 头像开启时标题由下方 overlay 绘制（标题仍居中、头像贴在标题左侧）；
                         // 关闭时保持 Miuix 原生标题渲染。
@@ -636,24 +669,46 @@ internal fun ChatDetailMiuix(
                         expandable = false,
                         isContentScrolled = listState.canScrollBackward,
                         navigationIcon = {
-                            HyperTopBarIconButton(
-                                onClick = onBack,
-                                contentDescription = stringResource(R.string.chat_detail_back),
-                                icon = MiuixIcons.Back,
-                            )
+                            Box(
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    backButtonTopRoot = coords.positionInRoot().y
+                                    backButtonLeftRoot = coords.positionInRoot().x
+                                    backButtonRightRoot = coords.positionInRoot().x + coords.size.width
+                                    backButtonHeightPx = coords.size.height.toFloat()
+                                },
+                            ) {
+                                HyperTopBarIconButton(
+                                    onClick = onBack,
+                                    contentDescription = stringResource(R.string.chat_detail_back),
+                                    icon = MiuixIcons.Back,
+                                )
+                            }
                         },
                         actions = {
-                            HyperTopBarIconButton(
-                                onClick = onOpenInfo,
-                                contentDescription = stringResource(R.string.chat_more_actions),
-                                icon = MiuixIcons.More,
-                            )
+                            Box(
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    actionsLeftRoot = coords.positionInRoot().x
+                                },
+                            ) {
+                                HyperTopBarIconButton(
+                                    onClick = onOpenInfo,
+                                    contentDescription = stringResource(R.string.chat_more_actions),
+                                    icon = MiuixIcons.More,
+                                )
+                            }
                         },
                     )
                     if (showTopBarAvatar && LocalShowTopAppBar.current) {
                         ChatTopBarTitleWithAvatarMiuix(
                             chat = chat,
                             subtitle = chatSubtitle(chat).orEmpty(),
+                            topBarTopRoot = topBarTopRoot,
+                            topBarLeftRoot = topBarLeftRoot,
+                            backButtonLeftRoot = backButtonLeftRoot,
+                            backButtonRightRoot = backButtonRightRoot,
+                            backButtonTopRoot = backButtonTopRoot,
+                            backButtonHeightPx = backButtonHeightPx,
+                            actionsLeftRoot = actionsLeftRoot,
                         )
                     }
                 }
@@ -763,6 +818,8 @@ internal fun ChatDetailMiuix(
                                         onReplyQuoteClick = onReplyQuoteClick,
                                         plusOneMessageIds = plusOneMessageIds,
                                     showPlusOne = showPlusOne,
+                                    failedMessageIds = failedMessageIds,
+                                    onRetryFailedMessage = onRetryFailedMessage,
                                     onPlusOne = onPlusOne,
                                         onFileClick = onFileClick,
                                         downloadingFileMsgId = downloadingFileMsgId,
@@ -773,6 +830,7 @@ internal fun ChatDetailMiuix(
                                         onAvatarClick = onAvatarClick,
                                         isGroupChat = chat.isGroup,
                                         selfGroupName = selfGroupName,
+                                        senderRole = item.message.groupRoleOf(memberRoles),
                                         onArkGroupNoticeClick = onArkGroupNoticeClick,
                                     )
                                 }
@@ -801,6 +859,10 @@ internal fun ChatDetailMiuix(
                     onEndVoiceRecord = onEndVoiceRecord,
                     onCancelVoiceRecord = onCancelVoiceRecord,
                     onVoiceZoneChange = onVoiceZoneChange,
+                )
+                ChatPendingImageStrip(
+                    images = composer.pendingImages,
+                    onRemove = { composer.removePendingImage(it) },
                 )
                 // 表情面板：输入栏下方的“键盘位”面板。
                 AnimatedVisibility(
@@ -839,8 +901,9 @@ internal fun ChatDetailMiuix(
                 }
             }
         ChatFloatingActionsMiuix(
-            bottomButtonVisible = bottomFabVisible,
+            bottomButtonVisible = autoFollow.bottomButtonVisible,
             jumpVisible = hasJumpTargets,
+            newMessageCount = autoFollow.newMessagesBelowCount,
             bottomOffsetPx = composerBarHeightPx,
             keyboardBottomInset = keyboardHeightState,
             onJumpEvent = {
@@ -853,8 +916,10 @@ internal fun ChatDetailMiuix(
             },
             onBackToBottom = {
                 fabScope.launch {
-                    val target = groupedMessages.lastIndex.coerceAtLeast(0)
-                    listState.animateScrollToItem(target, Int.MAX_VALUE)
+                    listState.animateToBottomWithSpring(
+                        backToBottomSpring,
+                        groupedMessages.lastIndex,
+                    )
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd),
@@ -877,6 +942,8 @@ internal fun ChatMessageItemMiuix(
     onReplyQuoteClick: (ChatMessage) -> Unit = {},
     plusOneMessageIds: Set<Long> = emptySet(),
     showPlusOne: Boolean = false,
+    failedMessageIds: Set<String> = emptySet(),
+    onRetryFailedMessage: (ChatMessage) -> Unit = {},
     onPlusOne: (ChatMessage) -> Unit = {},
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
@@ -887,6 +954,7 @@ internal fun ChatMessageItemMiuix(
     onAvatarClick: (ChatMessage) -> Unit = {},
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
+    senderRole: GroupMemberRole? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
     val message = item.message
@@ -911,6 +979,15 @@ internal fun ChatMessageItemMiuix(
                 onReplyQuoteClick = onReplyQuoteClick,
                 plusOne = message.chatRecordMsgId in plusOneMessageIds,
                 showPlusOne = showPlusOne,
+                failed = message.id in failedMessageIds ||
+                    message.sendState == ChatSendState.FAILED,
+                onRetryFailed = if (message.id in failedMessageIds ||
+                    message.sendState == ChatSendState.FAILED
+                ) {
+                    { onRetryFailedMessage(message) }
+                } else {
+                    null
+                },
                 onPlusOne = onPlusOne,
                 onFileClick = onFileClick,
                 downloadingFileMsgId = downloadingFileMsgId,
@@ -921,6 +998,7 @@ internal fun ChatMessageItemMiuix(
                 onAvatarClick = onAvatarClick,
                 isGroupChat = isGroupChat,
                 selfGroupName = selfGroupName,
+                senderRole = senderRole,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
             )
         }
@@ -934,6 +1012,8 @@ private fun MessageRowMiuix(
     onReplyQuoteClick: (ChatMessage) -> Unit = {},
     plusOne: Boolean = false,
     showPlusOne: Boolean = false,
+    failed: Boolean = false,
+    onRetryFailed: (() -> Unit)? = null,
     onPlusOne: (ChatMessage) -> Unit = {},
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
@@ -944,6 +1024,7 @@ private fun MessageRowMiuix(
     onAvatarClick: (ChatMessage) -> Unit = {},
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
+    senderRole: GroupMemberRole? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
     val isMe = message.isMe
@@ -986,28 +1067,48 @@ private fun MessageRowMiuix(
             // 群聊：别人消息按 showSenderName 显示；自己消息（bridge showSenderName=false）在群聊里同样显示昵称。
             val showSenderLabel = group.isGroupStart && if (isMe) isGroupChat else message.showSenderName
             if (showSenderLabel) {
-                Text(
-                    text = if (isMe) {
-                        // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
-                        message.senderName
-                            .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
-                            ?: selfGroupName
-                            ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.chat_sender_me)
-                    } else {
-                        message.senderName
-                    },
-                    fontSize = 11.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // 自己的昵称右对齐到气泡右侧（别人左对齐），间距与别人一致。
+                val senderText = if (isMe) {
+                    // bridge 对自己消息的 senderName 通常是「我」：优先真实群名片，其次 LiveProfile 昵称，最后「我」。
+                    message.senderName
+                        .takeIf { it.isNotBlank() && it != stringResource(R.string.chat_sender_me) }
+                        ?: selfGroupName
+                        ?: LiveProfile.peek()?.name?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.chat_sender_me)
+                } else {
+                    message.senderName
+                }
+                Row(
                     modifier = if (isMe) {
                         Modifier.padding(end = 4.dp, bottom = 2.dp)
                     } else {
                         Modifier.padding(start = 4.dp, bottom = 2.dp)
                     },
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (senderRole == GroupMemberRole.OWNER || senderRole == GroupMemberRole.ADMIN) {
+                        SenderRoleBadgeMiuix(senderRole)
+                    }
+                    Text(
+                        text = senderText,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    // 机器人：昵称后机器头像标（与 M3E 同款位置；Miuix 用 compose Image + vector painter）
+                    if (message.isRobot) {
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.graphics.vector.rememberVectorPainter(
+                                androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                            ),
+                            contentDescription = stringResource(R.string.robot_badge),
+                            modifier = Modifier.size(14.dp),
+                            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(colorScheme.primary),
+                        )
+                    }
+                }
             }
             if (message.hasReply || message.replyToContent.isNotBlank() || message.replyToName.isNotBlank()) {
                 ReplyQuoteMiuix(message, onClick = { onReplyQuoteClick(message) })
@@ -1040,18 +1141,23 @@ private fun MessageRowMiuix(
                     }
                 }
             }
-            if (showPlusOne && !selectionActive) {
-                // 自己的气泡 +1 在左，对方气泡 +1 在右；圆钮与气泡中心线对齐（不含时间/已读行）。
+            if (isMe && (failed || (showPlusOne && !selectionActive))) {
+                // 自己的气泡 +1 在左；发送失败时同位置显示红色感叹号替代 +1。
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isMe) {
+                    if (failed) {
+                        SendFailedBadgeMiuix(onClick = onRetryFailed)
+                    } else {
                         PlusOneCircleMiuix(plusOne = plusOne, onClick = { onPlusOne(message) })
-                        Spacer(Modifier.width(8.dp))
                     }
+                    Spacer(Modifier.width(8.dp))
                     Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContentMiuix() }
-                    if (!isMe) {
-                        Spacer(Modifier.width(8.dp))
-                        PlusOneCircleMiuix(plusOne = plusOne, onClick = { onPlusOne(message) })
-                    }
+                }
+            } else if (!isMe && showPlusOne && !selectionActive) {
+                // 对方气泡 +1 在右。
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContentMiuix() }
+                    Spacer(Modifier.width(8.dp))
+                    PlusOneCircleMiuix(plusOne = plusOne, onClick = { onPlusOne(message) })
                 }
             } else {
                 Box(modifier = Modifier.widthIn(max = 284.dp)) { bubbleContentMiuix() }
@@ -1078,6 +1184,26 @@ private fun MessageRowMiuix(
                 onAvatarClick = onAvatarClick,
             )
         }
+    }
+}
+
+/** 发送失败徽标：位置与自己的 +1 圆钮一致（气泡左侧）。 */
+@Composable
+private fun SendFailedBadgeMiuix(onClick: (() -> Unit)? = null) {
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(colorScheme.errorContainer)
+            .clickable(enabled = onClick != null) { onClick?.invoke() },
+        contentAlignment = Alignment.Center,
+    ) {
+        MiuixText(
+            text = "!",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onErrorContainer,
+        )
     }
 }
 
@@ -1259,6 +1385,72 @@ private fun ChatBubbleMiuix(
 }
 
 @Composable
+private fun RobotInlineKeyboardMiuix(
+    rows: List<List<RobotButtonItem>>,
+    busy: Boolean,
+    onClick: (RobotButtonItem) -> Unit,
+) {
+    if (rows.isEmpty()) return
+    Column(
+        modifier = Modifier.padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        rows.forEach { row ->
+            if (row.size == 1 || row.any { it.anchor != 0 }) {
+                row.forEach { button ->
+                    RobotButtonMiuix(
+                        button = button,
+                        enabled = !busy,
+                        onClick = { onClick(button) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { button ->
+                        RobotButtonMiuix(
+                            button = button,
+                            enabled = !busy,
+                            onClick = { onClick(button) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RobotButtonMiuix(
+    button: RobotButtonItem,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(colorScheme.primary.copy(alpha = 0.10f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 7.dp),
+    ) {
+        Text(
+            text = button.label,
+            fontSize = 13.sp,
+            color = colorScheme.primary,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
 private fun TextBubbleMiuix(
     message: ChatMessage,
     container: Color,
@@ -1288,39 +1480,134 @@ private fun TextBubbleMiuix(
             val mentionScope = rememberCoroutineScope()
             val mentionFailed = stringResource(R.string.chat_mention_open_failed)
         var numberAction by remember { mutableStateOf<Pair<String, LinkSpanKind>?>(null) }
-            Text(
-                // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
-                modifier = locationClick ?: Modifier,
-                text = linkifyContent(
-                    displayText,
-                    if (message.isMe) content else colorScheme.primary,
-                    // 自己的气泡是 primary 底，@ 用 onPrimary 之外的浅蓝才看得清。
-                    mentionColor = if (message.isMe) {
-                        androidx.compose.ui.graphics.Color(0xFFBBDEFB)
-                    } else {
-                        colorScheme.primary
+            var robotButtonBusy by remember(message.id) { mutableStateOf(false) }
+            fun runRobotButton(button: RobotButtonItem) {
+                if (robotButtonBusy) return
+                robotButtonBusy = true
+                mentionScope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            io.github.haperwu.modernqq.data.source.AppDataSources.messageSource
+                                ?.clickRobotButton(message.chatId, button) == true
+                        }.getOrDefault(false)
+                    }
+                    robotButtonBusy = false
+                    if (!ok) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.robot_button_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+            if (message.markdown.isNotBlank()) {
+                Column {
+                MarkdownText(
+                    markdown = message.markdown,
+                    colors = MarkdownColors(
+                        // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色。
+                        link = if (message.isMe) content else colorScheme.primary,
+                        codeText = content,
+                        codeBackground = colorScheme.surface,
+                        codeString = Color(0xFF4E9A51),
+                        codeNumber = Color(0xFF0B8A8B),
+                        codeComment = colorScheme.onSurfaceVariantSummary,
+                        quoteBar = colorScheme.primary.copy(alpha = 0.45f),
+                        divider = content.copy(alpha = 0.25f),
+                        heading = content,
+                    ),
+                    bodyStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 15.sp,
+                        color = content,
+                    ),
+                    onText = { text, style, modifier ->
+                        Text(text = text, style = style, modifier = modifier)
                     },
-                    mentionDisplays = message.atList.map { it.display },
-                    onMention = { name ->
-                        openMentionProfile(
-                            context = context,
-                            navigator = navigator,
-                            scope = mentionScope,
-                            chatId = message.chatId,
-                            name = name,
-                            failedMessage = mentionFailed,
-                            uid = message.atList
-                                .firstOrNull { it.display.removePrefix("@").trim() == name }
-                                ?.uid
-                                .orEmpty(),
+                    onButton = { label, onInvoke ->
+                        // bot 内联命令：只保留蓝色可点击文字，不加浅色按钮底。
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            color = colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(onClick = onInvoke)
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
                         )
                     },
-                    numberColor = if (message.isMe) Color(0xFFBBDEFB) else MiuixTheme.colorScheme.primary,
-                    onNumber = { value, kind -> numberAction = value to kind },
-                ),
-                fontSize = 15.sp,
-                color = content,
-            )
+                    onInlineCommand = inlineCmdSender(message),
+                    onImage = { bitmap, widthDp, heightDp, _, localPathNow ->
+                        if (bitmap != null) {
+                            val localPath = localPathNow?.invoke()
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .width(if (widthDp > 0) widthDp.dp else 200.dp)
+                                    .aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = localPath != null) {
+                                        localPath?.let {
+                                            navigator.push(
+                                                Route.ChatImage(
+                                                    imagePath = it,
+                                                    chatId = message.chatId,
+                                                    msgId = message.msgId,
+                                                    elementId = 0L,
+                                                ),
+                                            )
+                                        }
+                                    },
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(if (widthDp > 0) widthDp.dp else 200.dp)
+                                    .height(if (heightDp > 0) heightDp.dp else 120.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colorScheme.surface.copy(alpha = 0.6f)),
+                            )
+                        }
+                    },
+                )
+                // 内联键盘（type 17）：按服务端 rows 分行、行内均分撑满；点击经内核 clickInlineKeyboardButton。
+                RobotInlineKeyboardMiuix(rows = message.robotButtons, busy = robotButtonBusy, onClick = ::runRobotButton)
+                }
+            } else {
+                Text(
+                    // 自己气泡背景是 primary，链接再用 primary 会看不见：改用内容色 + 下划线。
+                    modifier = locationClick ?: Modifier,
+                    text = linkifyContent(
+                        displayText,
+                        if (message.isMe) content else colorScheme.primary,
+                        // 自己的气泡是 primary 底，@ 用 onPrimary 之外的浅蓝才看得清。
+                        mentionColor = if (message.isMe) {
+                            androidx.compose.ui.graphics.Color(0xFFBBDEFB)
+                        } else {
+                            colorScheme.primary
+                        },
+                        mentionDisplays = message.atList.map { it.display },
+                        onMention = { name ->
+                            openMentionProfile(
+                                context = context,
+                                navigator = navigator,
+                                scope = mentionScope,
+                                chatId = message.chatId,
+                                name = name,
+                                failedMessage = mentionFailed,
+                                uid = message.atList
+                                    .firstOrNull { it.display.removePrefix("@").trim() == name }
+                                    ?.uid
+                                    .orEmpty(),
+                            )
+                        },
+                        numberColor = if (message.isMe) Color(0xFFBBDEFB) else MiuixTheme.colorScheme.primary,
+                        onNumber = { value, kind -> numberAction = value to kind },
+                    ),
+                    fontSize = 15.sp,
+                    color = content,
+                )
+            }
             numberAction?.let { (value, kind) ->
                 NumberActionSheet(number = value, kind = kind) { numberAction = null }
             }
@@ -2163,6 +2450,18 @@ private fun ChatInputBarMiuix(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    // bot 内联命令填入（pendingImeWake）：聚焦拉起 IME 进入编辑态；已聚焦时
+    // requestFocus 不触发 focus 事件，350ms 后键盘仍未起则显式 requestShow 兜底。
+    LaunchedEffect(composer.pendingImeWake) {
+        if (composer.pendingImeWake) {
+            composer.consumePendingImeWake()
+            inputFocusRequester?.let { req -> runCatching { req.requestFocus() } }
+            delay(350)
+            if (!imeController.isImeVisibleNow()) {
+                imeController.requestShow("inlineCmd")
+            }
+        }
+    }
     val attachOpen = composer.panel == ChatPanel.Attach
     val emojiOpen = composer.panel == ChatPanel.Emoji
     var voicePressed by remember { mutableStateOf(false) }
@@ -2200,7 +2499,7 @@ private fun ChatInputBarMiuix(
     var lineCount by remember { mutableStateOf(1) }
     val submit: () -> Unit = {
         val text = composer.text.trim()
-        if (text.isNotEmpty()) {
+        if (text.isNotEmpty() || composer.pendingImages.isNotEmpty()) {
             onSend(text)
             composer.clearText()
             composer.closePanels()
@@ -2352,7 +2651,7 @@ private fun ChatInputBarMiuix(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            composer.text.isEmpty() || composer.voiceMode -> Box(
+            (composer.text.isEmpty() && composer.pendingImages.isEmpty()) || composer.voiceMode -> Box(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
@@ -2716,8 +3015,12 @@ private fun ArkCardBubbleMiuix(
             if (message.arkGroupNotice) {
                 // 群公告 ARK 卡片：进入本群群公告页，不按外部链接打开。
                 onArkGroupNoticeClick(message)
+            } else if (jumpUrl.isNotBlank() && message.arkApp == "com.tencent.miniapp.lua" &&
+                ExternalLink.openInQq(context, jumpUrl)
+            ) {
+                // 微信互通小程序（lua）：交给完整版 QQ 打开（本机装了 QQ 时用它的 runtime 拉起）。
             } else if (jumpUrl.isNotBlank()) {
-                openArkCard(context, jumpUrl)
+                openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua")
             }
         },
         showIndication = clickable,
@@ -3061,6 +3364,7 @@ private fun ChatPreviewSkeletonMiuix(isMe: Boolean) {
 private fun ChatFloatingActionsMiuix(
     bottomButtonVisible: Boolean,
     jumpVisible: Boolean,
+    newMessageCount: Int = 0,
     bottomOffsetPx: Int,
     keyboardBottomInset: State<Dp>,
     onJumpEvent: () -> Unit,
@@ -3095,17 +3399,36 @@ private fun ChatFloatingActionsMiuix(
             enter = fadeIn() + scaleIn(initialScale = 0.85f),
             exit = fadeOut() + scaleOut(targetScale = 0.85f),
         ) {
-            FloatingActionButton(
-                onClick = onBackToBottom,
-                minWidth = fabSize,
-                minHeight = fabSize,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = stringResource(R.string.chat_back_to_bottom),
-                    tint = colorScheme.onPrimary,
-                    modifier = Modifier.size(22.dp),
-                )
+            Box {
+                FloatingActionButton(
+                    onClick = onBackToBottom,
+                    minWidth = fabSize,
+                    minHeight = fabSize,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.chat_back_to_bottom),
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                if (newMessageCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 8.dp, y = (-4).dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.error),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MiuixText(
+                            text = if (newMessageCount > 99) "99+" else newMessageCount.toString(),
+                            fontSize = 9.sp,
+                            color = colorScheme.onError,
+                        )
+                    }
+                }
             }
         }
         AnimatedVisibility(
@@ -3139,20 +3462,26 @@ private fun ChatFloatingActionsMiuix(
  * 这样无论标题多长，头像始终跟随标题左侧。
  */
 @Composable
-private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
+private fun ChatTopBarTitleWithAvatarMiuix(
+    chat: ChatItem,
+    subtitle: String,
+    topBarTopRoot: Float,
+    topBarLeftRoot: Float,
+    backButtonLeftRoot: Float,
+    backButtonRightRoot: Float,
+    backButtonTopRoot: Float,
+    backButtonHeightPx: Float,
+    actionsLeftRoot: Float,
+) {
     // 聊天信息页长按对方头像改的本机头像，这里也要跟着变。
     val barContext = LocalContext.current
     val contactAvatars by ContactAvatar.flow.collectAsState()
     LaunchedEffect(Unit) { ContactAvatar.ensureLoaded(barContext) }
     val barAvatarPath = contactAvatars[chat.id] ?: chat.avatarPath
     val density = LocalDensity.current
-    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val barHeight = 64.dp
-    val gapPx = with(density) { 8.dp.roundToPx() }
-    val avatarSizePx = with(density) { 44.dp.roundToPx() }
-    // 两侧各留出「顶栏按钮宽度 + 一点间隙」：Miuix Glass 顶栏按钮 44dp，
-    // 先前只按 avatar*2 预留，长标题时整组会往左顶到返回键上（把返回键盖住）。
-    val sideReservePx = with(density) { 56.dp.roundToPx() }
+    val gapPx = with(density) { 8.dp.toPx() }
+    val avatarSizePx = with(density) { 44.dp.toPx() }
+    val avatarSizeRoundPx = avatarSizePx.roundToInt()
     Layout(
         contents = listOf(
             {
@@ -3172,13 +3501,30 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
             },
             {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = chat.name,
-                        style = MiuixTheme.textStyles.title3,
-                        color = MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = chat.name,
+                            style = MiuixTheme.textStyles.title3,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        // 机器人会话：顶栏名称后机器头像标（与 M3E 同款位置）
+                        if (chat.isRobot) {
+                            Spacer(Modifier.width(5.dp))
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.graphics.vector.rememberVectorPainter(
+                                    androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                                ),
+                                contentDescription = stringResource(R.string.robot_badge),
+                                modifier = Modifier.size(19.dp),
+                                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
+                                    MiuixTheme.colorScheme.onSurface,
+                                ),
+                            )
+                        }
+                    }
                     if (subtitle.isNotEmpty()) {
                         Text(
                             text = subtitle,
@@ -3191,36 +3537,119 @@ private fun ChatTopBarTitleWithAvatarMiuix(chat: ChatItem, subtitle: String) {
                 }
             },
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = statusBarTop)
-            .height(barHeight),
+        modifier = Modifier.fillMaxSize(),
         measurePolicy = object : androidx.compose.ui.layout.MultiContentMeasurePolicy {
             override fun androidx.compose.ui.layout.MeasureScope.measure(
                 measurables: List<List<androidx.compose.ui.layout.Measurable>>,
                 constraints: Constraints,
             ): androidx.compose.ui.layout.MeasureResult {
                 val avatar = measurables[0].first()
-                    .measure(Constraints.fixed(avatarSizePx, avatarSizePx))
-                val innerWidth =
-                    (constraints.maxWidth - sideReservePx * 2).coerceAtLeast(0)
-                val maxTitleWidth = (innerWidth - avatarSizePx - gapPx).coerceAtLeast(0)
+                    .measure(Constraints.fixed(avatarSizeRoundPx, avatarSizeRoundPx))
+                val backGapPx = 6.dp.toPx()
+                val actionGapPx = 8.dp.toPx()
+                // 头像最小左边界：返回按钮右侧 6dp（绝不能压到返回按钮上）。
+                val minAvatarLeft: Float = if (backButtonHeightPx > 0f) {
+                    (backButtonRightRoot - topBarLeftRoot + backGapPx).coerceAtLeast(0f)
+                } else {
+                    avatarSizePx + gapPx
+                }
+                val minTitleLeft: Float = minAvatarLeft + avatarSizePx + gapPx
+                // 标题右边界：actions 左侧再留 8dp（测量失败时退回顶栏右侧安全区）。
+                val rightBound: Float = if (actionsLeftRoot > 0f) {
+                    actionsLeftRoot - topBarLeftRoot - actionGapPx
+                } else {
+                    constraints.maxWidth.toFloat() - avatarSizePx - gapPx
+                }
+                val maxTitleWidth: Int = (rightBound - minTitleLeft)
+                    .coerceAtLeast(0f)
+                    .toInt()
                 val title = measurables[1].first()
                     .measure(Constraints(maxWidth = maxTitleWidth))
-                val heightPx = constraints.maxHeight
-                return layout(constraints.maxWidth, heightPx) {
-                    // 「头像 + 标题」整组居中：在「返回键与右侧按钮之间」的可用区域内居中，
-                    // 而不是按整条顶栏居中 —— 否则长标题会把头像推到返回键上盖住它。
-                    val groupWidth = avatarSizePx + gapPx + title.width
-                    val groupLeft = sideReservePx + ((innerWidth - groupWidth) / 2).coerceAtLeast(0)
-                    avatar.placeRelative(groupLeft, (heightPx - avatarSizePx) / 2)
-                    title.placeRelative(
-                        groupLeft + avatarSizePx + gapPx,
-                        (heightPx - title.height) / 2,
-                    )
+                val heightPx = constraints.maxHeight.toFloat()
+                return layout(constraints.maxWidth, heightPx.toInt()) {
+                    // 以真实返回按钮的垂直中心为基准（顶栏高度随 Glass/Original 模式变化）。
+                    val centerY: Float = if (backButtonHeightPx > 0f) {
+                        backButtonTopRoot - topBarTopRoot + backButtonHeightPx / 2f
+                    } else {
+                        heightPx / 2f
+                    }
+                    // 标题优先居中；标题过长时夹在头像右侧，超出部分由 Text ellipsis 处理。
+                    val titleW = title.width.toFloat()
+                    val titleH = title.height.toFloat()
+                    val naturalLeft: Float = constraints.maxWidth / 2f - titleW / 2f
+                    val maxTextLeft: Float = (rightBound - titleW).coerceAtLeast(minTitleLeft)
+                    val textLeft: Float = naturalLeft.coerceIn(minTitleLeft, maxTextLeft)
+                    val titleY: Float = (centerY - titleH / 2f)
+                        .coerceIn(0f, (heightPx - titleH).coerceAtLeast(0f))
+                    val avatarY: Float = (centerY - avatarSizePx / 2f)
+                        .coerceIn(0f, (heightPx - avatarSizePx).coerceAtLeast(0f))
+                    val avatarLeft: Float = (textLeft - gapPx - avatarSizePx)
+                        .coerceIn(
+                            minAvatarLeft,
+                            (constraints.maxWidth.toFloat() - avatarSizePx)
+                                .coerceAtLeast(minAvatarLeft),
+                        )
+                    title.placeRelative(textLeft.toInt(), titleY.toInt())
+                    avatar.placeRelative(avatarLeft.toInt(), avatarY.toInt())
                 }
             }
         },
     )
 }
 
+/** 多选转发方式：逐条转发 / 合并转发（Miuix 使用与相机菜单相同的 GlassPopup 展开方式）。 */
+private val ForwardModeOptionsMiuix: List<Pair<Int, Boolean>> = listOf(
+    R.string.forward_mode_one_by_one to false,
+    R.string.forward_mode_merged to true,
+)
+
+@Composable
+private fun ForwardMenuMiuix(
+    anchor: GlassPopupAnchor,
+    onDismiss: () -> Unit,
+    onSelect: (Boolean) -> Unit,
+) {
+    val glassMenu = LocalGlassMenu.current
+    val pageBackdrop = LocalPageBackdrop.current
+    val menuOwner = remember { Any() }
+    DisposableEffect(menuOwner) {
+        onDispose { glassMenu?.hideIfOwner(menuOwner) }
+    }
+    val entries = ForwardModeOptionsMiuix.map { (labelRes, merged) ->
+        GlassMenuEntry(
+            label = stringResource(labelRes),
+            onClick = { onSelect(merged) },
+        )
+    }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        glassMenu?.show(
+            owner = menuOwner,
+            anchor = anchor,
+            entries = entries,
+            backdrop = pageBackdrop,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun SenderRoleBadgeMiuix(role: GroupMemberRole) {
+    val owner = role == GroupMemberRole.OWNER
+    val container = if (owner) colorScheme.primary else colorScheme.secondaryContainer
+    val content = if (owner) colorScheme.onPrimary else colorScheme.onSecondaryContainer
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(container)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = stringResource(if (owner) R.string.chat_role_owner else R.string.chat_role_admin),
+            color = content,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            maxLines = 1,
+        )
+    }
+}

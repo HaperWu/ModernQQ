@@ -60,6 +60,7 @@ import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopBarGlassButto
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -67,11 +68,14 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 @Composable
 fun AboutMiuix(
     onBack: (() -> Unit)?,
+    showStandaloneEntries: Boolean = false,
     onOpenSamples: () -> Unit = {},
     onOpenUiStyle: () -> Unit = {},
     uiStyleLabel: String = "",
     styleExpanded: Boolean = false,
     onPickUiStyle: (Int) -> Unit = {},
+    hideDesktopIcon: Boolean = false,
+    onSetHideDesktopIcon: (Boolean) -> Unit = {},
 ) {
     // 与消息气泡链接一致：走 ExternalLink（Custom Tabs/默认浏览器），并标记外跳预期，
     // 避免 QQ 的「即将离开 QQ 打开其他应用」确认框。
@@ -137,29 +141,39 @@ fun AboutMiuix(
                         },
                     ),
                 )
-                groupedCardItems(
-                    keyPrefix = "aboutEntries",
-                    outerTopPadding = 0.dp,
-                    outerBottomPadding = 6.dp,
-                    items = listOf(
-                        CardItem("samples") {
-                            ArrowPreference(
-                                title = "示例页面",
-                                summary = "预览各页面在示例数据下的样子",
-                                onClick = onOpenSamples,
-                            )
-                        },
-                        CardItem("uiStyle") {
-                            AboutDropdownPreference(
-                                title = "界面风格",
-                                items = listOf("Miuix", "Material"),
-                                selectedIndex = if (uiStyleLabel == "Material") 1 else 0,
-                                backdrop = backdrop,
-                                onSelectedIndexChange = onPickUiStyle,
-                            )
-                        },
-                    ),
-                )
+                if (showStandaloneEntries) {
+                    groupedCardItems(
+                        keyPrefix = "aboutEntries",
+                        outerTopPadding = 0.dp,
+                        outerBottomPadding = 6.dp,
+                        items = listOf(
+                            CardItem("samples") {
+                                ArrowPreference(
+                                    title = "示例页面",
+                                    summary = "预览各页面在示例数据下的样子",
+                                    onClick = onOpenSamples,
+                                )
+                            },
+                            CardItem("uiStyle") {
+                                AboutDropdownPreference(
+                                    title = "界面风格",
+                                    items = listOf("Miuix", "Material"),
+                                    selectedIndex = if (uiStyleLabel == "Material") 1 else 0,
+                                    backdrop = backdrop,
+                                    onSelectedIndexChange = onPickUiStyle,
+                                )
+                            },
+                            CardItem("hideDesktopIcon") {
+                                SwitchPreference(
+                                    title = stringResource(R.string.about_hide_desktop_icon),
+                                    summary = stringResource(R.string.about_hide_desktop_icon_summary),
+                                    checked = hideDesktopIcon,
+                                    onCheckedChange = onSetHideDesktopIcon,
+                                )
+                            },
+                        ),
+                    )
+                }
                 groupedCardItems(
                     keyPrefix = "aboutGithub",
                     outerTopPadding = 0.dp,

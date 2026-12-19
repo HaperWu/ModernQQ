@@ -48,6 +48,8 @@ data class ChatItem(
     val memberCount: Int = 0,
     /** 在线状态（好友头像右下角的绿点） */
     val isOnline: Boolean = false,
+    /** 机器人会话（私聊 bot；IRobotServiceApi.isRobotUin）：名称旁显示机器人图标。 */
+    val isRobot: Boolean = false,
     /** 草稿内容（显示在摘要前） */
     val draft: String? = null,
     /** 真实头像本地路径（QQ 进程里由 Kernel 提供，独立 App 为 null → 用首字渐变） */

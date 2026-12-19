@@ -5,6 +5,14 @@ import androidx.compose.runtime.Immutable
 /** 消息内容片段类型（多元素混排消息用）。 */
 enum class ChatPartKind { TEXT, IMAGE }
 
+/** 输入框里待发送的图片（已复制到本地缓存并解码出尺寸）。 */
+@Immutable
+data class PendingImage(
+    val path: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
 /** 一条消息内的内容片段（用于「文本+表情+图片」等多元素混排消息，按消息内顺序排列）。 */
 @Immutable
 data class ChatPart(
@@ -53,6 +61,27 @@ enum class ChatMessageType {
 }
 
 /**
+ * 机器人消息的内联键盘按钮（MsgElement type 17 InlineKeyboardElement 的一个按钮）。
+ * 携带点击回传服务端所需全部字段（InlineKeyboardClickInfo 同构）。
+ */
+@Immutable
+data class RobotButtonItem(
+    val label: String,
+    val buttonId: String,
+    val callbackData: String = "",
+    /** 按钮点击后是否自动发送（InlineKeyboardButton.enter）。 */
+    val enter: Boolean = false,
+    /** 是否以引用方式执行（InlineKeyboardButton.isReply）。 */
+    val isReply: Boolean = false,
+    val botAppid: Long = 0L,
+    val msgSeq: Long = 0L,
+    val chatType: Int = 0,
+    val peerUid: String = "",
+    /** InlineKeyboardButton.anchor：非 0 = 大按钮（独占一行）。 */
+    val anchor: Int = 0,
+)
+
+/**
  * 一条聊天消息（示例数据）。
  * 第 1 步只做 UI，消息不落库、不发送。
  */
@@ -91,6 +120,8 @@ data class ChatMessage(
     val timeLabel: String = "",
     /** 对方是否已读（仅自己发出的消息） */
     val isRead: Boolean = true,
+    /** 自己的消息发送状态：sending/sent/failed；别人的消息恒为 SENT。 */
+    val sendState: ChatSendState = ChatSendState.SENT,
     /** 语音时长（秒） */
     val voiceSeconds: Int = 0,
     /** 文件大小文本，如 "2.4 MB" */
@@ -163,6 +194,12 @@ data class ChatMessage(
     val transferStatus: Int = -1,
     /** 多元素混排消息的片段（文本+表情+图片等）；空列表表示按单元素（type/content/imagePath）渲染。 */
     val parts: List<ChatPart> = emptyList(),
+    /** 机器人 Markdown 消息原文（MarkdownElement.content）：非空时气泡走 Markdown 渲染。 */
+    val markdown: String = "",
+    /** 发送者是机器人（IRobotServiceApi.isRobotUin）：昵称旁显示机器人图标。 */
+    val isRobot: Boolean = false,
+    /** 机器人消息的内联键盘（type 17）：按服务端 rows 分组的按钮，每行一个 List。 */
+    val robotButtons: List<List<RobotButtonItem>> = emptyList(),
     /** ARK 卡片：来源应用 id（如 com.tencent.miniapp_01 / com.tencent.structmsg） */
     val arkApp: String = "",
     /** ARK 卡片：显示来源名（如「哔哩哔哩」「QQ小程序」），来自 JSON prompt/desc 推断 */
@@ -281,8 +318,42 @@ data class ChatInfoData(
     val memberCount: Int = 0,
 )
 
+/**
+ * 消息发送状态（仅自己的消息有意义；bridge 从 MsgRecord.sendStatus 映射）：
+ * 0=失败 / 1=发送中 / 2、3=成功。
+ */
+enum class ChatSendState {
+    SENDING,
+    SENT,
+    FAILED,
+}
+
 /** 群成员角色（统一用户资料页用；与 ChatMember.isOwner/isAdmin 对应）。 */
 enum class GroupMemberRole { OWNER, ADMIN, MEMBER }
+
+/** 群成员列表 → 发送者身份映射（uid / uin / 显示名 三种 key，消息里可能只有其中一种）。 */
+fun List<ChatMember>.toGroupRoleMap(): Map<String, GroupMemberRole> = buildMap {
+    for (member in this@toGroupRoleMap) {
+        val role = when {
+            member.isOwner -> GroupMemberRole.OWNER
+            member.isAdmin -> GroupMemberRole.ADMIN
+            else -> GroupMemberRole.MEMBER
+        }
+        if (member.uid.isNotBlank()) put(member.uid, role)
+        if (member.uin.isNotBlank()) put(member.uin, role)
+        // 名称 key 仅作兜底；同名成员极少，且只在拿不到 uid/uin 时使用。
+        if (member.name.isNotBlank()) putIfAbsent("name:${member.name}", role)
+    }
+}
+
+/** 按发送者 uid/uin/显示名解析群聊消息身份；私聊或未知成员返回 null。 */
+fun ChatMessage.groupRoleOf(roles: Map<String, GroupMemberRole>): GroupMemberRole? {
+    if (roles.isEmpty()) return null
+    roles[senderUid]?.let { return it }
+    roles[senderUin]?.let { return it }
+    roles["name:$senderName"]?.let { return it }
+    return null
+}
 
 /**
  * 统一「用户资料」页数据：

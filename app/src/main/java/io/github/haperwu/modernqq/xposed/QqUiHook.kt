@@ -65,8 +65,14 @@ internal object QqUiHook {
         hookSearchPrefill(module)
         hookWindowFocus(module)
         hookLifecycle(module, "onPause") { activity -> UiHost.onActivityPause(activity) }
-        hookLifecycle(module, "onStop") { activity -> UiHost.onActivityStop(activity) }
-        hookLifecycle(module, "onDestroy") { activity -> UiHost.onActivityDestroyed(activity) }
+        hookLifecycle(module, "onStop") { activity ->
+            UiHost.onActivityStop(activity)
+            MsfWakeHook.onMainActivityStopped(activity)
+        }
+        hookLifecycle(module, "onDestroy") { activity ->
+            UiHost.onActivityDestroyed(activity)
+            MsfWakeHook.onMainActivityDestroyed(activity)
+        }
         hookNewIntent(module)
         hookBackPressed(module, classLoader)
         hookKeyDown(module, classLoader)
@@ -75,7 +81,47 @@ internal object QqUiHook {
         hookAnnouncementResponse(module, classLoader)
         hookGroupCardShareArk(module, classLoader)
         hookPadOrientationLock(module, classLoader)
+        // QQ 的 AppActivity/SplashActivity 可能重写生命周期但不调用 super，
+        // 单独补 hook 用于划掉任务后的阶梯唤醒触发。
+        hookHostLifecycle(module, classLoader, "mqq.app.AppActivity")
+        hookHostLifecycle(module, classLoader, "com.tencent.mobileqq.activity.SplashActivity")
+        installNotifyHooks(module, classLoader)
         Log.i(TAG, "QQ lifecycle hooks installed")
+    }
+
+    /** 通知接管相关 hook（重复调用无副作用）。 */
+    fun installNotifyHooks(module: ModernQQModule, classLoader: ClassLoader) {
+        MiPushHook.install(module, classLoader)
+        StandbyNotifyHook.install(module, classLoader)
+        NativeNotifyHook.install(module, classLoader)
+        PushWarmupHook.install(module, classLoader)
+        MsfWakeHook.install(module, classLoader)
+        ReplyReceiver.install(module, classLoader)
+    }
+
+    /** 宿主 Activity 自己声明的 onStop/onDestroy（不依赖 super 调用）。 */
+    private fun hookHostLifecycle(module: ModernQQModule, classLoader: ClassLoader, className: String) {
+        val clazz = runCatching { Class.forName(className, false, classLoader) }.getOrNull() ?: return
+        val stop = clazz.declaredMethods.firstOrNull { it.name == "onStop" && it.parameterCount == 0 }
+        val destroy = clazz.declaredMethods.firstOrNull { it.name == "onDestroy" && it.parameterCount == 0 }
+        if (stop != null) {
+            runCatching {
+                module.hook(stop).intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? Activity)?.let { MsfWakeHook.onMainActivityStopped(it) }
+                    result
+                }
+            }.onFailure { Log.w(TAG, "hook $className.onStop failed: ${it.message}") }
+        }
+        if (destroy != null) {
+            runCatching {
+                module.hook(destroy).intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? Activity)?.let { MsfWakeHook.onMainActivityDestroyed(it) }
+                    result
+                }
+            }.onFailure { Log.w(TAG, "hook $className.onDestroy failed: ${it.message}") }
+        }
     }
 
     /**
@@ -255,16 +301,18 @@ internal object QqUiHook {
             Activity::class.java.getDeclaredMethod("onNewIntent", android.content.Intent::class.java)
         }.getOrNull() ?: return
         module.hook(method).intercept { chain ->
-            val result = chain.proceed()
             val activity = chain.thisObject as? Activity
             val intent = chain.args.firstOrNull() as? android.content.Intent
             if (activity?.javaClass?.name == MAIN_ACTIVITY) {
+                // 先于 QQ 处理读取：宿主 doOnNewIntent 会 setIntent/清理部分 extra。
                 runCatching { QqBridge.handleNativeImageEditResultIntent(intent) }
                 runCatching {
-                    io.github.haperwu.modernqq.data.source.NavigationRequests.requestFromIntent(intent)
+                    if (!io.github.haperwu.modernqq.data.source.NavigationRequests.requestFromIntent(intent)) {
+                        handlePushIntent(intent)
+                    }
                 }
             }
-            result
+            chain.proceed()
         }
     }
 
@@ -647,7 +695,9 @@ internal object QqUiHook {
             // 冷启动：从通知点进来时 launcher intent 带会话 id（热启动走 hookNewIntent）。
             // 只在宿主自己的生命周期回调里读：读一次就会 removeExtra，重试时不必再碰。
             runCatching {
-                io.github.haperwu.modernqq.data.source.NavigationRequests.requestFromIntent(activity.intent)
+                if (!io.github.haperwu.modernqq.data.source.NavigationRequests.requestFromIntent(activity.intent)) {
+                    handlePushIntent(activity.intent)
+                }
             }
         }
         // 用户主动切到 QQ 原生界面后不要再补挂（UiHost 内部也会挡，这里省一次反射）。
@@ -658,6 +708,40 @@ internal object QqUiHook {
         }
         loginRetryAttempts = 0
         UiHost.ensureHosted(module, activity)
+        // 息屏/后台期间暂缓的刷新和通知在回到前台时补齐。
+        runCatching { QqBridge.onAppForeground() }
+        runCatching { QqBridge.repostActiveNotifications() }
+        runCatching { QqBridge.cleanupNativeChatNotifications() }
+        runCatching { MsfWakeHook.onAppForeground(activity) }
+    }
+
+    /**
+     * MiPush 离线推送点击：Intent 只带 chatType + uin，后台解析成真实 chatId 后
+     * 交给 [NavigationRequests] 打开聊天页。
+     */
+    private fun handlePushIntent(intent: android.content.Intent?) {
+        intent ?: return
+        val nr = io.github.haperwu.modernqq.data.source.NavigationRequests
+        val chatType = intent.getIntExtra(nr.EXTRA_PUSH_CHAT_TYPE, 0)
+        val peerUin = intent.getLongExtra(nr.EXTRA_PUSH_UIN, 0L)
+        if (chatType <= 0 || peerUin <= 0L) return
+        intent.removeExtra(nr.EXTRA_PUSH_CHAT_TYPE)
+        intent.removeExtra(nr.EXTRA_PUSH_UIN)
+        Log.i(TAG, "mipush: resolve chat type=$chatType uin=$peerUin")
+        Thread({
+            val deadline = android.os.SystemClock.uptimeMillis() + 10_000L
+            var chatId = QqBridge.chatIdForPushPeer(chatType, peerUin, allowLoad = true)
+            while (chatId == null && android.os.SystemClock.uptimeMillis() < deadline) {
+                runCatching { Thread.sleep(500L) }
+                chatId = QqBridge.chatIdForPushPeer(chatType, peerUin, allowLoad = false)
+            }
+            if (chatId != null) {
+                Log.i(TAG, "mipush: resolved type=$chatType uin=$peerUin -> $chatId")
+                nr.request(chatId)
+            } else {
+                Log.w(TAG, "mipush: resolve failed type=$chatType uin=$peerUin")
+            }
+        }, "modernqq-push-route").apply { isDaemon = true }.start()
     }
 
     /**

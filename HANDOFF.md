@@ -1,3 +1,187 @@
+### 17:06 发版 v0.9.9（versionCode 25）
+
+- 版本号：`app/build.gradle.kts` → `versionCode = 25` / `versionName = "0.9.9"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=0.9.9` / `versionCode=25`。
+- 包含内容（自 v0.9.8 起 Material3TIM v0.3.0 迁移 P1 全部批次）：
+  - 多选消息逐条转发 / 合并转发；AOSP 风格导航转场；QQ 原生通知点击跳会话修复。
+  - 多图消息 elementId 缓存防串图；会话列表去重 + 群助手置顶本地持久化；群主/管理员身份徽标；图文复合消息 + 待发图片预览条。
+  - 机器人 Markdown 渲染、内联键盘按钮与机器人标识、微信互通小程序卡片跳转修复。
+  - 频道 Cookie；消息发送状态与离线同步（发送失败标记/重试、新消息缺口加载）；通知接管（模块通知、快捷回复/表情/常用语、原生通知去重、MiPush 离线推送、:MSF 待机通知）。
+  - 隐藏桌面图标（独立 App 关于页）+ 隐藏后可从 LSPosed 启动（InfoAlias）；QQ 宿主内「关于/设置」精简。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL；`./gradlew :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 16s**；APK 4,828,073 B，sha256 `9e55cf2bd2d12053dd698a2610379c57b8f8245bd76bb1f150d2cec42315bb83`。
+
+### 17:00 Material3TIM v0.3.0 → ModernQQ 迁移 P1：频道 Cookie + 消息发送状态/离线同步 + 通知接管（未提交）
+
+- 频道 Cookie（`8b13a8e`）：`QqBridge.kt` 在 `sendTextMessage` 前新增 `channelForceFreshAuth`/`channelLastAuthUin`、`currentChannelUin()`、`channelCookieUin()`、`channelCookieBelongsTo()`、`channelCookieWithCurrentUin()`、`channelWebCookie(url)`（`SwiftBrowserCookieMonster.r(url)` + TBS `CookieManager` + `resolveMannounceAuth` 兜底；切号后按当前 uin 重取，只接受当前账号候选；日志 `channelWeb: cookie(...)`）；`QqMessageSource.channelWebCookie` 转发。
+- 消息发送状态/离线同步（`7efb8ec`）：`data/model/Message.kt` 新增 `enum class ChatSendState { SENDING, SENT, FAILED }` 与 `ChatMessage.sendState: ChatSendState? = null`；`QqBridge.mapMsgRecord` 由 `msgRecord.sendStatus` 映射（0=FAILED，1=SENDING，2/3=SENT，其余 null），新增 `requestMessageSync()`（15s 节流 → `msgService.startMsgSync()`）、`loadNewerMessages(chatId, afterSeq, count)`（`getMsgsBySeqAndCount` 5 参 asc=false，2.5s 等）、`resendMessage(chatId, msgId)`（`msgService.resendMsg` 3 参，8s 等）、`invalidateKernelIfHostRestarted()`、`onHostUiAttached()`、`resetSessionState()`；`initKernel` 重置会话状态；`UiHost` install/onActivityResumed 调 `onHostUiAttached()`；`ChatViewModel` 下拉刷新调 `requestMessageSync()`；`AppDataSources.MessageSource` 补 `loadNewerMessages`/`channelWebCookie`/`requestMessageSync`/`resendMessage` 默认方法。
+- 发送失败 UI + 断网缺口（`32d8f66`）：`ChatDetailScreen.kt` 新增 `failedLocalMessageIds`、`retryMessage`、`hasNewerGap`、`newerCursorSeq`、`loadingNewerPage`、`refreshNewerGap()`、`loadNewerPage()`、`onRequestNewerMessages`、`markLocalSendFailed`/`redeliverLocalMessage`；文本/图片/视频/图文复合发送失败时标记本地消息失败；`onRetryFailedMessage` 确认后重发；两套 `ChatDetailMaterial/Miuix` 接 `failedMessageIds`/`onRetryFailedMessage`/`newerGapActive`/`newerGapBoundary`/`onRequestNewerMessages`，失败消息旁红色重试图标（`SendFailedBadge*`）+ 点击重试对话框 + 顶部「有新消息」缺口提示；`strings_chat.xml` 新增 `chat_message_send_failed`、`chat_message_resend_failed`、`chat_retry_send_title/confirm/content/dismiss`、`chat_newer_messages_gap`、`chat_newer_messages_load`。
+- 通知接管（`7560401`/`b3444af`/`229124e`/`af39608` 等）：`QqBridge.kt` 在 object 收尾前插入上游通知块（`NOTIFY_CHANNEL_ID="m3tim_messages"`、`maybePostMessageNotification`、快捷回复/表情/自定义常用语、`cancelNativeChatNotifications`、`notificationPendingIntent`/`splashChatIntent`、图片刷新等）及 helper（`warmUpPushListener`、`shouldSuppressNativeChatNotify`、`shouldHoldNativeChatNotify`、`moduleHandledSince`、`hasActiveModuleNotification`、`cleanupNativeChatNotifications`、`repostActiveNotifications`、`onAppForeground`、`chatIdForPushPeer`、`uidFromUinForPush`、`prepareReplyChat`、`sendQuickFace*` 等）；`requestImageUrlDownload` 支持 `onReady` 回调与 `absoluteImageUrl`；`handleKernelMsgPush` 的 NEW 事件调用 `enqueueMessageNotification`。
+- 新增文件：`data/model/QqFaceEmoji.kt`（146 个系统表情 Unicode 映射）；`xposed/MiPushHook.kt`、`MsfWakeHook.kt`、`NativeNotifyHook.kt`、`PushWarmupHook.kt`、`ReplyReceiver.kt`、`StandbyNotifyHook.kt`（包名 `io.github.haperwu.modernqq.xposed`，`TimUiHook`→`QqUiHook`、`TimBridge`→`QqBridge`）。
+- 接线：`AppUiState.kt` `NavigationRequests` 新增 `EXTRA_PUSH_CHAT_TYPE="m3tim_push_chat_type"`、`EXTRA_PUSH_UIN="m3tim_push_uin"`；`QqUiHook` 新增 `installNotifyHooks`、`hookHostLifecycle`（AppActivity/SplashActivity onStop/onDestroy）、`handlePushIntent`（10s 内轮询解析 chatId → 打开会话），onStop/onDestroy 调 `MsfWakeHook.onMainActivityStopped/Destroyed`，onActivityEvent 调 `QqBridge.onAppForeground/repostActiveNotifications/cleanupNativeChatNotifications` 与 `MsfWakeHook.onAppForeground`；`ModernQQModule.onPackageReady` 非主进程（`:MSF`）也安装通知 hook。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 34s（APK 4,828,077 B，sha256 `951d50b71817467cd491c8f0bbbe87a9f9b56dbdf34f39249b721447b94bd246`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：`./tools/install_and_enable.sh 7d047e79` → `pm install -r` Success、`lspd_enable.py` enabled=1 / scope=com.tencent.mobileqq / wal checkpoint ok；脚本末尾 rm wal/shm 报 Permission denied 中止，手动 reboot；验证 `modules_config.db` modules/state/scope 正常。解锁冷启 QQ：`push: onRecvMsg chat=tim_103_… n=1` → `notify: channel created id=m3tim_messages` → `notify: post chat=tim_103_… title=腾讯新闻 body=对方: [卡片] channel=m3tim_messages`；截图 heads-up 通知与会话列表正常；`FATAL EXCEPTION` 0（设备 log 中唯一一条来自 `com.android.launcher` 的 Oplus 模糊异常，与本模块无关）。
+- 待用户点按验收：断网发送文本/图片失败后显示失败标记、点击可重试并更新状态；下拉刷新/重连后离线消息补齐，顶部有新消息缺口时可加载；收到消息弹出模块通知（含标题、正文、头像/图片、快捷回复/表情、常用语），点击/滑动回复跳转对应会话；QQ 退后台且开了通知权限时应替代原生通知不重复；MiPush 离线推送点击（带 chatType/uin）可打开对应会话；杀主进程后待机通知由 `:MSF` 发布；MiuiX/Material 两套风格正常；独立 App 示例页不崩。
+
+### 15:53 QQ 宿主内「关于 / 设置」精简（未提交）
+
+- `AboutScreen.kt` 把已有的 `standalone = AppDataSources.chatSource == null` 传给 `AboutMaterial` / `AboutMiuix` 的 `showStandaloneEntries`；两套 UI 的「示例页面 / 界面风格 / 隐藏桌面图标」整组改为仅独立 App 主界面显示，QQ 宿主内「QQ → 我的 → 关于」只保留头部、简介、GitHub、开源许可。
+- 两套设置页（`SettingsMaterial.kt` / `SettingsMiuix.kt`）删除「关于」条目；`SettingsScreen.kt` 去掉 `onOpenAbout`，`SettingsUiState.kt` 的 `SettingsScreenActions` 删除 `onOpenAbout` 字段。
+- 构建：compileDebugKotlin（首轮报 `SettingsScreen.kt:23:40 Unresolved reference 'Route'`，恢复 `Route` import 后通过）→ BUILD SUCCESSFUL；`assembleRelease` → BUILD SUCCESSFUL in 1m 4s（APK 4,764,693 B，sha256 `1a7c3d01aa3c2f40b6de7410849ffe4c11b076b40e33916a1a0da983d6dd71b6`）；版本未 bump。
+- 装机 `7d047e79`：push + `pm install -r` Success；新路径 `/data/app/~~fAHqIqVzbPxTh250-L3AXQ==/io.github.haperwu.modernqq-xrU_DnjmTy8pwAzNy5kh9A==/base.apk`；`lspd_enable.py` 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁冷启 QQ：`ModernQQ: onPackageReady entry pkg=com.tencent.mobileqq first=true`，FATAL 0。
+- 独立 App（`am start -n io.github.haperwu.modernqq/.ui.LauncherAlias`）截图确认「关于」页仍有 示例页面 / 界面风格 / 隐藏桌面图标；QQ 宿主内是否隐藏待用户点按验收。
+
+### 15:46 修复：隐藏桌面图标后无法从 LSPosed 启动（未提交）
+
+- 根因：LSPosed 管理器（`org.lsposed.manager`）通过 `PackageManager.getLaunchIntentForPackage(pkg)` 启动模块；隐藏桌面图标会禁用 `LauncherAlias`，包内不再有启用的 `MAIN + CATEGORY_LAUNCHER`、`CATEGORY_INFO` 组件 → 返回 null，管理器无法启动模块。
+- 修复：`AndroidManifest.xml` 新增常开 `<activity-alias android:name=".ui.InfoAlias" android:targetActivity=".ui.MainActivity" android:enabled="true" android:exported="true">`，只带 `MAIN + CATEGORY_INFO` 过滤器。AOSP `getLaunchIntentForPackage()` 在找不到 `CATEGORY_LAUNCHER` 时会优先解析 `CATEGORY_INFO`；`CATEGORY_INFO` 不会出现在桌面应用列表里。`LauncherAlias` 仍只由 `LauncherIconController` 控制显隐。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 23s（APK 4,765,441 B，sha256 `7acf28ffb85b08b0850574270298b3a8a04c8c31edc185716f620ef3fefb0eb1`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push + `pm install -r` Success；新路径 `/data/app/~~zXD3hvefroXzvORJjKMEgQ==/io.github.haperwu.modernqq-DhE6ROsXgbOnbBVYn6vv5g==/base.apk`；`lspd_enable.py` 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot。
+- 真机解析验证（root `pm disable LauncherAlias` 模拟隐藏图标）：
+  - `cmd package resolve-activity -a MAIN -c LAUNCHER io.github.haperwu.modernqq` → `No activity found`；`query-activities` 同样为空（桌面上图标消失）。
+  - `cmd package resolve-activity -a MAIN -c INFO io.github.haperwu.modernqq` → `io.github.haperwu.modernqq/.ui.InfoAlias`（隐藏状态下仍可被 `getLaunchIntentForPackage` 解析）。
+  - `pm enable LauncherAlias` 恢复后 `LAUNCHER` 解析回到 `.ui.LauncherAlias`。
+  - 解锁冷启 QQ：`ModernQQ: onPackageReady entry pkg=com.tencent.mobileqq first=true`，截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：独立 App「关于」页打开「隐藏桌面图标」→ 桌面图标消失 → 从 LSPosed 管理器模块入口点击启动应能打开 ModernQQ 主界面（InfoAlias → MainActivity）；从 QQ 内「关于」页重新开启图标后桌面图标恢复。
+
+### 15:35 隐藏桌面图标功能（独立 App 主界面 / 关于页，未提交）
+
+- 入口拆分：`AndroidManifest.xml` 中 `MainActivity` 去掉 MAIN/LAUNCHER 过滤器并改为 `exported=false`，新增 `<activity-alias android:name=".ui.LauncherAlias" android:targetActivity=".ui.MainActivity" android:exported="true" android:enabled="true" android:icon="@mipmap/ic_launcher" android:label="@string/app_name">` 承载桌面入口（仅桌面图标受影响，内部显式跳转和注入形态不变）。
+- 新增 `sync/LauncherIconController.kt`：`KEY_HIDE_DESKTOP_ICON="hide_desktop_icon"`（`settings` 偏好，默认 false）；`apply(context)` 读开关并 `setComponentEnabledSetting(ComponentName(BuildConfig.APPLICATION_ID, "io.github.haperwu.modernqq.ui.LauncherAlias"), ENABLED/DISABLED, DONT_KILL_APP)`，内部 `runCatching`，日志 `launcherIcon: visible=…` / `launcherIcon: failed …`。
+- 设置链路：`SettingsRepository.hideDesktopIcon` + `SettingsRepositoryImpl`（键 `hide_desktop_icon`，加入 `UI_SETTINGS_KEYS`）；`SettingsUiState.hideDesktopIcon`；`SettingsViewModel.setHideDesktopIcon(enabled)` 写仓库并更新状态，仅当 `AppEnvironment.context.packageName == BuildConfig.APPLICATION_ID`（独立 App 进程）时直接调 `LauncherIconController.apply`；宿主 QQ 进程里写入经 `HostSettingsPrefs` 的显式组件广播（`SettingsSyncReceiver`）落到模块 App 进程，由接收器在 `commit` 成功后调 `LauncherIconController.apply(context)`。
+- 进程启动对齐：`ModernQQApplication.onCreate` 在 `AppEnvironment.init` 后调 `LauncherIconController.apply(this)`。
+- UI（两套同步）：`AboutScreen.kt` 把 `uiState.hideDesktopIcon` 与 `viewModel::setHideDesktopIcon` 传给 `AboutMaterial` / `AboutMiuix`（参数 `hideDesktopIcon: Boolean = false, onSetHideDesktopIcon: (Boolean) -> Unit = {}`）；AboutMaterial 的 entries `SegmentedColumn` 新增 `SegmentedSwitchItem(title=stringResource(R.string.about_hide_desktop_icon), summary=…, checked, onCheckedChange)`；AboutMiuix 的 `aboutEntries` 分组新增 `CardItem("hideDesktopIcon") { SwitchPreference(title, summary, checked, onCheckedChange) }`。字符串 `strings.xml` 新增 `about_hide_desktop_icon`=隐藏桌面图标、`about_hide_desktop_icon_summary`=隐藏后仍可从 QQ 内的 ModernQQ「关于」页重新显示。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 2s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 8s（APK 4,765,373 B，sha256 `e5ad58149f7b00c49f8c4f80e33e8a962a9643a9f0209dad105cf5c7f49075b0`）；版本未 bump（0.9.8/24）。
+- 待用户点按验收：独立 App「关于」页（同时是独立 App 主界面）出现「隐藏桌面图标」开关 → 打开后桌面图标消失（约 1~2 秒）；重开 QQ → 我的 → 关于 里的同名开关仍为开，关闭后桌面图标恢复；MiuiX / Material 两套风格一致；独立 App 示例页不崩。
+
+### 15:07 Material3TIM v0.3.0 → ModernQQ 迁移 P1：机器人内联键盘 + 识别标记（`e8acd3b..61b8a9e`，未提交）
+
+- 数据模型：`data/model/Message.kt` 新增 `RobotButtonItem(label, buttonId, callbackData, enter, isReply, botAppid, msgSeq, chatType, peerUid, anchor)`；`ChatMessage` 新增 `isRobot: Boolean = false`、`robotButtons: List<List<RobotButtonItem>> = emptyList()`（紧跟 `markdown`）；`data/model/Chat.kt` 的 `ChatItem` 新增 `isRobot: Boolean = false`。
+- 数据契约：`data/source/AppDataSources.kt` 的 `MessageSource` 新增 `clickRobotButton(chatId, button): Boolean = false`。
+- 桥接 `xposed/QqBridge.kt`：`ELEMENT_TYPE_INLINE_KEYBOARD = 17`；`ElementInfo.robotButtons`；`describeElementsWithParts` 解析 `getInlineKeyboardElement` → `getBotAppid` / `getRows` → `row.getButtons` → `label/id/data/enter/isReply/anchor`（空 label、空 row 丢弃；日志 `robotKeyboard: msg=… rows=… anchors=… labels=…` / `robotKeyboard: parse failed …`）；`ChatMessage` 映射 `isRobot = !isMe && isRobotUin(senderUin)`、`robotButtons` 填 `msgSeq=recordSeq`、`chatType=meta?.chatType ?: 0`、`peerUid=meta?.peerUid.orEmpty()`；`mapRecentContact` 判定 `isRobot = !isGroup && !isTroopAssistant && dataLineKind == 0 && isRobotUin(peerUin)`；新增 `clickRobotButton`（8 参 `InlineKeyboardClickInfo("", peerUid, botAppid, msgSeq, buttonId, callbackData, 0, chatType)` + `IClickInlineKeyboardButtonCallback` 动态代理 + `msgService.clickInlineKeyboardButton(info, callback)`，`mainHandler.post`，`CountDownLatch.await(5s)`，`code==0` 判成功，日志 `robotKeyboard: clicked label=… result=…` / `click cb method=… code=…` / `click failed …`）与 `isRobotUin`（`QRoute.api(com.tencent.qqnt.robot.api.IRobotServiceApi)` 反射 `isRobotUin(String)`，`robotUinCache` 只缓存非 null 结果）；`QqMessageSource` 转发 `clickRobotButton`。
+- 两套 UI（`ChatDetailMaterial.kt` / `ChatDetailMiuix.kt` 同步）：`TextBubble*` 的 Markdown 分支改为 `Column { MarkdownText(...); RobotInlineKeyboard* }`；Material 用 `ExpressiveToggleButton` + `ButtonGroupDefaults.connectedLeading/Middle/TrailingButtonShapes()` + `expressiveToggleButtonColors(secondaryContainer/onSecondaryContainer)`，行内多按钮等分、`row.size==1 || any(anchor!=0)` 时整行；Miuix 用 `RoundedCornerShape(12.dp)` + `primary.copy(alpha=0.10f)` 底 + 13sp primary 文本；点击走 `robotButtonBusy` + `AppDataSources.messageSource?.clickRobotButton`（IO 线程）并 `Toast`「操作失败，请稍后重试」。机器人图标 `Icons.Rounded.SmartToy`（需 `import androidx.compose.material.icons.rounded.SmartToy`）：会话列表名称后 15dp（`ChatMaterial.kt` / `ChatMiuix.kt`，Material `Icon`；Miuix `Image(rememberVectorPainter)` + `ColorFilter.tint(titleColor)`）、聊天顶栏 19dp、发送者昵称后 14dp。
+- 字符串：`res/values/strings_chat.xml` 新增 `robot_badge`=机器人、`robot_button_failed`=操作失败，请稍后重试。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 35s（首次失败两处：`clickRobotButton` 误插到 `QqBridge` object 外导致 `TAG`/`hostClassLoader` unresolved，已移回 object 内；`Icons.Rounded.SmartToy` unresolved，补 `SmartToy` 扩展属性 import；另补 `ChatMiuix.kt` 的 `width` import）；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 2m 16s（APK 4,758,929 B，sha256 `4a33774aa3fcbf5a1cb1ef7e888b75464315077c7082f9346ef7d8be214eddde`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~CjPiJrQt7ysVt7LuJYLXuw==/io.github.haperwu.modernqq-dLoYuXAS4Kzq6ntcuEQy3A==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot（boot_completed=1）；待解锁冷启验证。
+- 待用户点按验收：在机器人会话（私信 bot）里收到带按钮的消息 → 气泡下方出现按钮排（多按钮一行等分、单按钮/大按钮整行）；点按钮后服务端回执成功（无 Toast），失败弹「操作失败，请稍后重试」；首页会话列表、聊天顶栏、机器人消息昵称旁出现机器人图标；Material 与 MiuiX 两套风格一致；独立 App 示例页不崩。
+
+### 14:40 Material3TIM v0.3.0 → ModernQQ 迁移 P1：互通卡片跳转修复（`d27e32f` 子项，未提交）
+
+- `ui/util/ExternalLink.kt`：新增 `openInQq(context, url): Boolean`（`mqqapi://forward/url?url=<Uri.encode(url)>&src=<packageName>`，`setPackage("com.tencent.mobileqq")` + CATEGORY_BROWSABLE + NEW_TASK，`UiHost.expectExternalLaunch()`，日志 `opened in QQ:` / `open in QQ failed:`）；`open(context, url, forceExternal: Boolean = false)`，`forceExternal=true` 时 `isQqLink=false` 跳过 QQBrowserActivity 走 Custom Tab / 系统浏览器。
+- `ui/screen/chat/ChatDetailScreen.kt`：`openArkCard(context, url, forceExternal: Boolean = false)` 并传 `ExternalLink.open(context, url, forceExternal)`。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：ARK 卡片点击分支在群公告之后新增 `jumpUrl.isNotBlank() && message.arkApp == "com.tencent.miniapp.lua" && ExternalLink.openInQq(context, jumpUrl)` → 交给完整版 QQ 打开；否则 `openArkCard(..., forceExternal = message.arkApp == "com.tencent.miniapp.lua")`。两文件新增 import `io.github.haperwu.modernqq.ui.util.ExternalLink`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 13s（APK 4,750,633 B，sha256 `67ec222f0e4ba3d51b373d4e56d1d2c247a76b4b2c59ad69e9ffc07a92a4e39a`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~svCp2eRpKESpLini-5gB4Q==/io.github.haperwu.modernqq-uv34SaVMdc3gpR1m732vaA==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → am start SplashActivity；截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：聊天里点一个微信互通小程序卡片（`com.tencent.miniapp.lua`）→ 应交给本机完整版 QQ 打开（未登录 QQ 进登录页属预期）；QQ 不可用时应退回外部浏览器；普通第三方 ARK 卡片、群公告 ARK 行为不变。
+
+### 14:35 Material3TIM v0.3.0 → ModernQQ 迁移 P1：机器人 Markdown 渲染（`d27e32f` 子项，未提交）
+
+- 新增 `ui/component/markdown/MarkdownText.kt`（自上游 origin/main 404215d 657 行版本适配：package/import/`R.string.chat_info_copied`/TAG=`ModernQQ`/缓存目录 `cacheDir/modernqq_md_img/<md5>.img`；含 `MarkdownColors` 无 buttonBackground、`MarkdownText`、`LocalMarkdownInlineCmd`、`inlineCmdSender`、`parseBlocks/parseInline/parseInlineCmd`、`MarkdownImage`（`localPathNow` 点击时现算）、`CodeBlockView`）。
+- `data/model/Message.kt`：`ChatMessage` 新增 `val markdown: String = ""`（位于 `parts` 后）。
+- `ui/screen/chat/ChatComposerState.kt`：新增 `pendingImeWake`、`setInlineCommand(botAt, command)`（群聊前置 `@bot`、重建 atTargets、置 pendingImeWake）、`consumePendingImeWake()`。
+- `xposed/QqBridge.kt`：`ElementInfo` 新增 `val markdown = ""`；`describeElements` 的 `ELEMENT_TYPE_MARKDOWN` 分支改为剥协议头（`Regex("^\\s*\\[\\]\\([^)]*\\)\\s*\\n?")`）→ `headerless.take(8000)` 存 markdown、去标记纯文本 `plain.take(2000)` 作 content；`describeElementsWithParts` 新增 `markdownRaw` 与 `ELEMENT_TYPE_MARKDOWN` 分支（原文累积 + 纯文本进 textBuffer），单 TEXT part 带 `markdown=markdownRaw`、单 IMAGE part 带 `elementId=part.elementId`、primary 带 `markdown=markdownRaw`；`ChatMessage(markdown = described.markdown)`；`resolvePicPart` 的 `sourcePath` 兜底收紧为 `takeIf { pathUsable(it) }`；新增 `requestPicThumb(chatId, msgId, elementId)`（`getRichMediaElement` + `buildRichMediaElementGetReq(downloadType=2, thumbSize=0, downSourceType=1, triggerType=1)`，key `pic:$msgId:$elementId` 去重，日志 `requested pic thumb:`/`request pic thumb failed:`）；消息映射在 VOICE 触发后新增 `IMAGE && !pathUsable(imagePath)` → `requestPicThumb` 触发。
+- `ui/screen/chat/ChatDetailScreen.kt`：`key(chat.id)` 块内新增 `onInlineCmd`（群聊 `chat.isGroup && senderUid` 时构造 `AtTarget("@昵称"/"@uin"/"@机器人", uid)`；`composer.setInlineCommand(botAt, command)`；`autoSend` 时 `onSend(composer.text)` + `composer.clearText()`），`CompositionLocalProvider` 增加 `LocalMarkdownInlineCmd provides onInlineCmd`。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：import `asImageBitmap`/`MarkdownColors`/`MarkdownText`/`inlineCmdSender`；`TextBubble*` 在 `message.markdown.isNotBlank()` 时渲染 `MarkdownText`（主题色：Material `surfaceContainerHighest`、Miuix `surface`；link 自己=content 否则 primary；onButton 无底色可点文字；`onInlineCommand = inlineCmdSender(message)`；`onImage` 用 `asImageBitmap` + 宽度标记/实际比例 + `clickable` 跳 `Route.ChatImage(imagePath=localPath, chatId, msgId, elementId=0L)`，占位灰框；其余分支保持原 `linkifyContent` 文本）；`ChatInputBar*` 新增 `LaunchedEffect(composer.pendingImeWake)`：`consumePendingImeWake()` → `requestFocus()` → `delay(350)` → 键盘不可见则 `imeController.requestShow("inlineCmd")`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 29s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 30s（APK 4,751,017 B，sha256 `9cc342b2be7473e3f3a9924da32f3363f59f44523f3a9f0ce3973309a571d47d`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~xoD2wsXVTGQnB9V87c4wyA==/io.github.haperwu.modernqq-aR3d6m7DXQJWkHFk0kGi-g==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → am start SplashActivity；截图会话列表正常，`ModernQQ: push: onRecvMsg` 等日志正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：给机器人发消息/在机器人对话里看 Markdown 气泡（标题/列表/引用/代码块/行内链接/图片）；点击代码块复制；点击 Markdown 图片进图片预览；点击内联命令文字：输入框填入命令（群聊自动 `@机器人`）并拉起键盘；`enter` 命令直接发送。
+- 未迁（`d27e32f` 其余子项，留下一轮）：互通卡片 `ExternalLink.openInQq/forceExternal` 与 `arkApp == "com.tencent.miniapp.lua"` 处理；内联键盘（`e8acd3b` 等，type 17 `robotButtons`/`clickInlineKeyboardButton`）。
+
+### 14:20 Material3TIM v0.3.0 → ModernQQ 迁移 P1：图文复合消息 + 待发送图片预览条（`8b13a8e` 子项，未提交）
+
+- 与 VHAqq 选图确认层（`PickedImagesEditDialog` + 相册确认 + QQ 原生图片编辑器）合并：相册/拍照选图后仍走确认/编辑，确认后不再立即发送，而是进入输入框下方预览条，可继续输入文字一起发送；编辑器不可用（独立 App）时直接进入预览条。
+- `data/model/Message.kt`：新增 `PendingImage(path, width, height)`。
+- `ui/screen/chat/ChatComposerState.kt`：新增 `pendingImages` 状态与 `addPendingImages`/`removePendingImage`/`clearPendingImages`；saver 序列化到 `path\u0002w\u0002h`（`\u0001` 分隔）作为第 5 项，恢复时解析。
+- `ui/screen/chat/ChatPendingImageStrip.kt`（新增）：输入框下方 64.dp 正方形横向滚动预览条，右上角圆形关闭按钮，两套 UI 共享。
+- `data/source/AppDataSources.kt`：`MessageSource` 新增默认方法 `sendImagesWithText(chatId, text, images, replyToMsgId=0, replySenderUid="", replySourceText="") = false`（位于 `sendImage` 前）。
+- `xposed/QqBridge.kt`：新增 `sendImagesWithText(...)`（`createReplyElementForSend` + `newPlainTextElement` + `qrouteMsgUtilApi().createPicElement(path,false,0)` 循环 + `sendElements`；跳过缺失文件；无图片时退化为文本；日志 `sendImagesWithText: … ok=` / `sendImagesWithText failed:`）；`QqMessageSource` 增加 override。
+- `ChatDetailScreen.kt`：`composer` 提前到选图代码之前；`copyAndSendPickedImage` → `copyAndStagePickedImage`（复制/解码后 `addPendingImages` + `closePanels`）；相册 picker 的编辑器分支与 `canEdit=false` 分支、`onSendPickedImages`、编辑器结果（drafts 为空时）全部改为入队；`onSend` 增加 `send@` 复合分支（待发图片非空：构建 parts / 单图无文字走旧单图字段、乐观 `ChatMessage(type=IMAGE)`、`sendImagesWithText`、清空 pending/at/text；成功 reload+`adoptLocalMedia`，失败移除乐观消息并 Toast）；`isOptimisticEcho` 增加双方含 IMAGE part 匹配。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：输入栏下方插入 `ChatPendingImageStrip`；`submit` 改为 `text.isNotEmpty() || composer.pendingImages.isNotEmpty()`；加号按钮显示条件改为 `(text.isEmpty() && pendingImages.isEmpty()) || voiceMode`。
+- `strings.xml`：`chat_image_edit_dialog_summary` 改为「…确定后进入输入框下方，可继续输入文字一起发送」；`chat_image_edit_dialog_send`「发送（%d）」→「确定（%d）」；`ChatPickedImagesDialog` 注释更新。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 27s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 26s（APK 4,735,209 B，sha256 `aa57c1cac6eef20450d7ea97ae229b7294d264f491ce206f2b6547664e4c7365`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~6f9GsOk5ROcx_Gp_MNPK-A==/io.github.haperwu.modernqq-6NjYXUW7VlTWep2xDl4hVQ==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → am start SplashActivity；截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：相册选 1~9 张图 → 确认层（可编辑）→ 点「确定」后输入框下方出现方形预览条（可左滑、点 × 移除）；不输文字点发送 → 只发图片；输入文字点发送 → 对方收到文字+多图同一条复合消息；拍照后同样进入预览条；发送后乐观气泡（单图/多图+文字）出现且回显不重复；独立 App 示例页选图不崩。
+
+### 14:05 Material3TIM v0.3.0 → ModernQQ 迁移 P1：群主/管理员身份徽标（`8b13a8e` 子项，未提交）
+
+- `data/model/Message.kt`：`GroupMemberRole` 枚举后新增 `List<ChatMember>.toGroupRoleMap()`（uid / uin / name:xxx 三 key；name 仅兜底）与 `ChatMessage.groupRoleOf(roles)`（senderUid → senderUin → name:senderName）。
+- `data/source/AppDataSources.kt`：`ChatSource` 新增 `loadGroupMemberRoles(chatId): Map<String, GroupMemberRole>? = null`。
+- `xposed/QqBridge.kt`：`ensureGroupMembersForManage` 前新增 `fun loadGroupMemberRoles(chatId)`（`ensureGroupMembersForManage` → `members.toGroupRoleMap()`，空返回 null，失败 log `groupRoles($chatId) failed`）；`QqChatSource` 增加 override；import `toGroupRoleMap`。
+- `ui/screen/chat/ChatDetailScreen.kt`：新增 `memberRoles` 状态（`remember(chat.id)`）；`canRecallOthers` 的 LaunchedEffect 中追加 `AppDataSources.chatSource?.loadGroupMemberRoles(chat.id)`；`LiveEvents` MEMBERS 刷新段追加 `memberRoles = refreshed.toGroupRoleMap()`；两处 UI 调用传 `memberRoles = memberRoles`。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：`ChatDetail*`、`ChatMessageItem*`、`MessageRow*` 增加 `memberRoles` / `senderRole` 参数；items 处 `senderRole = item.message.groupRoleOf(memberRoles)`；发送者昵称块包进 `Row(verticalAlignment = Alignment.CenterVertically)`，`group.isGroupStart && (senderRole == OWNER || ADMIN)` 时在昵称前渲染 `SenderRoleBadgeMaterial`（:3287）/ `SenderRoleBadgeMiuix`（:3364）。
+- `res/values/strings_chat.xml`：新增 `chat_pending_image_remove`=移除图片、`chat_role_owner`=群主、`chat_role_admin`=管理员。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 27s（仅既有 warning）；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 23s（APK 4,735,137 B，sha256 `d6b291271cc6e0cb155cb731822f529dc0a7fbe996c2e0f9fffeb71348a7a76c`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~KUx0ny8oe4djFcViY-nl6Q==/io.github.haperwu.modernqq-jM77ElS5wcCYMid0uyJ4VA==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → am start SplashActivity；截图会话列表正常，`dumpsys package` versionName=0.9.8，`FATAL EXCEPTION` 0。
+- 待用户点按验收：群聊里群主/管理员的每条分组首条消息昵称前出现「群主/管理员」小徽标（成员/普通消息不显示，私聊不显示）；两套 UI 风格样式一致；新成员被设为管理员后（LiveEvents MEMBERS）徽标自动刷新。
+
+### 13:52 Material3TIM v0.3.0 → ModernQQ 迁移 P1：会话列表去重 + 群助手置顶本地化（`8b13a8e` 子项，未提交）
+
+- `xposed/QqBridge.kt`：
+  - `loadRecentChats` 映射后按 `chat.id` 去重（`LinkedHashMap`，重复时优先保留 `isPinned` 的一条），避免群助手 chatType=7 与 peerUin=9994 等重复导致 LazyColumn key 冲突。
+  - 群助手置顶改本地持久化：`assistantPinnedLocalCache` + `assistantPinPrefs`（prefs `"modernqq_host"`，key `"modernqq_troop_assistant_pinned"`，默认 false）+ `assistantPinnedLocal()/setAssistantPinnedLocal()`；`mapRecentContact` 的 `isPinned` 对 `isTroopAssistant` 走本地值，其余保持 `topFlag != 0 || topTime > 0L`。
+  - `setChatPinned`：`tim_troop_assistant` 直接写本地并 `refreshChatsSoon()` 返回 true（内核 topFlag 恒 1，无法真实置顶）；其余会话按 chatType 分流：`1/2/8/30/103/118` 走 `RecentContactService.setContactListTop(ContactTopData)`（仅 chatType==2 用 groupCode），其他走 `MsgService.setContactLocalTop(Contact, bool)`；失败且走 topData 时才回退 localTop。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 7s（APK 4,730,801 B，sha256 `8c1c574048fdba957fdff2ac0958f200034c27b2cd3ab326a278b27f5fece086`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~ytB0rg2mX5ep8Ywk0GOgxg==/io.github.haperwu.modernqq-in4P8bDx5S3jo0U-r7xgAQ==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → 冷启 QQ；截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：会话列表无重复会话、LazyColumn 滚动不报 key 冲突；群助手条目默认不置顶，长按置顶/取消置顶后列表刷新仍保持；其他会话置顶/取消置顶正常；群助手仍始终免打扰。
+
+### 13:43 Material3TIM v0.3.0 → ModernQQ 迁移 P1：大图/多图消息修复（`8b13a8e` 子项，未提交）
+
+- 根因（上游 `8b13a8e`）：`downloadedImageThumbs/downloadedImageOrig` 只按 `msgId` 缓存，同一 msgId 下多个 PicElement（多图消息）会互相覆盖；`resolvePicPart` 回退 msgId 维度路径时也会串图。
+- `xposed/QqBridge.kt`：
+  - 新增 `downloadedImageThumbsByElement`、`downloadedImageOrigByElement`（ConcurrentHashMap<Long,String>），richmedia 完成回调 `downType==2` 同时写 thumbsByElement、`downType==1` 同时写 origByElement、else 分支 `origByElement.putIfAbsent`。
+  - 新增 `private fun downloadedOriginFor(msgId, elementId)`：elementId!=0 时优先读 origByElement，再回退 orig[msgId]；`loadChatImageOriginal` 起始缓存查询与轮询循环均改用该方法（`:3425`/`:3476`）。
+  - `resolvePicPart(element, msgId, allowMsgIdFallback: Boolean = true)`：`downloadedOrigin` 改为 `origByElement → originImageCacheFile → （allow 时）orig[msgId]`；`path` 链增加 `thumbsByElement`、`origByElement`，且 `thumbs[msgId]/downloadedImagePath(msgId)` 回退仅在 `allowMsgIdFallback` 时生效。
+  - 调用处先统计 `picElementCount = elements.count { 类型 == ELEMENT_TYPE_PIC }`，`describeElementsWithParts` 传 `allowMsgIdFallback = picElementCount <= 1`；`describeElements` 的 `ELEMENT_TYPE_PIC` 分支同理按元素内图片数判断。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 5s（APK 4,729,957 B，sha256 `c7fdbc816082d4f14c4754c3a279243410116bf2aa99234619c5bd2d42b83cf7`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~6rP3sJQHDzcwGddKF8oPJA==/io.github.haperwu.modernqq-hMXMCUKNuLeVE4TicsZhPg==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → 冷启 QQ；截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：打开含多张图片的消息（群聊/长图多图）→ 每张应显示各自正确的图，不再串图/一直占位；点开大图时各张应加载自己的原图；单图消息行为不变；两套 UI 会话列表正常。
+- `8b13a8e` 剩余未迁子项：图文复合（`sendImagesWithText` + `PendingImage` 待发预览条，与现有 VHAqq 选图确认层流程冲突需合并）、聊天列表按 id 去重、群助手置顶本地持久化、身份徽标（`GroupMemberRole`、`toGroupRoleMap`/`groupRoleOf`）、频道 Cookie（依赖 P2 频道页）。
+
+### 13:30 Material3TIM v0.3.0 → ModernQQ 迁移 P1：AOSP 风格导航转场（`5a25a3d`，未提交）
+
+- 新增 `ui/navigation3/CrossActivityTransition.kt`（从 Material3TIM `5a25a3d` 原样导入，包名改为 `io.github.haperwu.modernqq.ui.navigation3`）：经典 push/pop 滑动 + 83ms alpha 轨道（`ClassicActivityOpen`/`ClassicActivityClose`）、预测性返回跟手缩放卡片 + fling bounce + scrim + 取消回弹（`CrossActivityPredictive`）、`CrossActivityTransition = navDirectionalTransition(...)`。
+- 设置链路：`SettingsRepository.navTransitionStyle`（0=Miuix 默认，1=AOSP）、`SettingsRepositoryImpl` 持久化 `nav_transition_style` 并加入 `UI_SETTINGS_KEYS`、`SettingsUiState.navTransitionStyle`、`SettingsViewModel.setNavTransitionStyle`、`MainActivityUiState/ViewModel` 映射、`ColorPaletteUiState` 新增 `onSetNavTransitionStyle`、`ColorPaletteScreen` 传 `viewModel::setNavTransitionStyle`。
+- 两套 UI：`ColorPaletteScreenMaterial.kt` 在滑动手势分组新增 `SegmentedDropdownItem`（`Icons.Rounded.Animation`，MiuiX/AOSP）；`ColorPaletteScreenMiuix.kt` 新增 `MiuixLayoutSettingRow.NavTransitionStyle`（在显示底栏之前）及 `ColorPaletteDropdownPreference` 分支；`strings.xml` 新增 4 条文案（`settings_nav_transition_style` / `_summary` / `_miuix` / `_aosp`）。
+- `ModernQQRoot.kt`：`NavDisplay` 增加 `transition = if (uiState.navTransitionStyle == 1) CrossActivityTransition else NavTransitions.MiuixDefault`。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 6s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 1s（APK 4,729,477 B，sha256 `96db12ff78f9e1b586a3bc1ee3bade47ac69ca58e6b1803beb0a7937843c6eb1`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：`pm install -r` Success；新路径 `/data/app/~~AionrkHhkrY7-geCB-H4Kg==/io.github.haperwu.modernqq-t3cKHqqmCg1TO_05-q_Rjg==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → 冷启 QQ；`ModernQQ: onPackageReady entry pkg=com.tencent.mobileqq first=true`，截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：设置 → 主题设置 → 布局/手势分组出现「导航转场」下拉（MiuiX/AOSP）；切到 AOSP 后进入/返回会话、打开/关闭图片页走经典滑动；侧滑手势跟手缩放卡片、松手后 bounce 与回弹；切回 MiuiX 恢复默认转场。
+
+### 13:20 修复：点击 QQ 原生通知不跳转到发送人界面（未提交）
+
+- 根因：QQ 原生通知点击 Intent（`com.tencent.qqnt.notification.struct.BaseUinTypeProcessor.j`）带的是 `key_peerId`（= `RecentContactInfo.peerUid`）、`key_chat_type`（= `RecentContactInfo.chatType`）、`key_peerUin`、`key_chat_name`，没有本模块自定义的 `m3tim_chat_id`；`NavigationRequests.requestFromIntent` 只认 `m3tim_chat_id`，所以热启动（`onNewIntent`）和冷启动（`onResume` 读 `activity.intent`）都不会发起跳转。
+- `data/source/AppUiState.kt` `NavigationRequests`：新增 `EXTRA_QQ_PEER_ID = "key_peerId"`、`EXTRA_QQ_CHAT_TYPE = "key_chat_type"`；新增 `readChatId(intent)`：优先 `m3tim_chat_id`，否则 `key_peerId` + `key_chat_type>0` 拼 `"tim_${chatType}_$peerId"`（与 `buildChatId` 的 `tim_<chatType>_<peerUid>` 规则一致）；`requestFromIntent` 增加同一 Intent 对象去重 + 1.5s 内同 chatId 去重，成功时打 `nav: request chat=$id`。
+- `xposed/QqUiHook.kt` `hookNewIntent`：改为先于 `chain.proceed()` 读取 Intent 并发起跳转（宿主 `doOnNewIntent` 会 `setIntent` / 清理部分 extra），再 `chain.proceed()`。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 2s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 5s（APK 4,724,197 B，sha256 `a742d0bdbcbaa729b1cd90b3ea020fe51dd43677ab2b62f3c3bbcaa4e42cc3ab`）；版本未 bump（0.9.8/24）。
+- 装机 `7d047e79`：push → `pm install -r` Success；新路径 `/data/app/~~6enkZqDty7TRs2igrd8m9g==/io.github.haperwu.modernqq-0EjJuQ_P4BqCf2iGB4gk1A==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + 删 wal/shm → reboot → 解锁 → 冷启 QQ；`ModernQQ: onPackageReady entry pkg=com.tencent.mobileqq first=true`，截图会话列表正常，`FATAL EXCEPTION` 0。
+- 待用户点按验收：QQ 退到后台 → 收到消息出现 QQ 通知 → 点通知 → 应进入 ModernQQ 的该会话页；冷启动（杀进程后点通知）同样；logcat 关键字 `ModernQQ: nav: request chat=tim_…`。
+
+### 12:53 Material3TIM v0.3.0 → ModernQQ 迁移 P1：多选消息逐条转发 / 合并转发（`01e9bd0` + `multiForwardMessages`，未提交）
+
+- 来源：Material3TIM `origin/main`（v0.3.0 `404215d`）`01e9bd0 feat: 多选消息支持逐条转发与合并转发`，及 `TimBridge.kt` 的 `multiForwardMessages`（`:5569-5663`）。
+- `xposed/QqBridge.kt`：`forwardMessages` 后新增 `fun multiForwardMessages(srcChatId, msgIds, dstChatIds): Boolean` —— `ensureServices()`；src/dst Contact 从 `contacts` 取，缺失时 `chatMeta ?: ensureChatContext` + `ensureKernelContact`；反射构造 `com.tencent.qqnt.kernel.nativeinterface.MultiMsgInfo(Long, String(""))` 列表与 `IOperateCallback`；查找 `msgService` 上 `name == "Y" && parameterCount == 5` 或参数匹配 `ArrayList, *Contact, *Contact, ArrayList, *IOperateCallback` 的 wrapper 方法；逐目标 `method.invoke(service, ArrayList(infos), srcContact, dstContact, ArrayList<Any>(), callback)`，`CountDownLatch(1)` 等 10s 读 `onResult(code, message)`；日志 `multiForward: msgs=… dst=… method=…`、`multiForward: dst=… code=… msg=…`、`multiForward: src/dst contact unavailable chat=…`、`multiForward: wrapper method not found`、`multiForward failed: …`；全部 code==0 才 true。`QqMessageSource` 增加 override 转发。
+- `data/source/AppDataSources.kt`：`MessageSource` 在 `forwardMessages` 后新增默认方法 `fun multiForwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean = false`。
+- `ui/navigation3/Routes.kt`：`Route.Forward` 增加 `val merged: Boolean = false`（true=合并转发为聊天记录卡片，false=逐条转发）。
+- `ui/ModernQQRoot.kt`：`ForwardScreen(key.srcChatId, key.msgIds, key.preview, key.merged)`。
+- `ui/screen/forward/ForwardScreen.kt`：`ForwardScreen(..., merged: Boolean = false)`；发送处 `if (merged) messageSource.multiForwardMessages(...) else messageSource.forwardMessages(...)`。
+- `ui/screen/chat/ChatDetailScreen.kt`：`onForwardSelected` 改为 `(merged: Boolean) -> Unit`，`navigator.push(Route.Forward(chat.id, ids, merged = merged))`。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：`onForwardSelected: (merged: Boolean) -> Unit = {}`；多选顶栏「转发」改为弹出两项菜单：
+  - Material：`ForwardModeOptions`（`forward_mode_one_by_one`→false、`forward_mode_merged`→true）；`Box(Modifier.trackPressPosition { anchor = it.round() })` + `TextButton("转发")` + `OffsetAnchoredExpressiveMenu` + 两个 `DropdownMenuItem`。
+  - Miuix：`ForwardModeOptionsMiuix`；actions 里中心 1dp `Box(Modifier.glassPopupAnchor(rememberGlassPopupAnchor(), cornerRadius=24.dp, floating=true))` + `HyperTopBar` 的 `TextButton("转发")` + `ForwardMenuMiuix`（`LocalGlassMenu.current?.show(owner, anchor, entries=GlassMenuEntry, backdrop=LocalPageBackdrop.current, onDismiss)`，`DisposableEffect` 里 `hideIfOwner`）。
+- `res/values/strings_chat.xml`：新增 `forward_mode_one_by_one=逐条转发`、`forward_mode_merged=合并转发`（`chat_send_failed`/`chat_resend_*` 属另一批，暂未加）。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 19s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 19s（APK 4,723,869 B，sha256 `7d5ec9d3d7191c079138060e024027124c82f42686bb6527dc34df2d8840dad5`）；版本仍 0.9.8/24；未 commit/push。
+- 装机 `7d047e79`：push + `pm install -r` Success；新路径 `/data/app/~~ccv_1L3ReS_NuNiJBiffZg==/io.github.haperwu.modernqq-5Lh_pkye15zuwyKz-wN8Cg==/base.apk`；`lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 db + reboot → 解锁 → 冷启 QQ；日志 `push: onRecvMsg chat=tim_2_961114239 …`、`ModernQQ` 正常；截图会话列表正常；`FATAL EXCEPTION` 0。
+- 待用户点按验收：① 多选若干消息 → 顶栏「转发」弹两层菜单（逐条转发/合并转发）；② 选「合并转发」→ 选目标会话 → 对端收到一张聊天记录卡片、点开可见多条；③ 选「逐条转发」→ 行为与旧版一致；④ Material/Miuix 两套界面菜单样式与点击正常；⑤ 独立 App 预览里转发仍提示不可用不崩。
+
+### 12:4x Material3TIM v0.3.0 → ModernQQ 迁移：ChatAutoFollow 共享状态机 + 回底动画 + Miuix 顶栏头像几何（3a2a678/92a48a1 未迁部分，未提交）
+
+- 来源：`Material3TIM` `origin/main`（v0.3.0 `404215d`）的 `ChatAutoFollow.kt`/`ChatScrollAnimator.kt`/`ChatDetailMiuix.kt` 顶栏几何 diff。
+- 新增 `ui/screen/chat/ChatAutoFollow.kt`（按 ModernQQ 包名导入）：`ChatAutoFollowState`、`rememberChatAutoFollow`；新增 `ui/screen/chat/ChatScrollAnimator.kt`：`LazyListState.animateToBottomWithSpring`。
+- `ChatScrollStateStore.kt` 移除 `isNearChatBottom`/`estimateBubbleHeightPx`/`rememberNearChatBottom`（迁移到 ChatAutoFollow 私有实现）。
+- `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：用 `rememberChatAutoFollow` 替换旧的 `canScrollForward`/`scrollInProgress`/`bottomFabVisible`/`scrollAnchor`/新消息 `animateScrollToItem` 块；`ChatFloatingActions*` 增加 `newMessageCount` 徽标（Material Badge / Miuix 18dp 圆 + 9sp 文本，>99 显示 99+）；`onBackToBottom` 改 `animateToBottomWithSpring`；Miuix `followSpec = folmeSpring<Float>(damping=1f, response=0.35f)`。
+- `ChatDetailMiuix.kt`：`HyperTopAppBar` 外层和返回/更多按钮外包 `Box(onGloballyPositioned)` 记录 `topBarTopRoot/topBarLeftRoot/backButton*/actionsLeftRoot`；`ChatTopBarTitleWithAvatarMiuix` 改 `Modifier.fillMaxSize()`，按返回按钮真实垂直中心对齐、头像左边界 ≥ 返回按钮右+6dp、标题右边界 ≤ actions 左−8dp、标题优先居中，超长 ellipsis；新增 `import androidx.compose.ui.layout.positionInRoot`、`import kotlin.math.roundToInt`。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 3s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 4s（APK 4,716,321 B，sha256 `9365b74474c6f97b40837607301a856f71056cea5bbc6f16f1698628bb97fced`）；未 bump 版本（仍 0.9.8/24）；未 commit/push。
+- 装机 `7d047e79`：push `/data/local/tmp/mq.apk` → `pm install -r` Success；`dumpsys package` versionCode=24/versionName=0.9.8；APK 路径 `/data/app/~~XCaMRa3_gypAF4ahvSW3Pg==/io.github.haperwu.modernqq-UEl8GoU8QGK996CvnOUpUQ==/base.apk`；拉 LSPosed db → `lspd_enable.py`（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ 推回 + reboot → 解锁 → 冷启 QQ；日志 `loadRecentChats: 8 conversations, avatars=7, c2cAvatars=5/6, groupAvatars=2/2`；截图会话列表正常；`FATAL EXCEPTION` 0。
+- 待用户桌面点开 QQ 点按验收：① 会话底部收到他人新消息自动跟随；② 上滑离开底部（>2 气泡高度）回底按钮出现、有新消息显示角标、点回底走平滑动画无瞬移；③ 发送消息后短时间上滑不被拉回；④ Miuix 顶栏长标题/Glass/Original 模式下头像不压返回键、标题过长省略。
+
 ### 12:25 v0.9.8 发布与装机记录
 
 - 提交：`e74de12 release: v0.9.8 (versionCode 24)`（已 rebase 到远端 main `d9ad243`），tag `24-0.9.8`；`git ls-remote` 校验 main 与 tag 均指向 `e74de12`。

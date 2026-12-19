@@ -414,6 +414,7 @@ fun ColorPaletteScreenMiuix(
                             if (uiState.showTopAppBar) {
                                 add(MiuixLayoutSettingRow.TopAppBarStyle)
                             }
+                            add(MiuixLayoutSettingRow.NavTransitionStyle)
                             add(MiuixLayoutSettingRow.ShowNavigationBar)
                             if (uiState.showNavigationBar && wideScreen) {
                                 add(MiuixLayoutSettingRow.SidebarStyle)
@@ -462,6 +463,19 @@ fun ColorPaletteScreenMiuix(
                                         startAction = null,
                                         backdrop = backdrop,
                                         onSelectedIndexChange = actions.onSetTopAppBarStyle,
+                                    )
+
+                                    MiuixLayoutSettingRow.NavTransitionStyle -> ColorPaletteDropdownPreference(
+                                        title = stringResource(R.string.settings_nav_transition_style),
+                                        summary = stringResource(R.string.settings_nav_transition_style_summary),
+                                        items = listOf(
+                                            stringResource(R.string.settings_nav_transition_style_miuix),
+                                            stringResource(R.string.settings_nav_transition_style_aosp),
+                                        ),
+                                        selectedIndex = uiState.navTransitionStyle.coerceIn(0, 1),
+                                        startAction = null,
+                                        backdrop = backdrop,
+                                        onSelectedIndexChange = actions.onSetNavTransitionStyle,
                                     )
 
                                     MiuixLayoutSettingRow.ShowNavigationBar -> SwitchPreference(
@@ -932,6 +946,8 @@ private enum class MiuixLayoutSettingRow {
     ShowTopAppBar,
     /** 顶栏风格 Original / Glass（显示顶栏时显示）。 */
     TopAppBarStyle,
+    /** 导航转场风格 MiuiX / AOSP。 */
+    NavTransitionStyle,
     /** 是否显示底栏/侧栏。 */
     ShowNavigationBar,
     /** 底栏角标（显示底栏时显示）。 */

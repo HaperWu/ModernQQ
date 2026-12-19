@@ -122,3 +122,10 @@
 - 选择：整文件采用包名归一化后的 `ChatImageScreen.kt`/`ChatImageMaterial.kt`/`ChatImageMiuix.kt`；`ChatDetailScreen.kt` 仅按 P1 差异手工落点（不引 P2 语音）；`QqBridge` 新增 `loadAllChatImages` 与 QQ 图片编辑器桥（`IAELaunchEditPic.startEditPic`，requestCode `0x4D34`）；`LiveEvents` 新增 `ImageEditResult` 通道；`Route.ChatImage` 扩展 `isVideo/videoPath/videoWidth/videoHeight`；视频气泡改走混合查看器。
 - 原因：VHAqq 的查看器文件在该基线上是自洽整体，拆开改风险高；语音（P2）耦合在 `ChatDetailScreen`/`QqBridge` 同一批 diff 中，必须手工剥离。
 - 影响文件：`ChatImageScreen.kt`、`ChatImageMaterial.kt`、`ChatImageMiuix.kt`、`ChatPickedImagesDialog.kt`（新）、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`、`Routes.kt`、`ModernQQRoot.kt`、`AppDataSources.kt`、`LiveEvents.kt`、`QqBridge.kt`、`QqUiHook.kt`、`UiHost.kt`、`strings.xml`。
+
+## 13. Material3TIM v0.3.0 P1 通知接管（2026-12-19）
+
+- 背景：VHAqq 迁移 P0-1 曾把「模块自建通知」删掉、统一交 QQ 原生推送；本次按上游 v0.3.0 迁通知接管（MessagingStyle、快捷回复、常用语、表情、MiPush 离线推送、待机 :MSF 通知）。
+- 选择：恢复模块自建通知（channel `m3tim_messages`），并通过 `NativeNotifyHook`/`shouldSuppressNativeChatNotify`/`shouldHoldNativeChatNotify` 与 `cleanupNativeChatNotifications` 抑制/清理 QQ 原生聊天通知，避免重复提醒；非主进程（:MSF）在 `ModernQQModule.onPackageReady` 也安装通知 hook 以发布待机通知；原生 UI 模式下（`UiHost.isNativeUiMode()`）不接管。
+- 原因：用户明确要求一次性迁完 8b13a8e channelWebCookie → 消息发送状态/离线同步 → 通知接管；上游实现已包含与原生通知去重、前台抑制、快捷回复与离线推送的完整链路。
+- 影响文件：`xposed/QqBridge.kt`（通知块与 helper、`enqueueMessageNotification` 触发）、`xposed/QqUiHook.kt`（`installNotifyHooks`/`hookHostLifecycle`/`handlePushIntent`/前台回调）、`xposed/ModernQQModule.kt`（非主进程装 hook）、新增 `xposed/{MiPushHook,MsfWakeHook,NativeNotifyHook,PushWarmupHook,ReplyReceiver,StandbyNotifyHook}.kt`、`data/model/QqFaceEmoji.kt`、`data/source/AppUiState.kt`（push extras）。

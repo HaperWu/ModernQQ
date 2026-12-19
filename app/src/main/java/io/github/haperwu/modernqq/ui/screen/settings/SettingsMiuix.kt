@@ -196,20 +196,6 @@ fun SettingPagerMiuix(
                                 onCheckedChange = actions.onSetShowChatTopBarAvatar,
                             )
                         },
-                        CardItem("about") {
-                            ArrowPreference(
-                                title = stringResource(id = R.string.about),
-                                startAction = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Info,
-                                        contentDescription = stringResource(id = R.string.about),
-                                        modifier = Modifier.padding(end = 6.dp),
-                                        tint = colorScheme.onBackground,
-                                    )
-                                },
-                                onClick = actions.onOpenAbout,
-                            )
-                        },
                     ),
                 )
                 item(key = "note") {

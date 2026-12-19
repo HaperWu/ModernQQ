@@ -56,6 +56,7 @@ import io.github.haperwu.modernqq.ui.util.ExternalLink
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.SegmentedColumn
 import io.github.haperwu.modernqq.ui.component.material.SegmentedListItem
+import io.github.haperwu.modernqq.ui.component.material.SegmentedSwitchItem
 import io.github.haperwu.modernqq.ui.component.material.TonalCard
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
@@ -63,11 +64,14 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
 @Composable
 fun AboutMaterial(
     onBack: (() -> Unit)?,
+    showStandaloneEntries: Boolean = false,
     onOpenSamples: () -> Unit = {},
     onOpenUiStyle: () -> Unit = {},
     uiStyleLabel: String = "",
     styleExpanded: Boolean = false,
     onPickUiStyle: (Int) -> Unit = {},
+    hideDesktopIcon: Boolean = false,
+    onSetHideDesktopIcon: (Boolean) -> Unit = {},
 ) {
     // 与消息气泡链接一致：走 ExternalLink（Custom Tabs/默认浏览器），并标记外跳预期，
     // 避免 QQ 的「即将离开 QQ 打开其他应用」确认框。
@@ -113,59 +117,69 @@ fun AboutMaterial(
                     )
                 }
             }
-            item(key = "entries") {
-                SegmentedColumn(
-                    content = listOf(
-                        {
-                            SegmentedListItem(
-                                onClick = onOpenSamples,
-                                headlineContent = { Text("示例页面") },
-                                supportingContent = { Text("预览各页面在示例数据下的样子") },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = null,
-                                    )
-                                },
-                            )
-                        },
-                        {
-                            var styleAnchor by remember { mutableStateOf(IntOffset.Zero) }
-                            Box(Modifier.trackPressPosition { styleAnchor = it.round() }) {
+            if (showStandaloneEntries) {
+                item(key = "entries") {
+                    SegmentedColumn(
+                        content = listOf(
+                            {
                                 SegmentedListItem(
-                                    onClick = onOpenUiStyle,
-                                    headlineContent = { Text("界面风格") },
-                                    supportingContent = { Text("在 Miuix 与 Material 3 Expressive 之间切换") },
+                                    onClick = onOpenSamples,
+                                    headlineContent = { Text("示例页面") },
+                                    supportingContent = { Text("预览各页面在示例数据下的样子") },
                                     trailingContent = {
-                                        Text(
-                                            text = uiStyleLabel,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
                                         )
                                     },
                                 )
-                                // 与项目其它菜单一致：M3 Expressive 锚定弹层，不用系统 DropdownMenu。
-                                OffsetAnchoredExpressiveMenu(
-                                    expanded = styleExpanded,
-                                    onDismissRequest = onOpenUiStyle,
-                                    anchorOffset = styleAnchor,
-                                ) {
-                                    listOf("Miuix", "Material").forEachIndexed { index, label ->
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            trailingIcon = {
-                                                if ((uiStyleLabel == "Material") == (index == 1)) {
-                                                    Icon(Icons.Rounded.Check, contentDescription = null)
-                                                }
-                                            },
-                                            onClick = { onPickUiStyle(index) },
-                                        )
+                            },
+                            {
+                                var styleAnchor by remember { mutableStateOf(IntOffset.Zero) }
+                                Box(Modifier.trackPressPosition { styleAnchor = it.round() }) {
+                                    SegmentedListItem(
+                                        onClick = onOpenUiStyle,
+                                        headlineContent = { Text("界面风格") },
+                                        supportingContent = { Text("在 Miuix 与 Material 3 Expressive 之间切换") },
+                                        trailingContent = {
+                                            Text(
+                                                text = uiStyleLabel,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                    )
+                                    // 与项目其它菜单一致：M3 Expressive 锚定弹层，不用系统 DropdownMenu。
+                                    OffsetAnchoredExpressiveMenu(
+                                        expanded = styleExpanded,
+                                        onDismissRequest = onOpenUiStyle,
+                                        anchorOffset = styleAnchor,
+                                    ) {
+                                        listOf("Miuix", "Material").forEachIndexed { index, label ->
+                                            DropdownMenuItem(
+                                                text = { Text(label) },
+                                                trailingIcon = {
+                                                    if ((uiStyleLabel == "Material") == (index == 1)) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null)
+                                                    }
+                                                },
+                                                onClick = { onPickUiStyle(index) },
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        },
-                    ),
-                )
+                            },
+                            {
+                                SegmentedSwitchItem(
+                                    title = stringResource(R.string.about_hide_desktop_icon),
+                                    summary = stringResource(R.string.about_hide_desktop_icon_summary),
+                                    checked = hideDesktopIcon,
+                                    onCheckedChange = onSetHideDesktopIcon,
+                                )
+                            },
+                        ),
+                    )
+                }
             }
             item(key = "github") {
                 SegmentedColumn(

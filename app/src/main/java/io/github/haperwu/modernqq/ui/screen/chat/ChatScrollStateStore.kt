@@ -1,16 +1,6 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import io.github.haperwu.modernqq.data.model.ChatMessage
-import io.github.haperwu.modernqq.data.model.ChatMessageType
 
 /**
  * 聊天页列表滚动状态的多页面持有者。
@@ -45,52 +35,4 @@ internal object ChatScrollStateStore {
     @Synchronized
     fun holder(chatId: String): ChatScrollStateHolder =
         holders.getOrPut(chatId) { ChatScrollStateHolder(chatId) }
-}
-
-/**
- * 距列表底部是否不超过「两个正常一行文本气泡的高度」（对齐 Material3TIM 92a48a1）。
- *
- * 高度不硬编码：从当前可见的 TEXT 消息里取较短文本条目的高度中位数作为「一个气泡」；
- * 没有文本消息时退回可见 item 高度中位数。下方还有未组合的消息时按气泡高度累计估算距离。
- */
-internal fun LazyListState.isNearChatBottom(messages: List<ChatMessage>): Boolean {
-    if (!canScrollForward) return true
-    val info = layoutInfo
-    val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return false
-    if (messages.isEmpty()) return true
-    val bubblePx = estimateBubbleHeightPx(messages)
-    val contentBottom = info.viewportEndOffset - info.afterContentPadding
-    val gap = (lastVisible.offset + lastVisible.size - contentBottom).coerceAtLeast(0)
-    val itemsBelow = (messages.lastIndex - lastVisible.index).coerceAtLeast(0)
-    val remainingPx = gap + itemsBelow * bubblePx
-    return remainingPx <= bubblePx * 2f
-}
-
-private fun LazyListState.estimateBubbleHeightPx(messages: List<ChatMessage>): Float {
-    if (messages.isEmpty()) return 1f
-    val info = layoutInfo
-    val textHeights = info.visibleItemsInfo.mapNotNull { visible ->
-        val message = messages.getOrNull(visible.index)
-        if (message?.type == ChatMessageType.TEXT && message.content.length <= 30) {
-            visible.size
-        } else {
-            null
-        }
-    }.sorted()
-    val allHeights = info.visibleItemsInfo.map { it.size }.sorted()
-    return (textHeights.getOrNull(textHeights.size / 2)
-        ?: allHeights.getOrNull(allHeights.size / 2)
-        ?: 1).toFloat().coerceAtLeast(1f)
-}
-
-/** 观察当前是否处于「距底 ≤ 2 个气泡」区域，供两套 UI 的「回到底部」按钮共用。 */
-@Composable
-internal fun rememberNearChatBottom(listState: LazyListState, messages: List<ChatMessage>): Boolean {
-    val latestMessages = rememberUpdatedState(messages)
-    var nearBottom by remember { mutableStateOf(true) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isNearChatBottom(latestMessages.value) }
-            .collect { nearBottom = it }
-    }
-    return nearBottom
 }
