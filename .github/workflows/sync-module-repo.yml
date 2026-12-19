@@ -121,6 +121,7 @@ jobs:
               "$API/repos/$TARGET/releases" | python3 -c "import sys,json;d=json.load(sys.stdin);print(d.get('id',''))")
           fi
           [ -n "$RID" ] || { echo "::error::创建 release 失败"; exit 1; }
+          export RID
 
           echo "== 4. 上传资产 =="
           curl -s -X POST -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/octet-stream" \
@@ -155,6 +156,23 @@ jobs:
           r=urllib.request.Request(f\"{api}/repos/{os.environ['TARGET']}/git/refs/tags/{os.environ['BOT_TAG']}\",data=body,method='PATCH')
           r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
           urllib.request.urlopen(r); print('   tag 已移动')"
+
+          echo "== 5b. 重新发布一次，让站点在 tag 已正确之后再重建 =="
+          # release published 事件在「建 release」那一刻就发出去了，那时 tag 还指向 main HEAD
+          # （created_at 是旧 commit 的日期）→ 站点第一次构建抓到的顺序是错的；
+          # 之后我们移动 tag 不会触发任何 webhook，站点就永远停在那份错误快照上。
+          # 这里做一次 draft 往返：先撤回再重新发布，重新触发 release 事件，站点重建时 tag 已就绪。
+          python3 - <<'PY'
+          import json,os,time,urllib.request
+          api='https://api.github.com'; tok=os.environ['GH_TOKEN']
+          def patch(draft):
+              body=json.dumps({'draft':draft}).encode()
+              r=urllib.request.Request(f"{api}/repos/{os.environ['TARGET']}/releases/{os.environ['RID']}",data=body,method='PATCH')
+              r.add_header('Authorization','token '+tok); r.add_header('Content-Type','application/json')
+              return json.load(urllib.request.urlopen(r))
+          patch(True); time.sleep(3); d=patch(False)
+          print('   republished published_at=',d.get('published_at'))
+          PY
 
           echo "== 6. 同步模块仓库 README 的版本行 =="
           python3 - <<'PY' || true
