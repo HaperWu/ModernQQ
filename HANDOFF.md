@@ -1,3 +1,9 @@
+### 10:50 v1.0.3 装机与发布记录
+
+- 提交：`c593536 release: v1.0.3 (versionCode 29)`，tag `29-1.0.3`；main 与 tag 均已 push 到 origin（首次 push 网络超时，重试成功）。
+- 两仓库 release 均含 `ModernQQ-v1.0.3.apk`（4,874,229 B，sha256 `9f65f18790f893a333b4c46fbbe173197e332e70657f4d132eea14506a1b4331`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.0.3 (versionCode 29)`，https://github.com/HaperWu/ModernQQ/releases/tag/29-1.0.3）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.3`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/29-1.0.3）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；`lspd_enable.py` 重新注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、删设备 wal → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=29 versionName=1.0.3`；冷启 QQ：`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v103.png`。
+
 ### 10:42 v1.0.3 发版准备与提交
 
 - 版本：`app/build.gradle.kts` → `versionCode = 29` / `versionName = "1.0.3"`；`module.prop` → `version=1.0.3` / `versionCode=29`。
