@@ -222,20 +222,6 @@ private fun GlobalSearchResultsMiuix(
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (result.messages.isNotEmpty()) {
-            item(key = "section_messages") {
-                GlobalSearchSectionHeaderMiuix(
-                    text = stringResource(R.string.global_search_section_messages),
-                    count = result.messages.size,
-                )
-            }
-            items(
-                result.messages,
-                key = { "msg_${it.chatId}_${it.msgId}_${it.msgSeq}_${it.timestampMs}" },
-            ) { message ->
-                GlobalSearchMessageRowMiuix(message = message, onClick = { onOpenMessage(message) })
-            }
-        }
         if (result.contacts.isNotEmpty()) {
             item(key = "section_contacts") {
                 GlobalSearchSectionHeaderMiuix(
@@ -256,6 +242,20 @@ private fun GlobalSearchResultsMiuix(
             }
             items(result.groups, key = { "group_${it.id}" }) { group ->
                 GlobalSearchGroupRowMiuix(group = group, onClick = { onOpenGroup(group) })
+            }
+        }
+        if (result.messages.isNotEmpty()) {
+            item(key = "section_messages") {
+                GlobalSearchSectionHeaderMiuix(
+                    text = stringResource(R.string.global_search_section_messages),
+                    count = result.messages.size,
+                )
+            }
+            items(
+                result.messages,
+                key = { "msg_${it.chatId}_${it.msgId}_${it.msgSeq}_${it.timestampMs}" },
+            ) { message ->
+                GlobalSearchMessageRowMiuix(message = message, onClick = { onOpenMessage(message) })
             }
         }
     }

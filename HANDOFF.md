@@ -1,3 +1,18 @@
+### 10:42 v1.0.3 发版准备与提交
+
+- 版本：`app/build.gradle.kts` → `versionCode = 29` / `versionName = "1.0.3"`；`module.prop` → `version=1.0.3` / `versionCode=29`。
+- 包含 v1.0.2 后改动：全局搜索结果分区顺序改为「联系人 → 群聊 → 聊天记录」，分区标题「消息」改「聊天记录」，搜索占位/空态文案同步。
+- 构建：compileDebugKotlin BUILD SUCCESSFUL in 15s；assembleRelease SUCCESSFUL，APK 4,874,229 B，sha256 `9f65f18790f893a333b4c46fbbe173197e332e70657f4d132eea14506a1b4331`。
+
+### 10:40 全局搜索分区顺序调整：联系人 → 群聊 → 聊天记录（未提交）
+
+- 用户要求（m35703）：「消息上方搜索功能先搜联系人名字 下面是群聊 再下面是聊天记录（参考QQ原生）」。
+- 改动：
+  - `GlobalSearchMaterial.kt` / `GlobalSearchMiuix.kt`：搜索结果分区顺序由「消息 → 联系人 → 群聊」改为「联系人 → 群聊 → 聊天记录」。
+  - `strings.xml`：`global_search_section_messages` 文案「消息」→「聊天记录」；`global_search_hint` / `global_search_idle` 改为「搜索联系人、群聊、聊天记录」。
+- 构建：compileDebugKotlin BUILD SUCCESSFUL in 3s；assembleRelease SUCCESSFUL（APK 4,874,221 B，sha256 `3983281b4d28263ec1a51d41ce141b3297f8939995f33079c1afd68d4ad239c1`，版本仍 28/1.0.2）。
+- 装机 `7d047e79`：install Success；LSPosed 重注册 + reboot；冷启 QQ `compose lifecycle RESUMED`，FATAL_QQ=0；真机截图确认搜索「hap」时联系人排在最前、其下为聊天记录。
+
 ### 10:30 v1.0.2 装机与发布记录
 
 - 提交：`474afa5 release: v1.0.2 (versionCode 28)`，tag `28-1.0.2`；main 与 tag 均已 push 到 origin。

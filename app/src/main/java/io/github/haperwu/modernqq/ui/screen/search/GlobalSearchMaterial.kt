@@ -62,7 +62,7 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
 
 /**
  * 全局搜索页（Material 3 Expressive）：
- * 顶栏返回 + 自动聚焦搜索框（可清空、IME 搜索）+ 消息/联系人/群聊分组结果，
+ * 顶栏返回 + 自动聚焦搜索框（可清空、IME 搜索）+ 联系人/群聊/聊天记录分组结果，
  * 以及空闲/加载/无结果/失败/仅宿主可用状态。搜索逻辑与状态由 [GlobalSearchScreen] 统一维护。
  */
 @Composable
@@ -219,7 +219,7 @@ private fun GlobalSearchFieldMaterial(
     }
 }
 
-/** 全局搜索结果分区列表（消息/联系人/群）；首页 SearchAppBar 搜索展开层与全局搜索页共用。 */
+/** 全局搜索结果分区列表（联系人/群聊/聊天记录）；首页 SearchAppBar 搜索展开层与全局搜索页共用。 */
 @Composable
 internal fun GlobalSearchResultsMaterial(
     result: io.github.haperwu.modernqq.data.model.GlobalSearchResult,
@@ -233,25 +233,6 @@ internal fun GlobalSearchResultsMaterial(
         // 同一类别的搜索结果为一张 segmented 卡片（2dp 分段间距），与项目其它列表一致。
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (result.messages.isNotEmpty()) {
-            item(key = "section_messages") {
-                GlobalSearchSectionHeaderMaterial(
-                    text = stringResource(R.string.global_search_section_messages),
-                    count = result.messages.size,
-                )
-            }
-            itemsIndexed(
-                result.messages,
-                key = { _, item -> "msg_${item.chatId}_${item.msgId}_${item.msgSeq}_${item.timestampMs}" },
-            ) { index, message ->
-                GlobalSearchMessageRowMaterial(
-                    message = message,
-                    index = index,
-                    count = result.messages.size,
-                    onClick = { onOpenMessage(message) },
-                )
-            }
-        }
         if (result.contacts.isNotEmpty()) {
             item(key = "section_contacts") {
                 GlobalSearchSectionHeaderMaterial(
@@ -281,6 +262,25 @@ internal fun GlobalSearchResultsMaterial(
                     index = index,
                     count = result.groups.size,
                     onClick = { onOpenGroup(group) },
+                )
+            }
+        }
+        if (result.messages.isNotEmpty()) {
+            item(key = "section_messages") {
+                GlobalSearchSectionHeaderMaterial(
+                    text = stringResource(R.string.global_search_section_messages),
+                    count = result.messages.size,
+                )
+            }
+            itemsIndexed(
+                result.messages,
+                key = { _, item -> "msg_${item.chatId}_${item.msgId}_${item.msgSeq}_${item.timestampMs}" },
+            ) { index, message ->
+                GlobalSearchMessageRowMaterial(
+                    message = message,
+                    index = index,
+                    count = result.messages.size,
+                    onClick = { onOpenMessage(message) },
                 )
             }
         }

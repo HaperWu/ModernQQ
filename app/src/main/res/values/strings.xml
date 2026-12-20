@@ -265,12 +265,12 @@
 
     <!-- ========== 全局搜索 ========== -->
     <string name="global_search_title">搜索</string>
-    <string name="global_search_hint">搜索消息、联系人、群聊</string>
-    <string name="global_search_idle">输入关键词搜索消息、联系人、群聊</string>
+    <string name="global_search_hint">搜索联系人、群聊、聊天记录</string>
+    <string name="global_search_idle">输入关键词搜索联系人、群聊、聊天记录</string>
     <string name="global_search_empty">没有找到相关内容</string>
     <string name="global_search_failed">搜索失败，请重试</string>
     <string name="global_search_host_only">搜索需在 QQ 宿主内使用</string>
-    <string name="global_search_section_messages">消息</string>
+    <string name="global_search_section_messages">聊天记录</string>
     <string name="global_search_section_contacts">联系人</string>
     <string name="global_search_section_groups">群聊</string>
     <string name="global_search_retry">重试</string>
