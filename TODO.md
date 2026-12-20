@@ -5,7 +5,7 @@
 - [x] 定位 ColorOS `SmallWindowReplyController`：同 id 更新会清 actions
 - [x] `allocateNotifyId` 改为每次发布新 id（不依赖 revision）
 - [x] 构建 + 装机 `7d047e79`（versionCode=27/1.0.1，FATAL_QQ=0）
-- [ ] 用户点按验证：回复后「回复」「标为已读」仍保留
+- [ ] 用户点按验证：回复后「回复」「标为已读」仍保留（随 v1.0.2 一起验收）
 
 
 - [x] `strings.xml` `about_hide_desktop_icon_summary` → 「隐藏后仍可从 LSPosed 打开」（Material/Miuix 共用）

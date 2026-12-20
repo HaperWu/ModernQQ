@@ -1,3 +1,9 @@
+### 10:30 v1.0.2 装机与发布记录
+
+- 提交：`474afa5 release: v1.0.2 (versionCode 28)`，tag `28-1.0.2`；main 与 tag 均已 push 到 origin。
+- 两仓库 release 均含 `ModernQQ-v1.0.2.apk`（4,874,201 B，sha256 `9f1dbbd26c18ebe3dd0bcb262f868a60d5c76aebe2f02f529dfdf913d41abae9`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.0.2 (versionCode 28)`，https://github.com/HaperWu/ModernQQ/releases/tag/28-1.0.2）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.2`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/28-1.0.2）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；`lspd_enable.py` 重新注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db、删设备 wal → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=28 versionName=1.0.2`；冷启 QQ：`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v102.png`。
+
 ### 10:25 v1.0.2 发版准备与提交
 
 - 版本：`app/build.gradle.kts` → `versionCode = 28` / `versionName = "1.0.2"`；`module.prop` → `version=1.0.2` / `versionCode=28`。
