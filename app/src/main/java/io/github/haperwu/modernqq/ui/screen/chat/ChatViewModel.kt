@@ -1,13 +1,10 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.haperwu.modernqq.appContext
 import io.github.haperwu.modernqq.data.model.ChatItem
-import io.github.haperwu.modernqq.data.repository.KEY_SHOW_CHANNEL_ON_HOME
-import io.github.haperwu.modernqq.data.repository.SettingsRepositoryImpl
 import io.github.haperwu.modernqq.data.repository.LiveChats
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.ui.component.SearchStatus
@@ -24,15 +21,6 @@ import kotlinx.coroutines.launch
 /** 首页消息列表里的「频道」入口伪会话 id（点击进入我们自己的频道页）。 */
 internal const val ChannelEntryChatId = "modernqq_channels_entry"
 
-/** 构造首页「频道」入口：与普通会话相同的行样式，固定排在全部会话最前。 */
-internal fun channelEntryChat(pinned: Boolean = false): ChatItem = ChatItem(
-    id = ChannelEntryChatId,
-    name = "频道",
-    lastMessage = "腾讯频道",
-    timeLabel = "",
-    isPinned = pinned,
-)
-
 /** 会话列表按 id 去重（宿主偶发返回同 id 多条，LazyColumn key 会冲突崩溃），优先保留置顶项。 */
 internal fun dedupeChatsById(chats: List<ChatItem>): List<ChatItem> {
     if (chats.isEmpty()) return chats
@@ -46,20 +34,6 @@ internal fun dedupeChatsById(chats: List<ChatItem>): List<ChatItem> {
         }
     }
     return byId.values.toList()
-}
-
-/** 把「频道」入口插入会话列表（已存在则不重复）。 */
-internal fun withChannelEntry(chats: List<ChatItem>, channelPinned: Boolean = false): List<ChatItem> {
-    val deduped = dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId }
-    val entry = channelEntryChat(channelPinned)
-    if (!channelPinned) {
-        // 未置顶：频道固定排在全部会话最前。
-        return listOf(entry) + deduped
-    }
-    // 置顶：放在「置顶会话」的最下方（其它置顶项之后、普通会话之前）。
-    val pinned = deduped.filter { it.isPinned }
-    val normal = deduped.filterNot { it.isPinned }
-    return pinned + entry + normal
 }
 
 /** 模拟刷新耗时，保证行为可预期（第一阶段没有真实数据源）。 */
@@ -79,27 +53,9 @@ class ChatViewModel : ViewModel() {
         runCatching { channelEntryPrefs.getBoolean("home_channel_entry_pinned", false) }
             .getOrDefault(false)
 
-    // 首页「频道」入口卡片的显示开关（设置页，默认关闭）。设置页与首页 ViewModel 同时存活，
-    // 这里注册 prefs 监听，开关切换后无需重建 Activity/首页即可立即增删入口。
-    private val homeSettingsPrefs by lazy {
-        appContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
-    }
-    private var showChannelOnHome: Boolean =
-        runCatching { SettingsRepositoryImpl().showChannelOnHome }.getOrDefault(false)
-    private val channelVisibilityListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == KEY_SHOW_CHANNEL_ON_HOME) {
-            showChannelOnHome = homeSettingsPrefs.getBoolean(KEY_SHOW_CHANNEL_ON_HOME, false)
-            val base = allChats.filterNot { it.id == ChannelEntryChatId }
-            allChats = composeHomeChats(base)
-            applyChats(allChats)
-        }
-    }
-
-    /** 按设置决定是否插入「频道」伪会话；关闭时同时清掉历史/推送数据里可能残留的入口。 */
-    private fun composeHomeChats(chats: List<ChatItem>): List<ChatItem> {
-        val base = dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId }
-        return if (showChannelOnHome) withChannelEntry(base, channelPinned) else base
-    }
+    /** 首页不再插入「频道」伪会话；同时清掉历史/推送数据里可能残留的入口。 */
+    private fun composeHomeChats(chats: List<ChatItem>): List<ChatItem> =
+        dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId }
 
     /** 宿主里先展示空列表并异步拉真实会话；独立 App 直接用示例数据。 */
     private var allChats: List<ChatItem> = composeHomeChats(
@@ -124,7 +80,6 @@ class ChatViewModel : ViewModel() {
     private var pendingLiveChats: List<ChatItem>? = null
 
     init {
-        homeSettingsPrefs.registerOnSharedPreferenceChangeListener(channelVisibilityListener)
         if (AppDataSources.hasLiveDataSource) {
             viewModelScope.launch {
                 LiveChats.liveFlow.collect { live ->
@@ -343,8 +298,4 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    override fun onCleared() {
-        homeSettingsPrefs.unregisterOnSharedPreferenceChangeListener(channelVisibilityListener)
-        super.onCleared()
-    }
 }

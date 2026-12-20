@@ -27162,13 +27162,10 @@ internal object QqBridge {
         }.getOrNull() ?: defaultValue
     }
 
-    /** ModernQQ 通知保留的历史消息条数（只接受 3/5/7/10，其他值回落 5）。 */
+    /** ModernQQ 通知保留的历史消息条数（1-10，其他值回落 5）。 */
     internal fun notificationHistoryLimit(): Int {
         val value = runCatching { readNotificationSettingInt(NOTIFICATION_HISTORY_LIMIT_KEY, 5) }.getOrDefault(5)
-        return when (value) {
-            3, 5, 7, 10 -> value
-            else -> 5
-        }
+        return if (value in 1..10) value else 5
     }
 
     internal fun isNotificationQuickReplyEnabled(): Boolean =
@@ -27216,6 +27213,7 @@ internal object QqBridge {
             lastNotifyRecord.clear()
             notifyLines.clear()
             notifyCurrentRevisions.clear()
+            notifyIdByChat.clear()
             notifyAggByChat.clear()
             notifiedMsgIds.clear()
             Log.i(TAG, "notify: mode switched to native, cleared module notifications")
@@ -27469,6 +27467,31 @@ internal object QqBridge {
 
     private val notifyLines = ConcurrentHashMap<String, MutableList<NotifyLine>>()
     private val notifyCurrentRevisions = ConcurrentHashMap<String, String>()
+
+    /**
+     * 每个会话当前用于系统通知栏的 notification id。
+     *
+     * ColorOS 的 SmallWindowReplyController 在 onEntryUpdated 时会把通知的 actions 直接替换成
+     * 只有「浮窗回复」一个 action，导致「回复」「标为已读」在通知更新后消失。每次发布用新的
+     * notification id（旧 id 先 cancel），让系统按新条目（onEntryAdded）处理，从而保留我们的 action。
+     */
+    private val notifyIdByChat = ConcurrentHashMap<String, Int>()
+
+    private val notifyIdSeq = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * 生成一个新的通知 id：每次发布都不同，保证 ColorOS SystemUI 按「新增条目」处理并保留模块 action
+     * （同一 id 重发会走 onEntryUpdated，ColorOS 会把 actions 替换成只剩「浮窗回复」）。
+     * 注意：回复后用同一 revision 重建通知时 id 也必须变化，否则同样会被清掉。
+     */
+    private fun allocateNotifyId(chatId: String, revision: String): Int {
+        val previous = notifyIdByChat[chatId]
+        var id: Int
+        do {
+            id = (chatId.hashCode() * 31) xor notifyIdSeq.incrementAndGet()
+        } while (id == previous || id == 0)
+        return id
+    }
 
     @Volatile
     private var notifyEchoChatId: String? = null
@@ -28831,6 +28854,64 @@ internal object QqBridge {
         ).addRemoteInput(remoteInput).build()
     }.getOrNull()
 
+    /** 通知内联回复 action 旁边的「标为已读」action：点按后清未读并移除本会话通知。 */
+    private fun markReadAction(
+        context: Context,
+        chatId: String,
+        revision: String,
+    ): android.app.Notification.Action? = runCatching {
+        val intent = Intent(ReplyReceiver.ACTION_MARK_READ).apply {
+            setPackage(context.packageName)
+            data = notifyReplyUri(chatId)
+            putExtra(ReplyReceiver.EXTRA_CHAT_ID, chatId)
+            putExtra(ReplyReceiver.EXTRA_REVISION, revision)
+        }
+        val mutable = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            android.app.PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutable
+        val pending = android.app.PendingIntent.getBroadcast(
+            context,
+            chatId.hashCode() xor 0x52454144,
+            intent,
+            flags,
+        )
+        android.app.Notification.Action.Builder(
+            android.graphics.drawable.Icon.createWithResource(
+                context,
+                android.R.drawable.ic_menu_view,
+            ),
+            "标为已读",
+            pending,
+        ).setSemanticAction(android.app.Notification.Action.SEMANTIC_ACTION_MARK_AS_READ).build()
+    }.onFailure {
+        Log.w(TAG, "notify: mark-read action failed chat=$chatId: ${it.javaClass.simpleName} ${it.message}")
+    }.getOrNull()
+
+    /**
+     * 「标为已读」完成后清理本会话的模块通知（含内存消息历史、revision、聚合计数）
+     * 以及可能残留的原生聊天通知。
+     */
+    internal fun clearModuleNotification(chatId: String) {
+        runCatching {
+            val context = notifyContext() ?: return@runCatching
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+                as? android.app.NotificationManager ?: return@runCatching
+            synchronized(notifyLines) { notifyLines.remove(chatId) }
+            notifyCurrentRevisions.remove(chatId)
+            notifyAggByChat.remove(chatId)
+            lastNotifyRecord.remove(chatId)
+            notifyIdByChat.remove(chatId)?.let { manager.cancel(it) }
+            manager.cancel(chatId.hashCode())
+            cancelNativeChatNotifications(manager, context.packageName)
+            Log.i(TAG, "notify: cleared chat=$chatId")
+        }.onFailure {
+            Log.w(TAG, "notify: clear failed chat=$chatId: ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
     /** push 线程只做入队；真正判断/发通知在单线程 executor 里（可安全阻塞查会话缓存）。 */
     private fun enqueueMessageNotification(chatId: String, record: Any?) {
         if (!isNotificationTakeoverEnabled()) return
@@ -29015,11 +29096,17 @@ internal object QqBridge {
         if (isNotificationQuickReplyEnabled()) {
             replyAction(context, chatId, revision)?.let { builder.addAction(it) }
         }
+        markReadAction(context, chatId, revision)?.let { builder.addAction(it) }
         val notification = builder.build()
+        val notifyId = allocateNotifyId(chatId, revision)
         runCatching {
             notification.extras.putString(NOTIFY_EXTRA_CONVERSATION, notifyConversationKey(chatId))
             notification.extras.putString(NOTIFY_EXTRA_REVISION, revision)
-            manager.notify(chatId.hashCode(), notification)
+            val previousId = notifyIdByChat.put(chatId, notifyId)
+            if (previousId != null && previousId != notifyId) {
+                runCatching { manager.cancel(previousId) }
+            }
+            manager.notify(notifyId, notification)
             if (notifyCurrentRevisions.size > 200) notifyCurrentRevisions.clear()
             notifyCurrentRevisions[chatId] = revision
             lastModuleNotifyAt = android.os.SystemClock.uptimeMillis()
@@ -29027,7 +29114,7 @@ internal object QqBridge {
                 TAG,
                 "notify: post chat=$chatId title=${info.name.take(30)} body=$summaryText " +
                     "image=${preview.imagePath?.takeLast(40) ?: "-"} " +
-                    "count=$count id=${chatId.hashCode()} channel=$NOTIFY_CHANNEL_ID",
+                    "count=$count id=$notifyId channel=$NOTIFY_CHANNEL_ID",
             )
             cancelNativeChatNotifications(manager, context.packageName)
             // 原生 NT 通知可能比模块通知晚几百毫秒发布；稍后再清一次，避免残留。
@@ -29106,14 +29193,22 @@ internal object QqBridge {
             if (isNotificationQuickReplyEnabled()) {
                 replyAction(context, chatId, revision)?.let { builder.addAction(it) }
             }
+            markReadAction(context, chatId, revision)?.let { builder.addAction(it) }
         }
         val notification = builder.build()
         if (chatId != null) {
             notification.extras.putString(NOTIFY_EXTRA_CONVERSATION, notifyConversationKey(chatId))
             notification.extras.putString(NOTIFY_EXTRA_REVISION, revision)
         }
-        val id = chatId?.hashCode() ?: (messageId.ifBlank { "mipush_$notifyId" }).hashCode()
+        val id = chatId?.let { allocateNotifyId(it, revision) }
+            ?: (messageId.ifBlank { "mipush_$notifyId" }).hashCode()
         return runCatching {
+            if (chatId != null) {
+                val previousId = notifyIdByChat.put(chatId, id)
+                if (previousId != null && previousId != id) {
+                    runCatching { manager.cancel(previousId) }
+                }
+            }
             manager.notify(id, notification)
             if (chatId != null) {
                 if (notifyCurrentRevisions.size > 200) notifyCurrentRevisions.clear()

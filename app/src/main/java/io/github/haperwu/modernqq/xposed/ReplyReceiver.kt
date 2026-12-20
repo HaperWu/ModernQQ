@@ -20,6 +20,7 @@ import android.util.Log
 internal object ReplyReceiver {
 
     internal const val ACTION_REPLY = "io.github.haperwu.modernqq.action.REPLY"
+    internal const val ACTION_MARK_READ = "io.github.haperwu.modernqq.action.MARK_READ"
     internal const val INPUT_KEY = "m3tim_reply_input"
     internal const val EXTRA_CHAT_ID = "m3tim_reply_chat_id"
     internal const val EXTRA_REVISION = "m3tim_reply_revision"
@@ -49,12 +50,13 @@ internal object ReplyReceiver {
         if (processName(app) != ModernQQModule.TARGET_PACKAGE) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                handle(context, intent)
+                if (intent.action == ACTION_MARK_READ) handleMarkRead(context, intent) else handle(context, intent)
             }
         }
         // 通知 action 的 Intent 带 data=modernqq://reply/<chatKey>/<hash>；
         // 动态 receiver 的 IntentFilter 必须声明同样的 scheme/authority 才能匹配到广播。
         val filter = IntentFilter(ACTION_REPLY).apply {
+            addAction(ACTION_MARK_READ)
             addDataScheme("modernqq")
             addDataAuthority("reply", null)
         }
@@ -76,6 +78,29 @@ internal object ReplyReceiver {
             .getMethod("currentProcessName")
             .invoke(null) as? String
     }.getOrNull()
+
+    private fun handleMarkRead(context: Context, intent: Intent) {
+        val chatId = intent.getStringExtra(EXTRA_CHAT_ID).orEmpty()
+        if (chatId.isBlank()) return
+        if (!QqBridge.replyRouteMatches(chatId, intent.data)) {
+            Log.w(TAG, "notify: rejected mark-read route chat=$chatId data=${intent.data}")
+            return
+        }
+        Log.i(TAG, "notify: mark read received chat=$chatId")
+        Thread({
+            var ok = false
+            try {
+                QqBridge.install()
+                ok = QqBridge.setChatUnread(chatId, false)
+            } catch (t: Throwable) {
+                Log.e(TAG, "notify: mark read failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}", t)
+            } finally {
+                Log.i(TAG, "notify: mark read chat=$chatId ok=$ok, clearing notification")
+                runCatching { QqBridge.clearModuleNotification(chatId) }
+                    .onFailure { Log.w(TAG, "notify: clear notification failed chat=$chatId: ${it.message}") }
+            }
+        }, "m3tim-mark-read").apply { isDaemon = true }.start()
+    }
 
     private fun handle(context: Context, intent: Intent) {
         val results = RemoteInput.getResultsFromIntent(intent) ?: return

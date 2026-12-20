@@ -24,16 +24,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -42,7 +46,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.haperwu.modernqq.R
-import io.github.haperwu.modernqq.data.repository.NOTIFICATION_HISTORY_LIMITS
+import io.github.haperwu.modernqq.data.repository.NOTIFICATION_HISTORY_LIMIT_MAX
+import io.github.haperwu.modernqq.data.repository.NOTIFICATION_HISTORY_LIMIT_MIN
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
@@ -59,12 +64,12 @@ import io.github.haperwu.modernqq.ui.component.miuix.hyper.groupedCardItems
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
 import io.github.haperwu.modernqq.ui.viewmodel.SettingsViewModel
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
@@ -86,7 +91,6 @@ fun NotificationOptionsScreen() {
         onSetUiModeIndex = {},
         onSetDoubleTapPlusOne = {},
         onSetShowChatTopBarAvatar = {},
-        onSetShowChannelOnHome = {},
         onOpenNotificationOptions = {},
         onSetNotificationMode = { viewModel.setNotificationMode(it) },
         onSetNotificationHistoryLimit = { limit -> viewModel.setNotificationHistoryLimit(limit) },
@@ -152,14 +156,27 @@ private fun NotificationOptionsMaterial(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                NOTIFICATION_HISTORY_LIMITS.forEach { limit ->
-                                    FilterChip(
-                                        selected = uiState.notificationHistoryLimit == limit,
-                                        onClick = { actions.onSetNotificationHistoryLimit(limit) },
-                                        label = { Text(limit.toString()) },
-                                    )
-                                }
+                            var draft by remember(uiState.notificationHistoryLimit) {
+                                mutableFloatStateOf(uiState.notificationHistoryLimit.toFloat())
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Slider(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    onValueChangeFinished = {
+                                        actions.onSetNotificationHistoryLimit(draft.roundToInt())
+                                    },
+                                    valueRange = NOTIFICATION_HISTORY_LIMIT_MIN.toFloat()..NOTIFICATION_HISTORY_LIMIT_MAX.toFloat(),
+                                    steps = NOTIFICATION_HISTORY_LIMIT_MAX - NOTIFICATION_HISTORY_LIMIT_MIN - 1,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = draft.roundToInt().toString(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
                             }
                         }
                     },
@@ -292,20 +309,28 @@ private fun NotificationOptionsMiuix(
                                     fontSize = 12.sp,
                                     color = colorScheme.onSurfaceVariantSummary,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    NOTIFICATION_HISTORY_LIMITS.forEach { limit ->
-                                        val selected = uiState.notificationHistoryLimit == limit
-                                        TextButton(
-                                            text = limit.toString(),
-                                            onClick = { actions.onSetNotificationHistoryLimit(limit) },
-                                            modifier = Modifier.weight(1f),
-                                            colors = if (selected) {
-                                                ButtonDefaults.textButtonColorsPrimary()
-                                            } else {
-                                                ButtonDefaults.textButtonColors()
-                                            },
-                                        )
-                                    }
+                                var draft by remember(uiState.notificationHistoryLimit) {
+                                    mutableFloatStateOf(uiState.notificationHistoryLimit.toFloat())
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MiuixSlider(
+                                        value = draft,
+                                        onValueChange = { draft = it },
+                                        onValueChangeFinished = {
+                                            actions.onSetNotificationHistoryLimit(draft.roundToInt())
+                                        },
+                                        valueRange = NOTIFICATION_HISTORY_LIMIT_MIN.toFloat()..NOTIFICATION_HISTORY_LIMIT_MAX.toFloat(),
+                                        steps = NOTIFICATION_HISTORY_LIMIT_MAX - NOTIFICATION_HISTORY_LIMIT_MIN - 1,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MiuixText(
+                                        text = draft.roundToInt().toString(),
+                                        fontSize = 15.sp,
+                                        color = colorScheme.onSurface,
+                                    )
                                 }
                             }
                         },

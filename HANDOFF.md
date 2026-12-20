@@ -1,3 +1,55 @@
+### 10:25 v1.0.2 发版准备与提交
+
+- 版本：`app/build.gradle.kts` → `versionCode = 28` / `versionName = "1.0.2"`；`module.prop` → `version=1.0.2` / `versionCode=28`。
+- 包含 v1.0.1 后全部改动：通知「标为已读」按钮（清未读并移除通知）；修复回复后 / 偶发通知按钮消失（`allocateNotifyId` 每次发布使用全新 id，ColorOS 同 id 更新会清 actions）；通知选项「历史消息条数」改为 1-10 滑块；移除「首页显示频道」设置与首页频道伪会话入口；「隐藏桌面图标」说明文字改为「隐藏后仍可从 LSPosed 打开」。
+- 构建：compileDebugKotlin BUILD SUCCESSFUL in 19s；assembleRelease SUCCESSFUL，APK 4,874,201 B，sha256 `9f1dbbd26c18ebe3dd0bcb262f868a60d5c76aebe2f02f529dfdf913d41abae9`。
+- 提交：`release: v1.0.2 (versionCode 28)` + tag `28-1.0.2`（待推送）。
+
+### 10:10 修复通知「回复一次后按钮消失」/ 按钮偶尔消失（未提交）
+
+- 根因：ColorOS SystemUI `SmallWindowReplyController`（/tmp/swrc.txt）在通知条目 **update**（同 id 重发）时会把 actions 替换为只剩「浮窗回复」；只有 **新增条目**（新 id）才保留模块 actions。模块此前 `allocateNotifyId(chatId, revision)` 仅由 revision 派生 id：用户回复后 `onQuickReplySent(chatId, record, revisionOverride)` 复用原 revision 重建通知 → 同一 id → 走 onEntryUpdated → 「回复」「标为已读」消失。`onNativeChatNotification` 换新 revision 时则是新 id，所以有时正常。
+- 修复（`QqBridge.kt`）：新增 `notifyIdSeq = AtomicInteger(0)`；`allocateNotifyId` 改为 `do { id = (chatId.hashCode() * 31) xor notifyIdSeq.incrementAndGet() } while (id == previous || id == 0)`，不再依赖 revision；每次发布都是新 id（先 cancel previousId 再 notify）。
+- 构建：compileDebugKotlin BUILD SUCCESSFUL in 13s；assembleRelease 成功（APK 4,874,201 B，sha256 `7be7260062b5e47f4bfb50c54f433bec2ca658df6fbc27f922f4611ec3039b96`，版本仍 27/1.0.1）。
+- 装机 `7d047e79`：install Success；LSPosed 重注册 + reboot；versionCode=27 / 1.0.1；冷启 QQ `compose lifecycle -> RESUMED`、FATAL_QQ=0；等待用户点按「回复」验证按钮保留。
+
+### 01:38 隐藏桌面图标描述文案修正（未提交）
+
+- 用户反馈：隐藏桌面图标的描述文字错误，应为「可以从 LSPosed 打开」。
+- 改动：`app/src/main/res/values/strings.xml` 的 `about_hide_desktop_icon_summary` 由「隐藏后仍可从 QQ 内的 ModernQQ「关于」页重新显示」改为「隐藏后仍可从 LSPosed 打开」。Material / Miuix 两套关于页共用该字符串，无其它改动。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 1s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL（10 executed）；APK 4,873,601 B，sha256 `943a766301080ab130838da337885e9015cd7157734dc8eefeb24729a2bf98bc`（versionCode 仍 27 / 1.0.1，未 bump，未 commit）。
+- 装机验证 `7d047e79`：`adb install -r` Success；LSPosed 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=27`；解锁冷启 QQ：`compose lifecycle -> RESUMED`、`FATAL_QQ=0`。
+- 待用户验收：独立 App 关于页「隐藏桌面图标」的说明文字显示为「隐藏后仍可从 LSPosed 打开」。
+
+### 01:34 去掉「首页显示频道」设置选项（未提交）
+
+- 用户要求：「去掉“首页显示频道”设置选项」。
+- 设置层删除该开关：`SettingsRepository.showChannelOnHome`、`SettingsRepositoryImpl.KEY_SHOW_CHANNEL_ON_HOME` + 属性实现；`SettingsUiState.showChannelOnHome` 与 `SettingsScreenActions.onSetShowChannelOnHome`；`SettingsViewModel` 映射与 `setShowChannelOnHome`；`SettingsScreen` / `NotificationOptionsScreen` 对应 action 占位；`SettingsMaterial.kt`（`SegmentedSwitchItem` + `Icons.Filled.Forum`）/`SettingsMiuix.kt`（`CardItem("showChannelOnHome")` + `Icons.Filled.Forum`）；`strings_settings.xml` 删除 `settings_show_channel_on_home` / `_summary`；`ChatViewModel.kt` 删除 `KEY_SHOW_CHANNEL_ON_HOME`/`SettingsRepositoryImpl`/`SharedPreferences` 导入、`homeSettingsPrefs`、`showChannelOnHome`、`channelVisibilityListener`、`onCleared` 注销、`withChannelEntry`/`channelEntryChat` 两个死函数；`composeHomeChats` 现固定为 `dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId }`。
+- 影响：首页不再出现「频道」伪会话入口（此前默认关闭）；`Route.Channels` 路由与频道页文件保留不动。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 4s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 58s；APK 4,873,629 B，sha256 `665e24df5219a751907b0ac5927f989fa0f15bb896d5fac8d546bf6ef6fe101a`（versionCode 仍 27 / 1.0.1，未 bump，未 commit）。
+- 装机验证 `7d047e79`：`adb install -r` Success；新 APK 路径 `/data/app/~~72ZtFRY_5Gvuy-NFMqcCMQ==/io.github.haperwu.modernqq-Mxig3Xwf_y5LNqBvwmRkxw==/base.apk`；LSPosed 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=27`；解锁冷启 QQ：`compose lifecycle -> RESUMED`、截图 `/tmp/sc1c.png` 首页正常、`FATAL_QQ=0`。
+- 待用户点按验收：设置页不再出现「首页显示频道」；首页消息列表无「频道」伪会话；其它设置项不变。
+
+### 01:32 通知选项历史消息条数改用滑块（1-10，未提交）
+
+- 用户要求：「通知选项历史消息条数 用滑块，范围：1-10」。
+- `app/src/main/java/io/github/haperwu/modernqq/data/repository/SettingsRepositoryImpl.kt`：`NOTIFICATION_HISTORY_LIMITS` 由 `intArrayOf(3, 5, 7, 10)` 改为 `1..10`；新增 `NOTIFICATION_HISTORY_LIMIT_MIN = 1`、`NOTIFICATION_HISTORY_LIMIT_MAX = 10`；getter/setter 仍用 `in NOTIFICATION_HISTORY_LIMITS` 校验，越界回落默认 5（兼容旧存档 3/5/7/10）。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：`notificationHistoryLimit()` 由 `when (value) { 3,5,7,10 -> value; else -> 5 }` 改为 `if (value in 1..10) value else 5`。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/settings/NotificationOptionsScreen.kt`：Material 用 `Slider(valueRange=1f..10f, steps=8)` + 当前值文本替换 `FilterChip` 行；Miuix 用 `MiuixSlider`（`top.yukonga.miuix.kmp.basic.Slider` 别名）+ `MiuixText` 替换 `TextButton` 行；拖动时本地 `draft`（`mutableFloatStateOf`，`remember(uiState.notificationHistoryLimit)`）仅在 `onValueChangeFinished` 调 `onSetNotificationHistoryLimit(draft.roundToInt())`，避免拖动过程中反复 `onNotificationSettingsChanged()` 重发通知；删除 `FilterChip`/`TextButton`/`ButtonDefaults` 导入。
+- `app/src/main/res/values/strings_settings.xml`：`settings_notification_history_limit_summary` → 「通知中保留的最近消息条数（1-10）」。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 20s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 14s；APK 4,876,837 B，sha256 `bc9cba328eb2c09464473b51b375135601969d661cdcec84300bdbde7bd77161`（versionCode 仍 27 / 1.0.1，未 bump，未 commit）。
+- 装机验证 `7d047e79`：`adb install -r` Success；新 APK 路径 `/data/app/~~6ZgpAbeysn8AYhVE6OytWw==/io.github.haperwu.modernqq-8V_js-fakV50PHOiTsveeA==/base.apk`；LSPosed 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ push db → reboot → `boot_completed=1`；`dumpsys package` → `versionCode=27 versionName=1.0.1`；解锁冷启 QQ：`compose lifecycle -> RESUMED`、`FATAL_QQ=0`、截图 `/tmp/hl1c.png`。
+- 待用户点按验收：设置页/子页「历史消息条数」显示滑块（1-10 共 10 档，步进 1），松手后保存值并重建通知；Material/Miuix 两套 UI。
+
+### 01:20 通知新增「标为已读」按钮（未提交）
+
+- 用户要求：「通知上添加标为已读按钮 按了之后就清除通知」。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/ReplyReceiver.kt`：新增 `ACTION_MARK_READ = "io.github.haperwu.modernqq.action.MARK_READ"`，加入动态 receiver 的 `IntentFilter`（`addAction`），`onReceive` 分流 `handleMarkRead`：校验 `replyRouteMatches(chatId, data)` → 线程 `m3tim-mark-read` 里 `QqBridge.install()` → `QqBridge.setChatUnread(chatId, false)` → `finally` 中 `QqBridge.clearModuleNotification(chatId)`，全 try/catch + 日志（`notify: mark read received/chat=… ok=…/failed/rejected route`）。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：新增 `markReadAction(context, chatId, revision)`（title「标为已读」、icon `android.R.drawable.ic_menu_view`、action `ReplyReceiver.ACTION_MARK_READ`、data=`notifyReplyUri(chatId)`、requestCode `chatId.hashCode() xor 0x52454144`、`FLAG_UPDATE_CURRENT or FLAG_MUTABLE`、extras `EXTRA_CHAT_ID`/`EXTRA_REVISION`）；新增 `clearModuleNotification(chatId)`（清 `notifyLines`/`notifyCurrentRevisions`/`notifyAggByChat`/`lastNotifyRecord`、`manager.cancel(chatId.hashCode())`、`cancelNativeChatNotifications`，全 try/catch）；在 `maybePostMessageNotification` 与 `postMiPushNotification` 追加该 action。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 4s；APK 4,881,497 B，sha256 `1b113fa39603cff1f7aa8c144ab846ad2ebd4d6f35dfb060c8a148cb31ab3e86`（versionCode 仍 27 / 1.0.1，未 bump）。
+- 装机验证 `7d047e79`：`adb install -r` Success；LSPosed 重注册（enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot；`dumpsys package` → versionCode=27 / 1.0.1；解锁冷启 QQ：`reply: receiver registered`、会话列表正常、`FATAL_QQ=0`。
+- 待用户点按验收：通知上的「标为已读」→ 会话未读清零 + 该通知被清除；Material/Miuix 无关；未清通知时原「回复」行为不变。
+- 未决：用户 00:46 报告「回复一次后回复按钮就没了」，32 MiB logcat 已就绪，待复现日志后再查。
+
 ### 00:50 v1.0.1 装机与发布记录
 
 - 提交：`adbea2d release: v1.0.1 (versionCode 27)`，tag `27-1.0.1`；`git push origin main` 与 `git push origin 27-1.0.1` 成功。

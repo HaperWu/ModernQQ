@@ -157,7 +157,7 @@
     <string name="about_credits">界面设计与实现参考 Material3 TIM（@linx3141，GPL-3.0）、KernelSU Manager（GPL-3.0）与 Miuix（Apache-2.0），遵循各自开源许可。</string>
     <string name="about_github">GitHub</string>
     <string name="about_hide_desktop_icon">隐藏桌面图标</string>
-    <string name="about_hide_desktop_icon_summary">隐藏后仍可从 QQ 内的 ModernQQ「关于」页重新显示</string>
+    <string name="about_hide_desktop_icon_summary">隐藏后仍可从 LSPosed 打开</string>
     <string name="about_github_url">https://github.com/HaperWu/ModernQQ</string>
     <string name="about_third_party">使用的开源项目</string>
 

@@ -1,3 +1,45 @@
+## 隐藏桌面图标描述文案修正（2026-12-20 01:38；未提交）
+
+### 通知按钮消失修复（2026-12-20 10:10，待验收）
+
+- [x] 定位 ColorOS `SmallWindowReplyController`：同 id 更新会清 actions
+- [x] `allocateNotifyId` 改为每次发布新 id（不依赖 revision）
+- [x] 构建 + 装机 `7d047e79`（versionCode=27/1.0.1，FATAL_QQ=0）
+- [ ] 用户点按验证：回复后「回复」「标为已读」仍保留
+
+
+- [x] `strings.xml` `about_hide_desktop_icon_summary` → 「隐藏后仍可从 LSPosed 打开」（Material/Miuix 共用）
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 1s；assembleRelease BUILD SUCCESSFUL（APK 4,873,601 B，sha256 `943a766301080ab130838da337885e9015cd7157734dc8eefeb24729a2bf98bc`）
+- [x] 装机验证 `7d047e79`：install Success、LSPosed 重注册 + 重启、versionCode=27/1.0.1、冷启 QQ FATAL_QQ=0
+- [ ] 待用户验收：关于页该说明文字显示正确
+
+## 去掉「首页显示频道」设置选项（2026-12-20 01:34；未提交）
+
+- [x] 删除设置项及全部接线：`SettingsRepository`/`SettingsRepositoryImpl`（`KEY_SHOW_CHANNEL_ON_HOME`）/`SettingsUiState`（字段 + `onSetShowChannelOnHome`）/`SettingsViewModel`（映射 + `setShowChannelOnHome`）/`SettingsScreen`/`NotificationOptionsScreen`/`SettingsMaterial`/`SettingsMiuix`/`strings_settings` 两个字符串
+- [x] `ChatViewModel.kt`：删除 `showChannelOnHome` 读取与 prefs 监听、`homeSettingsPrefs`、`onCleared`、`withChannelEntry`/`channelEntryChat`；`composeHomeChats` 固定过滤掉 `ChannelEntryChatId`（首页不再插入频道入口）
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 4s；assembleRelease BUILD SUCCESSFUL in 58s（APK 4,873,629 B，sha256 `665e24df5219a751907b0ac5927f989fa0f15bb896d5fac8d546bf6ef6fe101a`）
+- [x] 装机验证 `7d047e79`：install Success、LSPosed 重注册 + 重启、versionCode=27/1.0.1、冷启 QQ `FATAL_QQ=0`、首页截图正常
+- [ ] 待用户点按验收：设置页无「首页显示频道」；首页无频道伪会话；Material/Miuix 两套 UI
+
+## 通知历史条数滑块 1-10（2026-12-20 01:32；未提交）
+
+- [x] 范围 `1..10`：`NOTIFICATION_HISTORY_LIMITS = 1..10` + `NOTIFICATION_HISTORY_LIMIT_MIN/MAX`，repo getter/setter `in 1..10`，越界回落 5
+- [x] `QqBridge.notificationHistoryLimit()` 接受 1..10，其他值回落 5
+- [x] `NotificationOptionsScreen.kt`：Material `Slider(valueRange=1f..10f, steps=8)` + 当前值文本；Miuix `Slider` + `MiuixText`；拖动用本地 `draft`，`onValueChangeFinished` 才提交（避免拖动时反复重发通知）
+- [x] `strings_settings.xml` 摘要改为「通知中保留的最近消息条数（1-10）」
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 20s；assembleRelease BUILD SUCCESSFUL in 1m 14s（APK 4,876,837 B，sha256 `bc9cba328eb2c09464473b51b375135601969d661cdcec84300bdbde7bd77161`）
+- [x] 装机验证 `7d047e79`：install Success、LSPosed 重注册 + 重启、versionCode=27/1.0.1、冷启 QQ `FATAL_QQ=0`
+- [ ] 待用户点按验收：滑块 1-10 可拖、松手保存、再次进入保留、通知历史条数按新值生效；Material/Miuix 两套 UI
+
+## 通知「标为已读」按钮（2026-12-20 01:20；未提交）
+
+- [x] `ReplyReceiver.kt`：`ACTION_MARK_READ` + filter `addAction` + `handleMarkRead`（校验路由 → `setChatUnread(chatId,false)` → `clearModuleNotification(chatId)`）
+- [x] `QqBridge.kt`：`markReadAction`（「标为已读」）+ `clearModuleNotification`，接入 `maybePostMessageNotification` 与 `postMiPushNotification`
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 11s；assembleRelease BUILD SUCCESSFUL in 1m 4s（APK 4,881,497 B，sha256 `1b113fa39603cff1f7aa8c144ab846ad2ebd4d6f35dfb060c8a148cb31ab3e86`）
+- [x] 装机验证 `7d047e79`：install Success、LSPosed 重注册 + 重启、versionCode=27/1.0.1、`reply: receiver registered`、`FATAL_QQ=0`
+- [ ] 待用户点按验收：通知「标为已读」→ 未读清零并清除通知
+- [ ] 未决：用户 00:46 报告「回复一次后回复按钮就没了」——32 MiB logcat 已就绪，待用户复现后抓日志定位
+
 ## 发版 v1.0.1（2026-12-20 00:45）
 
 - [x] 版本号 1.0.1 / 27（app/build.gradle.kts、module.prop）

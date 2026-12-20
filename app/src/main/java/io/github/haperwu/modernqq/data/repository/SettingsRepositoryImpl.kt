@@ -9,11 +9,9 @@ import io.github.haperwu.modernqq.ui.theme.ColorSpecVersion
 
 private const val SETTINGS_PREFS = "settings"
 
-/** 首页「频道」入口卡片显示开关（设置页与 ChatViewModel 共享）。 */
-const val KEY_SHOW_CHANNEL_ON_HOME = "show_channel_on_home"
 /** 通知方式：0=ModernQQ 接管通知（默认），1=QQ 原生通知（设置页与 QqBridge 共享）。 */
 const val KEY_NOTIFICATION_MODE = "notification_mode"
-/** ModernQQ 通知历史消息条数（可选 3/5/7/10，默认 5）。 */
+/** ModernQQ 通知历史消息条数（1-10，默认 5）。 */
 const val KEY_NOTIFICATION_HISTORY_LIMIT = "notification_history_limit"
 /** ModernQQ 通知是否带内联「回复」按钮/输入框（默认开）。 */
 const val KEY_NOTIFICATION_QUICK_REPLY = "notification_quick_reply"
@@ -23,7 +21,9 @@ const val KEY_NOTIFICATION_BUBBLES = "notification_bubbles"
 const val KEY_NOTIFICATION_SENDER_AVATARS = "notification_sender_avatars"
 /** 通知内回复后清除收到的历史消息（默认关）。 */
 const val KEY_NOTIFICATION_CLEAR_HISTORY = "notification_clear_history"
-val NOTIFICATION_HISTORY_LIMITS = intArrayOf(3, 5, 7, 10)
+val NOTIFICATION_HISTORY_LIMITS = 1..10
+const val NOTIFICATION_HISTORY_LIMIT_MIN = 1
+const val NOTIFICATION_HISTORY_LIMIT_MAX = 10
 const val DEFAULT_NOTIFICATION_HISTORY_LIMIT = 5
 
 class SettingsRepositoryImpl : SettingsRepository {
@@ -96,10 +96,6 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var showChatTopBarAvatar: Boolean
         get() = prefs.getBoolean("show_chat_top_bar_avatar", true)
         set(value) = prefs.edit { putBoolean("show_chat_top_bar_avatar", value) }
-
-    override var showChannelOnHome: Boolean
-        get() = prefs.getBoolean(KEY_SHOW_CHANNEL_ON_HOME, false)
-        set(value) = prefs.edit { putBoolean(KEY_SHOW_CHANNEL_ON_HOME, value) }
 
     override var showTopAppBar: Boolean
         get() = prefs.getBoolean("show_top_app_bar", true)

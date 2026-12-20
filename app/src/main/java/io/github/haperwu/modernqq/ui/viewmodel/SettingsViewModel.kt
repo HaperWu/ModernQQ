@@ -48,7 +48,6 @@ class SettingsViewModel(
                     enableNavigationBadge = repo.enableNavigationBadge,
                     enableDoubleTapPlusOne = repo.enableDoubleTapPlusOne,
                     showChatTopBarAvatar = repo.showChatTopBarAvatar,
-                    showChannelOnHome = repo.showChannelOnHome,
                     showTopAppBar = repo.showTopAppBar,
                     topAppBarStyle = repo.topAppBarStyle,
                     showNavigationBar = repo.showNavigationBar,
@@ -73,11 +72,6 @@ class SettingsViewModel(
     fun setShowChatTopBarAvatar(enabled: Boolean) {
         repo.showChatTopBarAvatar = enabled
         _uiState.update { it.copy(showChatTopBarAvatar = enabled) }
-    }
-
-    fun setShowChannelOnHome(enabled: Boolean) {
-        repo.showChannelOnHome = enabled
-        _uiState.update { it.copy(showChannelOnHome = enabled) }
     }
 
     /**
