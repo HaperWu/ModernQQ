@@ -1,3 +1,10 @@
+## QQ 9.3.95 适配（feat/qq-9.3.95）
+
+- [x] `QqUiHook.hookHostLifecycle` 补 hook 宿主声明的 `onResume` / `onWindowFocusChanged`（`mqq.app.AppActivity`、`SplashActivity`），加 300ms 去重与 `hookHostLifecycle` 日志
+- [x] `docs/QQ适配.md` 记录 Android 17 / QQ 9.3.95 生命周期 hook 变化
+- [x] 构建 compileDebugKotlin / assembleRelease 通过；真机 3B164300U8A00000 验证 UI 接管成功（`hosted compose ui on ...`、ComposeView、截图）
+- [ ] 待人工点按回归 QQ 9.3.95 其它桥接功能（聊天收发/群文件/群管理/通知跳转等）
+
 - [x] 通知选项「不推送 @全体成员」+ 例外群聊页：设置仓库/VM/两套 UI + 路由 `Route.NotificationAtAllExceptions`；QqBridge `shouldSuppressAtAllNotification`/`isAtAllRecord`/`isAtAllText`（kernel 通知、MiPush、:MSF 待机通知三路径均静默）；构建成功、装机验证开关/例外页/prefs 写入（HANDOFF 15:50，未提交）
 - [ ] 待用户验收「不推送 @全体成员」与例外群聊（真实 @全体消息触发；已随 v1.0.6 发布）
 - [x] 群聊免打扰开启后「收进群助手」子选项：QqBridge `isGroupInAssistant`/`setGroupInAssistant`（ASSISTANT↔RECEIVE）+ 两套 ChatInfo UI + fallback isMuted，装机验证通过并随 v1.0.5 发布（HANDOFF 12:25 / 13:45）
