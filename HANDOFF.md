@@ -1,3 +1,9 @@
+### 13:45 v1.0.5 装机与发布记录
+
+- 提交：`9d6c7cc release: v1.0.5 (versionCode 31)`，tag `31-1.0.5`；首次 push SSL 失败导致远端 tag 被指到旧 main，已 `--force` 重推，`git ls-remote origin` 确认 main 与 tag 均为 `9d6c7cc410ef895565144ffb0f9c8842e55731e5`。
+- 两仓库 release 均含 `ModernQQ-v1.0.5.apk`（4,883,229 B，sha256 `a36448211aadc4472a8f6439209a99440def00e9618fbf44d9d6af9b98f54dd2`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.0.5 (versionCode 31)`，https://github.com/HaperWu/ModernQQ/releases/tag/31-1.0.5）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.5`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/31-1.0.5）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；LSPosed 重新注册（`/data/app/~~S82Who0T5qbDdIudySZ95g==/io.github.haperwu.modernqq-jPeZs6tjw1K4sglzpt57Og==/base.apk`，enabled=1、scope=com.tencent.mobileqq）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=31 versionName=1.0.5`；冷启 QQ：焦点 `SplashActivity`、`loadRecentChats: 9 conversations`、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v105.png`。
+
 ### 12:25 群聊免打扰后新增「收进群助手」子选项（未提交）
 
 - 需求（m36545）：群聊添加到免打扰后出现子选项「收进群助手」。
