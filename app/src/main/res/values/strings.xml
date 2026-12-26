@@ -232,6 +232,8 @@
     <string name="chat_info_member_count">群成员（%d）</string>
     <string name="chat_info_pin">置顶聊天</string>
     <string name="chat_info_mute">消息免打扰</string>
+    <string name="chat_info_assistant">收进群助手</string>
+    <string name="chat_info_assistant_summary">收进群助手后，本群新消息将集中到群助手中，不提醒也不遗漏</string>
     <string name="chat_info_search_history">查找聊天记录</string>
     <string name="chat_info_clear">清空聊天记录</string>
     <string name="chat_info_report">投诉</string>

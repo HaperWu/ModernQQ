@@ -622,6 +622,12 @@ interface ChatSettingSource {
     /** 设置会话消息免打扰；成功返回 true。 */
     fun setChatMuted(chatId: String, muted: Boolean): Boolean = false
 
+    /** 群聊是否已收进群助手（GroupMsgMask=ASSISTANT）；非群聊或未知返回 null。阻塞，需在 IO 线程调用。 */
+    fun isGroupInAssistant(chatId: String): Boolean? = null
+
+    /** 设置群聊收进群助手（true=ASSISTANT 收进且不提醒，false=RECEIVE 仅免打扰）；成功返回 true。阻塞。 */
+    fun setGroupInAssistant(chatId: String, inAssistant: Boolean): Boolean = false
+
     /** 设置会话未读状态（true=标为未读，false=标为已读）；成功返回 true。阻塞。 */
     fun setChatUnread(chatId: String, unread: Boolean): Boolean = false
 

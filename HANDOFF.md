@@ -1,3 +1,22 @@
+### 12:25 群聊免打扰后新增「收进群助手」子选项（未提交）
+
+- 需求（m36545）：群聊添加到免打扰后出现子选项「收进群助手」。
+- 桥接（QqBridge.kt）：
+  - 抽取 `groupMsgMaskByName(name)`（NOTIFY/RECEIVE/ASSISTANT/SHIELD），`groupMsgMask(muted)` 复用之。
+  - 新增 `isGroupInAssistant(chatId): Boolean?`：群聊读 `groupMuteCache` 的 maskName / `TroopInfo.troopmask`，未知时 `batchQueryGroupMuteMasks` 现查；ASSISTANT→true，NOTIFY/RECEIVE/SHIELD→false。
+  - 新增 `setGroupInAssistant(chatId, inAssistant)`：`IKernelGroupService.setGroupMsgMask(groupCode, ASSISTANT|RECEIVE)`（ASSISTANT=收进群助手且不提醒；RECEIVE=仅免打扰），`IOperateCallback code==0` 为准；成功后更新 `groupMuteCache`（muted=true, maskName）、清 `chatInfoCache[chatId]`、`refreshChatsSoon()`；失败返回 false + 日志。
+  - `setChatMuted` 群分支成功后同步写 `groupMuteCache` 并清 `chatInfoCache`；关免打扰（NOTIFY）会把群移出群助手。
+  - `buildFallbackChat` 为不在主列表的群（含已收进群助手）按 mask 还原 `isMuted`，避免群助手内打开 ChatInfo 时免打扰显示为关闭、子选项消失。
+  - `QqChatSettingSource` 实现 `isGroupInAssistant` / `setGroupInAssistant`。
+- 数据源（AppDataSources.kt）：`ChatSettingSource` 新增带默认实现的 `isGroupInAssistant` / `setGroupInAssistant`（独立 App 不崩）。
+- 两套 UI（ChatInfoMaterial.kt / ChatInfoMiuix.kt）：仅 `chat.isGroup && muted` 时在「消息免打扰」下方显示「收进群助手」开关（Material 用 `Icons.Filled.AllInbox`，Miuix 用 `MiuixIcons.Community`），带说明文字；状态在免打扰开启时 IO 读取，切换走 `updateChatSetting` 乐观更新+失败回滚；`strings.xml` 新增 `chat_info_assistant` / `chat_info_assistant_summary`。
+- 构建：compileDebugKotlin BUILD SUCCESSFUL in 32s / 13s；assembleRelease BUILD SUCCESSFUL in 1m 16s → 4,883,253 B sha256 `057a07ee…`；修复 fallback 后 1m 11s → 4,883,233 B sha256 `35c7c5c6f23836051a6ba7211c5044b33edcd09684372a8d6b558bf390252dba`（版本未 bump，仍 30 / 1.0.4）。
+- 装机 `7d047e79` 验证（adb install -r → LSPosed 重注册 → reboot）：
+  - 12:13 打开 PenOSCrack 群 > 聊天信息 > 打开「消息免打扰」→ 出现「收进群助手」子开关（截图 `/tmp/ga4.png`）；`chatSetting: setChatMuted(tim_2_961114239, muted=true) ok=true code=0`。
+  - 12:14 打开「收进群助手」→ `setGroupInAssistant(tim_2_961114239, inAssistant=true) ok=true code=0 mask=ASSISTANT`；返回消息列表该群消失、出现「群助手」伪会话（截图 `/tmp/ga6.png`）；群助手页列出该群（`/tmp/ga7.png`）。
+  - 修复后 12:20 从群助手打开该群 ChatInfo → 「消息免打扰」与「收进群助手」均为开（`/tmp/gb2.png`）。
+  - 12:22 关闭「收进群助手」→ `inAssistant=false ok=true mask=RECEIVE`；12:23 关闭「消息免打扰」→ `muted=false ok=true`；群助手页显示「暂无群助手消息」（`/tmp/gb4.png`），主列表该群恢复（`/tmp/gb5.png`），`FATAL_QQ=0`。已恢复原状态（未改用户设置）。
+
 ### 10:10 v1.0.4 装机与发布记录
 
 - 提交：`1437cb5 release: v1.0.4 (versionCode 30)`，tag `30-1.0.4`；main 与 tag 均已 push 到 origin。

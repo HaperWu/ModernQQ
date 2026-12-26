@@ -14773,9 +14773,15 @@ internal object QqBridge {
         return data
     }
 
-    /** 最近会话里还没有该会话时（如刚创建的群），用本地 chatMeta 合成一个最小 ChatItem 供资料页使用。 */
+    /** 最近会话里还没有该会话时（如刚创建的群、已收进群助手的群），用本地 chatMeta 合成最小 ChatItem 供资料页使用。 */
     private fun buildFallbackChat(chatId: String): ChatItem? {
         val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: return null
+        // 群被收进群助手后不在主最近会话里，兜底也要还原免打扰状态（ASSISTANT/RECEIVE/SHIELD 均视为免打扰）。
+        val muted = if (meta.isGroup && meta.groupCode != 0L) {
+            cachedGroupMute(meta.groupCode)
+                ?: troopInfoGroupMute(meta.groupCode)
+                ?: (cachedGroupMaskName(meta.groupCode) == "ASSISTANT")
+        } else false
         return ChatItem(
             id = chatId,
             name = meta.name,
@@ -14783,6 +14789,7 @@ internal object QqBridge {
             timeLabel = "",
             avatarSeed = (meta.peerUin.shr(0).toInt() xor meta.peerUid.hashCode()),
             isGroup = meta.isGroup,
+            isMuted = muted,
         )
     }
 
@@ -17510,12 +17517,15 @@ internal object QqBridge {
      * NOTIFY = 接收消息并提醒（正常）；RECEIVE = 接收消息但不提醒（免打扰）；
      * ASSISTANT = 收进群助手且不提醒；SHIELD = 屏蔽群消息。
      */
-    private fun groupMsgMask(muted: Boolean): Any? {
+    private fun groupMsgMask(muted: Boolean): Any? =
+        groupMsgMaskByName(if (muted) "RECEIVE" else "NOTIFY")
+
+    /** 按枚举名取 GroupMsgMask：NOTIFY / RECEIVE / ASSISTANT / SHIELD。 */
+    private fun groupMsgMaskByName(wanted: String): Any? {
         val cl = hostClassLoader() ?: return null
         val maskClass = runCatching {
             Class.forName("com.tencent.qqnt.kernel.nativeinterface.GroupMsgMask", false, cl)
         }.getOrNull() ?: return null
-        val wanted = if (muted) "RECEIVE" else "NOTIFY"
         return maskClass.enumConstants?.firstOrNull { (it as? Enum<*>)?.name == wanted }
     }
 
@@ -17549,7 +17559,8 @@ internal object QqBridge {
                 Log.w(TAG, "chatSetting: $label no groupCode (peerUid=${meta.peerUid})")
                 return false
             }
-            val mask = groupMsgMask(muted) ?: run {
+            val maskName = if (muted) "RECEIVE" else "NOTIFY"
+            val mask = groupMsgMaskByName(maskName) ?: run {
                 Log.w(TAG, "chatSetting: $label GroupMsgMask enum unavailable")
                 return false
             }
@@ -17558,6 +17569,9 @@ internal object QqBridge {
                 return false
             }
             code = invokeOperateApi(label, service, "setGroupMsgMask", listOf(groupCode, mask))
+            if (code == 0) {
+                groupMuteCache[groupCode] = CachedGroupMute(muted, maskName, perfUptime())
+            }
         } else {
             val uid = meta.peerUid
             if (uid.isBlank()) {
@@ -17577,7 +17591,75 @@ internal object QqBridge {
             null
         }
         Log.i(TAG, "chatSetting: $label ok=${code == 0} code=$code readback=$readback")
-        if (code == 0) refreshChatsSoon()
+        if (code == 0) {
+            chatInfoCache.remove(chatId)
+            refreshChatsSoon()
+        }
+        return code == 0
+    }
+
+    /**
+     * 群聊是否已收进群助手（GroupMsgMask.ASSISTANT）；非群聊或未知返回 null。
+     * 阻塞，需在 IO 线程调用。
+     */
+    fun isGroupInAssistant(chatId: String): Boolean? {
+        if (!isHost) return null
+        val meta = ensureChatContext(chatId) ?: return null
+        if (!meta.isGroup) return null
+        val groupCode = meta.groupCode
+        if (groupCode == 0L) return null
+        var name = cachedGroupMaskName(groupCode) ?: troopInfoGroupMaskName(groupCode)
+        if (name == null || name !in groupMuteMaskNames) {
+            ensureServices()
+            batchQueryGroupMuteMasks(listOf(groupCode))
+            name = cachedGroupMaskName(groupCode) ?: troopInfoGroupMaskName(groupCode)
+        }
+        return when (name) {
+            "ASSISTANT" -> true
+            "NOTIFY", "RECEIVE", "SHIELD" -> false
+            else -> null
+        }
+    }
+
+    /**
+     * 设置群聊是否收进群助手（QQ 群设置同款 GroupMsgMask）：
+     * true → ASSISTANT（收进群助手且不提醒）；false → RECEIVE（仅免打扰，不提醒）。
+     * 成功返回 true；阻塞，需在 IO 线程调用；成功后刷新群免打扰缓存并刷新会话列表。
+     */
+    fun setGroupInAssistant(chatId: String, inAssistant: Boolean): Boolean {
+        if (!isHost) return false
+        if (!ensureServices()) return false
+        val meta = ensureChatContext(chatId) ?: run {
+            Log.w(TAG, "chatSetting: setGroupInAssistant($chatId) meta unavailable")
+            return false
+        }
+        if (!meta.isGroup) {
+            Log.w(TAG, "chatSetting: setGroupInAssistant($chatId) not a group")
+            return false
+        }
+        val groupCode = meta.groupCode
+        if (groupCode == 0L) {
+            Log.w(TAG, "chatSetting: setGroupInAssistant($chatId) no groupCode")
+            return false
+        }
+        val label = "setGroupInAssistant($chatId, inAssistant=$inAssistant)"
+        val maskName = if (inAssistant) "ASSISTANT" else "RECEIVE"
+        val mask = groupMsgMaskByName(maskName) ?: run {
+            Log.w(TAG, "chatSetting: $label GroupMsgMask enum unavailable")
+            return false
+        }
+        val service = waitForService(timeoutMs = 1_500L) { groupKernelService() } ?: run {
+            Log.w(TAG, "chatSetting: $label group service unavailable")
+            return false
+        }
+        val code = invokeOperateApi(label, service, "setGroupMsgMask", listOf(groupCode, mask))
+        Log.i(TAG, "chatSetting: $label ok=${code == 0} code=$code mask=$maskName")
+        if (code == 0) {
+            // 群助手里的群始终免打扰（mask=ASSISTANT 本身 muted）。
+            groupMuteCache[groupCode] = CachedGroupMute(true, maskName, perfUptime())
+            chatInfoCache.remove(chatId)
+            refreshChatsSoon()
+        }
         return code == 0
     }
 
@@ -29591,6 +29673,12 @@ internal class QqChatSettingSource : ChatSettingSource {
 
     override fun setChatMuted(chatId: String, muted: Boolean): Boolean =
         QqBridge.setChatMuted(chatId, muted)
+
+    override fun isGroupInAssistant(chatId: String): Boolean? =
+        QqBridge.isGroupInAssistant(chatId)
+
+    override fun setGroupInAssistant(chatId: String, inAssistant: Boolean): Boolean =
+        QqBridge.setGroupInAssistant(chatId, inAssistant)
 
     override fun setChatUnread(chatId: String, unread: Boolean): Boolean =
         QqBridge.setChatUnread(chatId, unread)

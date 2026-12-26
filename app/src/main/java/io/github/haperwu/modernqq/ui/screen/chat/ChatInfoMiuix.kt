@@ -90,6 +90,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Community
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Folder
 import top.yukonga.miuix.kmp.icon.extended.Pin
@@ -182,6 +183,7 @@ internal fun ChatInfoMiuix(
     // 开关状态会跟着重置为最新值，保证初始状态准确。
     var pinned by rememberSaveable(chat.id, chat.isPinned) { mutableStateOf(chat.isPinned) }
     var muted by rememberSaveable(chat.id, chat.isMuted) { mutableStateOf(chat.isMuted) }
+    var inAssistant by rememberSaveable(chat.id) { mutableStateOf(false) }
     val onPinnedChange: (Boolean) -> Unit = { checked ->
         scope.updateChatSetting(
             context = context,
@@ -205,6 +207,30 @@ internal fun ChatInfoMiuix(
                 AppDataSources.chatSettingSource?.setChatMuted(chat.id, checked) ?: false
             },
         )
+    }
+    val onAssistantChange: (Boolean) -> Unit = { checked ->
+        scope.updateChatSetting(
+            context = context,
+            newValue = checked,
+            hostOnlyMessage = hostOnlyMessage,
+            failedMessage = settingFailedMessage,
+            setLocal = { inAssistant = it },
+            sourceCall = {
+                AppDataSources.chatSettingSource?.setGroupInAssistant(chat.id, checked) ?: false
+            },
+        )
+    }
+    // 免打扰开启时读取群消息设置是否为「收进群助手」（ASSISTANT）；关闭免打扰时隐藏该项。
+    LaunchedEffect(chat.id, chat.isGroup, muted) {
+        if (!AppDataSources.hasLiveChatSettings || !chat.isGroup || !muted) {
+            inAssistant = false
+            return@LaunchedEffect
+        }
+        inAssistant = withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.chatSettingSource?.isGroupInAssistant(chat.id)
+            }.getOrNull()
+        } ?: false
     }
     // 宿主内优先真实成员列表大小（QQ 缓存的 memberCount 可能偏大）。
     val memberCount = effectiveMemberCount(data)
@@ -451,6 +477,22 @@ internal fun ChatInfoMiuix(
                             checked = muted,
                             onCheckedChange = onMutedChange,
                         )
+                        if (chat.isGroup && muted) {
+                            SwitchPreference(
+                                title = stringResource(R.string.chat_info_assistant),
+                                summary = stringResource(R.string.chat_info_assistant_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = MiuixIcons.Community,
+                                        contentDescription = null,
+                                        tint = colorScheme.onBackground,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                    )
+                                },
+                                checked = inAssistant,
+                                onCheckedChange = onAssistantChange,
+                            )
+                        }
                         if (chat.isGroup && role.canManage) {
                             SwitchPreference(
                                 title = stringResource(R.string.group_manage_all_mute),

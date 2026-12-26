@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AllInbox
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -167,6 +168,7 @@ internal fun ChatInfoMaterial(
     // 开关状态会跟着重置为最新值，保证初始状态准确。
     var pinned by rememberSaveable(chat.id, chat.isPinned) { mutableStateOf(chat.isPinned) }
     var muted by rememberSaveable(chat.id, chat.isMuted) { mutableStateOf(chat.isMuted) }
+    var inAssistant by rememberSaveable(chat.id) { mutableStateOf(false) }
     val onPinnedChange: (Boolean) -> Unit = { checked ->
         scope.updateChatSetting(
             context = context,
@@ -190,6 +192,30 @@ internal fun ChatInfoMaterial(
                 AppDataSources.chatSettingSource?.setChatMuted(chat.id, checked) ?: false
             },
         )
+    }
+    val onAssistantChange: (Boolean) -> Unit = { checked ->
+        scope.updateChatSetting(
+            context = context,
+            newValue = checked,
+            hostOnlyMessage = hostOnlyMessage,
+            failedMessage = settingFailedMessage,
+            setLocal = { inAssistant = it },
+            sourceCall = {
+                AppDataSources.chatSettingSource?.setGroupInAssistant(chat.id, checked) ?: false
+            },
+        )
+    }
+    // 免打扰开启时读取群消息设置是否为「收进群助手」（ASSISTANT）；关闭免打扰时隐藏该项。
+    LaunchedEffect(chat.id, chat.isGroup, muted) {
+        if (!AppDataSources.hasLiveChatSettings || !chat.isGroup || !muted) {
+            inAssistant = false
+            return@LaunchedEffect
+        }
+        inAssistant = withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.chatSettingSource?.isGroupInAssistant(chat.id)
+            }.getOrNull()
+        } ?: false
     }
     // 宿主内优先真实成员列表大小（QQ 缓存的 memberCount 可能偏大）。
     val memberCount = effectiveMemberCount(data)
@@ -396,6 +422,17 @@ internal fun ChatInfoMaterial(
                             checked = muted,
                             onCheckedChange = onMutedChange,
                         )
+                    }
+                    if (chat.isGroup && muted) {
+                        item {
+                            SegmentedSwitchItem(
+                                icon = Icons.Filled.AllInbox,
+                                title = stringResource(R.string.chat_info_assistant),
+                                summary = stringResource(R.string.chat_info_assistant_summary),
+                                checked = inAssistant,
+                                onCheckedChange = onAssistantChange,
+                            )
+                        }
                     }
                     if (chat.isGroup && role.canManage) {
                         item {
