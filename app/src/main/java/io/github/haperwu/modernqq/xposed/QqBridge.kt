@@ -15990,7 +15990,7 @@ internal object QqBridge {
 
 
     // ---------------------------------------------------------------------
-    // 群公告：走 QQ 的 H5 通道（web.qun.qq.com/cgi-bin/announce/list_announce）
+    // 群公告：走 QQ 的 H5 通道（web.qun.qq.com/cgi-bin/announce/get_t_list）
     // ---------------------------------------------------------------------
 
     /** 拿到 web.qun.qq.com 的 Cookie 和 skey 候选（系统 WebView Cookie → pskey/skey 兜底）。 */
@@ -16128,41 +16128,62 @@ internal object QqBridge {
                 }
             }
         }
-        val pskey = runCatching {
+        val pskeyMap = runCatching {
             val managerClass = Class.forName(
                 "com.tencent.mobileqq.pskey.api.IPskeyManager", false, cl,
             )
             val service = runtime.javaClass
                 .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, managerClass, "")
-            val callbackClass = Class.forName("com.tencent.mobileqq.pskey.api.a", false, cl)
+                .invoke(runtime, managerClass, "") ?: return@runCatching null
+            val getPskey = service.javaClass.methods.firstOrNull {
+                it.name == "getPskey" && it.parameterCount == 2 &&
+                    it.parameterTypes[0].isArray &&
+                    it.parameterTypes[0].componentType == String::class.java
+            } ?: return@runCatching null
+            val callbackClass = getPskey.parameterTypes[1]
+            Log.i(TAG, "mannounce pskey: service=${service.javaClass.name} callback=${callbackClass.name}")
             val latch = CountDownLatch(1)
-            val result = java.util.concurrent.atomic.AtomicReference<String?>()
-            val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
-                if (method.name == "onSuccess") {
-                    val map = args?.getOrNull(0) as? Map<*, *>
-                    result.set(
-                        map?.entries
-                            ?.mapNotNull { entry -> entry.value as? String }
-                            ?.firstOrNull { it.isNotBlank() },
-                    )
-                    latch.countDown()
-                } else if (method.name == "onFail") {
-                    latch.countDown()
+            var map: Map<*, *>? = null
+            var failMsg = ""
+            val callback = Proxy.newProxyInstance(
+                callbackClass.classLoader ?: cl, arrayOf(callbackClass),
+            ) { _, method, args ->
+                when (method.name) {
+                    "onSuccess" -> {
+                        map = args?.getOrNull(0) as? Map<*, *>
+                        latch.countDown()
+                    }
+                    "onFail" -> {
+                        failMsg = args?.joinToString(",") { it.toString() }.orEmpty()
+                        latch.countDown()
+                    }
                 }
                 defaultValueFor(method.returnType)
             }
-            val domains = arrayOf("qun.qq.com", "web.qun.qq.com", "qq.com")
-            service.javaClass.methods
-                .firstOrNull { it.name == "getPskey" && it.parameterCount == 2 }
-                ?.invoke(service, domains, callback)
-            latch.await(6, TimeUnit.SECONDS)
-            result.get()
-        }.getOrNull()
-        if (!pskey.isNullOrBlank()) {
-            val cookie = "uin=o$uin; p_uin=o$uin; skey=$pskey; p_skey=$pskey"
-            Log.i(TAG, "mannounce cookie via pskey service (len=${pskey.length})")
-            result.add(cookie to pskey)
+            getPskey.invoke(service, arrayOf("qun.qq.com", "web.qun.qq.com"), callback)
+            val done = latch.await(6, TimeUnit.SECONDS)
+            Log.i(
+                TAG,
+                "mannounce pskey: done=$done keys=${map?.keys?.map { it.toString() }} " +
+                    "lens=${map?.values?.map { (it as? String)?.length }} fail=$failMsg",
+            )
+            map
+        }.onFailure { Log.w(TAG, "mannounce pskey failed: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
+        val pskeyValue = pskeyMap?.entries
+            ?.firstOrNull {
+                (it.key as? String).orEmpty().contains("qun.qq.com") &&
+                    (it.value as? String).orEmpty().isNotBlank()
+            }?.value as? String
+            ?: pskeyMap?.values?.mapNotNull { it as? String }?.firstOrNull { it.isNotBlank() }
+        if (!pskeyValue.isNullOrBlank()) {
+            Log.i(TAG, "mannounce cookie via pskey service (len=${pskeyValue.length})")
+            result.add("uin=o$uin; p_uin=o$uin; p_skey=$pskeyValue" to pskeyValue.take(10))
+            result.add("uin=o$uin; p_uin=o$uin; p_skey=$pskeyValue" to pskeyValue)
+            val skeySnapshot = result.toList()
+                .filter { it.first.contains("skey=") && !it.first.contains("p_skey=") }
+            skeySnapshot.forEach { (skeyCookie, skeyKey) ->
+                result.add("$skeyCookie; p_skey=$pskeyValue" to skeyKey)
+            }
         }
         if (result.isEmpty()) Log.w(TAG, "mannounce pskey not found")
         return result
@@ -16213,21 +16234,16 @@ internal object QqBridge {
             }.distinct()
             for ((testCookie, bknKey) in combos) {
                 val variant = bknFromSkey(bknKey)
-                val testForm = "qid=$groupCode&bkn=$variant&ft=23&s=-1&n=10&i=1"
-                val testBody = postForm(
-                    "https://web.qun.qq.com/cgi-bin/announce/list_announce",
-                    testForm,
-                    testCookie,
-                )
-                val testEc = runCatching {
-                    org.json.JSONObject(testBody.orEmpty()).optInt("ec", -1)
-                }.getOrDefault(-1)
+                val testBody = httpGet(announceListUrl(groupCode, variant, "-1"), testCookie)
+                val testRoot = runCatching { org.json.JSONObject(testBody.orEmpty()) }.getOrNull()
+                val testEc = testRoot?.optInt("ec", -1) ?: -1
+                val testOk = testRoot != null && (testEc == 0 || testRoot.has("feeds") || testRoot.has("inst"))
                 Log.i(
                     TAG,
                     "mannounce try cookie=${testCookie.take(40)} bknKey=${bknKey.take(16)} " +
-                        "bkn=$variant ec=$testEc",
+                        "bkn=$variant ec=$testEc ok=$testOk recv=${testBody?.length ?: 0}",
                 )
-                if (testEc == 0) {
+                if (testOk) {
                     cookie = testCookie
                     bkn = variant
                     loggedIn = true
@@ -16244,21 +16260,11 @@ internal object QqBridge {
         var pages = 0
         while (pages < 6) {
             pages++
-            val form = buildString {
-                append("qid=").append(groupCode)
-                append("&bkn=").append(bkn)
-                append("&ft=23&s=").append(startIndex).append("&n=10&i=1")
-                if (firstPage) append("&ni=1")
-            }
-            val body = postForm(
-                "https://web.qun.qq.com/cgi-bin/announce/list_announce",
-                form,
-                cookie,
-            ) ?: break
+            val body = httpGet(announceListUrl(groupCode, bkn, startIndex), cookie) ?: break
             val root = runCatching { org.json.JSONObject(body) }.getOrNull() ?: break
             val ec = root.optInt("ec", -1)
-            if (ec != 0) {
-                Log.w(TAG, "mannounce list ec=$ec body=${body.take(200)}")
+            if (ec != 0 && !root.has("feeds") && !root.has("inst")) {
+                Log.w(TAG, "mannounce list ec=$ec body=${body.take(300)}")
                 break
             }
             Log.i(TAG, "mannounce body: ${body.take(300)}")
@@ -16327,6 +16333,34 @@ internal object QqBridge {
         value = value.filter { it.code >= 0x20 || it == '\n' || it == '\t' }
         return value.trim()
     }
+
+    /** 公告列表 H5 接口（GET get_t_list，需 qun.qq.com 的 p_skey Cookie；MiraiGo/NapCat 同款参数）。 */
+    private fun announceListUrl(groupCode: Long, bkn: String, s: String): String {
+        val encodedS = java.net.URLEncoder.encode(s, "UTF-8")
+        return "https://web.qun.qq.com/cgi-bin/announce/get_t_list" +
+            "?bkn=$bkn&qid=$groupCode&ft=23&ni=1&n=20&i=1&log_read=1&platform=1&s=$encodedS"
+    }
+
+    private fun httpGet(url: String, cookie: String): String? = runCatching {
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.setRequestProperty("Cookie", cookie)
+        connection.setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Version/4.0 Chrome/126.0 Mobile Safari/537.36 MQQBrowser/6.2",
+        )
+        connection.setRequestProperty("Referer", "https://web.qun.qq.com/mannounce/index.html")
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        Log.i(TAG, "mannounce get $code ${body.length}B")
+        body.takeIf { code in 200..299 && it.isNotBlank() }
+    }.onFailure {
+        Log.w(TAG, "mannounce get failed: ${it.javaClass.simpleName} ${it.message}")
+    }.getOrNull()
 
     private fun postForm(url: String, form: String, cookie: String): String? = runCatching {
         val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
@@ -16455,9 +16489,10 @@ internal object QqBridge {
             .replace("&nbsp;", "")
             .replace(Regex("\\s+"), "")
             .take(300)
-        if (remote.isNotEmpty()) {
-            // 远端（H5/SSO）已经拿到完整公告：本地旧缓存大多是被 groupMemo 截断的旧数据，
-            // 直接以远端为准，避免重复 + 截断条目。
+        // 只有真正的远端公告（H5 / 0x852_48 / hook 捕获，id 非 memo、非 msg_）才能覆盖本地完整缓存；
+        // memo 是群资料里的公告兜底（groupMemo 常被截断），msg_ 是聊天卡片摘要，都可能不完整。
+        val authoritative = remote.filter { it.id != "memo" && !it.id.startsWith("msg_") }
+        if (authoritative.isNotEmpty()) {
             val cleaned = remote
                 .sortedByDescending { it.timeMillis }
                 .distinctBy { normalize(it.content) }
@@ -16483,8 +16518,26 @@ internal object QqBridge {
             }
             return cleaned
         }
-        // 远端失败：读 v2 本地缓存兜底；旧格式（截断数据）直接丢弃并清理
-        val stored = runCatching {
+        // 远端缺失或只有 memo / msg_ 兜底：优先读 v2 本地缓存，避免截断文本覆盖完整历史。
+        val stored = readStoredNoticeHistory(file)
+        if (stored.isEmpty()) return remote
+        val merged = stored.toMutableList()
+        remote.forEach { notice ->
+            if (notice.id == "memo" && notice.content.isBlank()) return@forEach
+            val norm = normalize(notice.content)
+            val covered = norm.isNotBlank() && stored.any { existing ->
+                val value = normalize(existing.content)
+                value == norm || value.startsWith(norm) || norm.startsWith(value)
+            } || notice.id == "memo" && stored.any { it.id == "memo" }
+            if (!covered) merged.add(notice)
+        }
+        return merged.sortedByDescending { it.timeMillis }
+    }
+
+    /** 读取 v2 本地公告历史缓存（只读；旧格式 v!=2 的文件会删除并视为空）。 */
+    private fun readStoredNoticeHistory(file: java.io.File): List<GroupNotice> {
+        if (!file.isFile) return emptyList()
+        return runCatching {
             val root = org.json.JSONObject(file.readText())
             if (root.optInt("v", 0) != 2) {
                 file.delete()
@@ -16503,11 +16556,8 @@ internal object QqBridge {
                     timeMillis = obj.optLong("time"),
                 )
             }
-        }.getOrDefault(emptyList())
-        return stored.sortedByDescending { it.timeMillis }
+        }.getOrDefault(emptyList()).sortedByDescending { it.timeMillis }
     }
-
-
 
     /** 从 QQ 主数据库 TroopNotificationCache 里取某群的公告 feeds 原始数据。 */
     private fun queryNoticeRows(groupCode: Long): List<ByteArray> {

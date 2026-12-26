@@ -1,3 +1,35 @@
+### 09:40 群公告「看不全」修复验证通过（pskey 根因）
+
+- 真正根因：H5 接口本身没问题（实测 `GET get_t_list` 与页面 JS 的 `POST list_announce` 都可用），问题在 Cookie 缺少 `qun.qq.com` 的 `p_skey`：缺它时服务端返回 `ec=1`（页面 JS 注释：`群公告首屏 ec=1(pskey未下发)`）。
+- QQ 9.2.55 的 pskey 回调接口已变为混淆名 `fk1.a`，原代码写死 `com.tencent.mobileqq.pskey.api.a` 导致 `Class.forName` 失败被吞；改为从 `IPskeyManager.getPskey(String[], callback)` 的 `parameterTypes[1]` 动态取回调接口，用 `Proxy` 实现 `onSuccess/onFail`，等待 6s。
+- 实测日志（09:35）：`mannounce pskey: service=com.tencent.mobileqq.pskey.api.impl.PskeyManagerImpl callback=fk1.a`、`done=true keys=[qun.qq.com] lens=[44]`、`mannounce cookie via pskey service (len=44)` → `ec=0 ok=true recv=12459B` → `mannounce web notices: 11 (pages=1)` → `refreshGroupNotices(961114239): 11 notices (dbRows=1 web=11 48=0 captured=0 raw=0)`；群公告页显示 11 条完整公告（首条 2026-12-21 18:26 全文可见）。
+- 代码补充：`resolveMannounceAuth()` 在拿到 pskey 后追加 `uin/p_uin; p_skey=…` 两种 bkn 变体，并把 pskey 拼进已有 skey cookie；注释更正为 `get_t_list`。
+- 构建/装机：`compileDebugKotlin` BUILD SUCCESSFUL in 39s；`assembleRelease` BUILD SUCCESSFUL in 2m 12s；APK 4,878,465 B，sha256 `e8481f0e9808760c92686048fd6d632fee57cb99bc86026c0fa9367a0133b045`（未 bump 版本，仍 29/1.0.3）；装机 `7d047e79`：install Success → LSPosed 重注册 → reboot → `boot_completed=1` → `versionCode=29 versionName=1.0.3`、logcat 32 MiB。
+- 已按用户要求改为自己导航验证：`uiautomator dump` 取坐标 → `input tap` 打开群聊 → 聊天信息 → 群公告卡片 → 截图 `/tmp/nav6.png` 显示完整公告。
+
+### 09:10 群公告「看不全」根因定位与 H5 接口修复（未提交）
+
+- 用户打开公告页抓到的日志（08:52）：`perf: loadGroupNotices cache … size=1`、`notice=68ch`（只有本地截断 memo）；H5 拉取全部 `mannounce post 200 69B ec=1`；`auth candidates: [I0(long)]`、`0x852_48 no auth bytes`。
+- 根因 1：`fetchNoticesFromWeb` 用的接口 `POST /cgi-bin/announce/list_announce` 不存在（QQ 9.2.55 dex 中真实接口是 `GET /cgi-bin/announce/get_t_list`，参数 `bkn,qid,ft=23,ni=1,n=20,i=1,log_read=1,platform=1,s=-1`；参考 MiraiGo `client/http_api.go` / NapCat `webapi.ts`）。
+- 根因 2：QQ 9.2.55 反射方法名变化：`TroopAnnouncementHandler.S(String)` 不存在（混淆方法 `C2/D2/H2/I2…`）；`TroopInfoHandler.m0/t0` → 现为 `I0(long)`，且返回空；本地 `TroopNotificationCache.xmlBytes` 为混淆字节，`getLatestMemo()` 只返回 `extDBInfo.strLastAnnouncement ?: troopmemo`。
+- 修复：`QqBridge.kt` 新增 `announceListUrl()` 与 `httpGet()`；`fetchNoticesFromWeb` 改为 GET `get_t_list`，成功判定 `ec==0 || has("feeds") || has("inst")`，列表解析保持 `feeds`/`inst` 的 `fid/pubt/msg.text`（与 MiraiGo 的 `groupNoticeRsp` 一致）；Cookie 候选组合沿用 TicketManager skey/p_skey 变体。
+- 构建：compileDebugKotlin BUILD SUCCESSFUL in 13s；assembleRelease BUILD SUCCESSFUL in 2m 20s；APK 4,876,781 B，sha256 `07e9b291d3b69eb2e46d8733cacc266f025450c96da8955d4220990ce087416c`（版本未 bump，0.9.9 之后的 29/1.0.3 仍为 29/1.0.3）。
+- 装机 `7d047e79`：install Success；LSPosed 重注册（`/data/app/~~YiHLiWNZ2NVrzbRrSwd2MQ==/io.github.haperwu.modernqq-rDq5-0Gj0VQ4KdRKNQLe_g==/base.apk`，enabled=1、scope=com.tencent.mobileqq）→ reboot → `boot_completed=1`；`versionCode=29 versionName=1.0.3`；logcat 扩到 32 MiB；冷启 QQ `onPackageReady`/`loadRecentChats` 正常，`FATAL_QQ=0`。
+
+### 08:20 群公告看不全修复（未提交）
+
+- 用户报告（m35793）：「群公告看不全」。
+- 根因：
+  1. `QqBridge.mergeNoticeHistory` 只要 `remote` 非空就当作远端完整公告覆盖本地 `m3tim_notices/<groupCode>.json` 缓存；但快路径在 DB/hook 为空时只返回单条 `id="memo"` 的群资料兜底公告（`groupMemo` 常被截断），于是截断文本会覆盖/顶掉本地完整历史，线上刷新全失败时只剩这一段。
+  2. `ChatNoticeScreen` 事件回调只在列表为空时才用 `loadChatInfo().notice`，缓存里的 memo 不会更新为 SSO 刷新后的完整 memo；`ChatNoticeDetailScreen` 不监听 `LiveEvents.dataUpdates`，快路径进入详情后后台刷新完成也不会刷新正文。
+- 修复：
+  - `QqBridge.kt:16448` `mergeNoticeHistory`：仅 `id` 非 `memo` 且非 `msg_` 的远端公告才写入缓存；否则读 v2 本地缓存（新增 `readStoredNoticeHistory:16504`）并合并去重，本地为空时才返回远端兜底，不把截断 memo 落盘。
+  - `ChatNoticeScreen.kt`：收到 NOTICES/CHAT_INFO/MEMBERS 更新时，若缓存条目 `id=="memo"` 且 `info.notice` 更长则替换内容。
+  - `ChatNoticeDetailScreen.kt`：新增 `LiveEvents.dataUpdates` 监听重读详情；`loadGroupNotice` 优先用更长的新 memo 覆盖 memo 条目。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 44s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 32s（APK 4,876,301 B，sha256 `6313578b7361aedb...`，版本仍 29/1.0.3）。
+- 装机 `7d047e79`：install Success；LSPosed 重注册（新 APK `/data/app/~~y-OHT8Hqs8WgQA_tB-8EiA==/io.github.haperwu.modernqq-1PMDgI9zyYSlBQxzg9ZRYg==/base.apk`）→ reboot → `boot_completed=1`；`versionCode=29 versionName=1.0.3`；冷启 QQ `loadRecentChats: 9 conversations`、`FATAL_QQ=0`；截图 `/tmp/gn4.png`。
+- 待用户点按验收：群公告列表/详情显示完整正文与历史；后台刷新完成后详情自动更新。
+
 ### 10:50 v1.0.3 装机与发布记录
 
 - 提交：`c593536 release: v1.0.3 (versionCode 29)`，tag `29-1.0.3`；main 与 tag 均已 push 到 origin（首次 push 网络超时，重试成功）。

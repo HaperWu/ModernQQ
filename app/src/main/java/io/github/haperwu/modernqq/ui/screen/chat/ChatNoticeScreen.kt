@@ -120,17 +120,27 @@ fun ChatNoticeScreen(chatId: String) {
                 val info = withContext(Dispatchers.IO) {
                     runCatching { AppDataSources.chatSource?.loadChatInfo(chatId) }.getOrNull()
                 }
-                notices = if (freshList.isEmpty() && !info?.notice.isNullOrBlank()) {
-                    listOf(
-                        GroupNotice(
-                            id = "memo",
-                            title = "群公告",
-                            content = info.notice,
-                            timeMillis = 0L,
-                        ),
-                    )
-                } else {
-                    freshList
+                val memoContent = info?.notice.orEmpty()
+                notices = when {
+                    freshList.isEmpty() -> if (memoContent.isNotBlank()) {
+                        listOf(
+                            GroupNotice(
+                                id = "memo",
+                                title = "群公告",
+                                content = memoContent,
+                                timeMillis = 0L,
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    else -> freshList.map { item ->
+                        if (item.id == "memo" && memoContent.length > item.content.length) {
+                            item.copy(content = memoContent)
+                        } else {
+                            item
+                        }
+                    }
                 }
                 if (info != null) {
                     groupName = info.chat.name

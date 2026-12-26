@@ -1,3 +1,14 @@
+- [x] 群公告「看不全」已修：根因是缺 `qun.qq.com` 的 p_skey（ec=1）；`IPskeyManager.getPskey` 回调接口改为动态反射（`fk1.a`），实测 `get_t_list` 返回 11 条完整公告（HANDOFF 09:40）
+- [ ] 群公告次级数据源：SSO 0x852_48 的 auth 反射（`I0(long)` 返回空）与本地 `TroopNotificationCache` 混淆字节仍待适配（H5 可用后优先级低）
+## 群公告看不全修复（2026-12-26 08:20；未提交）
+
+- [x] `mergeNoticeHistory` 只在非 memo/msg_ 远端公告时覆盖缓存；新增 `readStoredNoticeHistory`，memo/msg_ 只合并不覆盖
+- [x] `ChatNoticeScreen` 刷新事件用更长 `info.notice` 替换 memo 条目
+- [x] `ChatNoticeDetailScreen` 监听 `LiveEvents.dataUpdates` 重载；`loadGroupNotice` 用更长 memo 覆盖
+- [x] 构建：compileDebugKotlin BUILD SUCCESSFUL in 44s；assembleRelease SUCCESSFUL（APK 4,876,301 B，versionCode=29/1.0.3）
+- [x] 装机 `7d047e79`：install Success、LSPosed 重注册 + 重启、`versionCode=29/1.0.3`、冷启 QQ `FATAL_QQ=0`
+- [ ] 待用户点按验收：群公告列表/详情完整显示；后台刷新后详情自动更新
+
 ## 隐藏桌面图标描述文案修正（2026-12-20 01:38；未提交）
 
 ### 搜索分区顺序（2026-12-20 10:40，待验收）

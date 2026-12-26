@@ -10,6 +10,8 @@ import io.github.haperwu.modernqq.data.model.GroupNotice
 import io.github.haperwu.modernqq.data.repository.ChatRepository
 import io.github.haperwu.modernqq.data.repository.MessageRepository
 import io.github.haperwu.modernqq.data.source.AppDataSources
+import io.github.haperwu.modernqq.data.source.DataUpdate
+import io.github.haperwu.modernqq.data.source.LiveEvents
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
@@ -27,6 +29,23 @@ fun ChatNoticeDetailScreen(chatId: String, noticeId: String) {
         // 兜底逻辑必须保证 loaded 一定置 true，避免异常/无数据时永久停留在加载态。
         notice = runCatching { loadGroupNotice(chatId, noticeId) }.getOrNull()
         loaded = true
+    }
+    // 后台公告/资料刷新完成后自动重读详情：首屏可能只拿到被 groupMemo 截断的兜底公告。
+    LaunchedEffect(chatId, noticeId) {
+        if (!AppDataSources.hasLiveDataSource) return@LaunchedEffect
+        LiveEvents.dataUpdates.collect { update ->
+            if (update.chatId == chatId &&
+                (update.kind == DataUpdate.Kind.NOTICES ||
+                    update.kind == DataUpdate.Kind.CHAT_INFO ||
+                    update.kind == DataUpdate.Kind.MEMBERS)
+            ) {
+                val fresh = runCatching { loadGroupNotice(chatId, noticeId) }.getOrNull()
+                if (fresh != null) {
+                    notice = fresh
+                    loaded = true
+                }
+            }
+        }
     }
 
     val onBack: () -> Unit = { navigator.pop() }
@@ -47,16 +66,23 @@ private suspend fun loadGroupNotice(chatId: String, noticeId: String): GroupNoti
     val source = AppDataSources.chatSource
     val list: List<GroupNotice> = if (source != null) {
         val liveNotices = withContext(Dispatchers.IO) { source.loadGroupNotices(chatId) }.orEmpty()
-        if (liveNotices.isNotEmpty()) {
-            liveNotices
-        } else {
-            val memoNotice = withContext(Dispatchers.IO) { source.loadChatInfo(chatId) }
-                ?.notice
-                .orEmpty()
-            if (memoNotice.isNotBlank()) {
-                listOf(GroupNotice(id = "memo", title = "群公告", content = memoNotice, timeMillis = 0L))
-            } else {
-                emptyList()
+        val memoNotice = withContext(Dispatchers.IO) { source.loadChatInfo(chatId) }
+            ?.notice
+            .orEmpty()
+        when {
+            liveNotices.isEmpty() -> {
+                if (memoNotice.isNotBlank()) {
+                    listOf(GroupNotice(id = "memo", title = "群公告", content = memoNotice, timeMillis = 0L))
+                } else {
+                    emptyList()
+                }
+            }
+            else -> liveNotices.map { item ->
+                if (item.id == "memo" && memoNotice.length > item.content.length) {
+                    item.copy(content = memoNotice)
+                } else {
+                    item
+                }
             }
         }
     } else {
