@@ -7,7 +7,7 @@
 **差异集中在产品层（版本号、权限、组件名、落盘目录）**，这些必须由候选列表 + 分层回退来兜。
 
 - 宿主包名：`com.tencent.mobileqq`
-- 实测基线：**QQ 9.3.75（versionCode 16920）**
+- 实测基线：**QQ 9.3.75（versionCode 16920）**；已验证兼容 **QQ 9.3.95（versionCode 17218，Android 17）**
 - 模块作用域：`app/src/main/resources/META-INF/xposed/scope.list` = `com.tencent.mobileqq`
 - 日志 TAG：`ModernQQ`（启动时会打 `ModernQQ host com.tencent.mobileqq 9.3.75 (16920)`）
 
@@ -36,8 +36,9 @@
 
 只处理 `SplashActivity`（QQ 的主框架页 / 登录页），其它 Activity 暂时保留 QQ 原样。
 
-- `Activity.onResume`：首帧进入主界面时挂载（QQ 在 `onCreate` 里 `setContentView`，`onResume` 时 decorView 已就绪）；
-- `Activity.onWindowFocusChanged(true)`：补挂一次，防止 QQ 之后重建/替换界面把覆盖层冲掉；
+- `onResume`：首帧进入主界面时挂载（QQ 在 `onCreate` 里 `setContentView`，`onResume` 时 decorView 已就绪）；
+- `onWindowFocusChanged(true)`：补挂一次，防止 QQ 之后重建/替换界面把覆盖层冲掉；
+- **QQ 9.3.95 / Android 17 起**：只 hook 框架 `Activity.onResume` / `Activity.onWindowFocusChanged` 抓不到回调（UI 不接管、也无登录重试日志）。除框架 hook 外，还在宿主声明的 `mqq.app.AppActivity.onResume`、`mqq.app.AppActivity.onWindowFocusChanged`、`SplashActivity.onWindowFocusChanged` 上补 hook，并做 300ms 事件去重；日志会输出 `hookHostLifecycle <class>: onResume/onWindowFocusChanged/...`。
 - 返回键：QQ 走 `SplashActivity.doOnKeyDown(KEYCODE_BACK)` → `MainFragment.doOnKeyDown`，**不到 `onBackPressed`**，
   所以必须在 `SplashActivity` 这一层截住，先交给 Compose 的返回分发；
 - `doOnActivityResult` / `newIntent` / 外部跳转（`JumpActivity`）同样在这一层接。

@@ -1,3 +1,11 @@
+### 16:12 feat/qq-9.3.95：适配 QQ 9.3.95（Android 17）UI 接管未挂载
+
+- 现象：模块与全部 hook 正常安装、日志有 `host com.tencent.mobileqq 9.3.95 (17218)`，但无 `hosted compose ui` / 无登录重试日志，界面保持 QQ 原生。
+- 根因：只 hook 框架 `Activity.onResume` / `Activity.onWindowFocusChanged` 在 Android 17 + QQ 9.3.95 上抓不到回调；QQ 的 `mqq.app.AppActivity` 自己声明了 `onResume`，`com.tencent.mobileqq.activity.SplashActivity` 自己声明了 `onWindowFocusChanged`。
+- 修复：`xposed/QqUiHook.kt` 的 `hookHostLifecycle` 在保留 onStop/onDestroy 的基础上补 hook 宿主声明的 `onResume` / `onWindowFocusChanged`（`mqq.app.AppActivity`、`SplashActivity`），复用 `onActivityEvent` 并加 300ms 去重（宿主调 super 时框架/宿主两条 hook 都命中）；新增 `hookHostLifecycle <class>: ...` 日志。`docs/QQ适配.md` 同步补充升级注意点。
+- 构建：`:app:compileDebugKotlin` / `:app:assembleRelease` 均 BUILD SUCCESSFUL（分支基于 upstream/main `cb73268`）；APK 4,890,905 B，sha256 `fbdc8e0015b3aa64687fa83ab86f40905799b9f9875571e22be80da65b29a576`（本地无 MQ_KEYSTORE，走 debug 签名，装机前卸载了原 release 签名版本；LSPosed Vector v2.2 新 schema：`modules.enabled=1` + `scope(mid, app_pkg_name, user_id)`）。
+- 真机验证（3B164300U8A00000，Android 17）：安装 + 重启后冷启 QQ，日志出现 `hookHostLifecycle mqq.app.AppActivity: onResume/onWindowFocusChanged/onStop/onDestroy`、`hookHostLifecycle com.tencent.mobileqq.activity.SplashActivity: onWindowFocusChanged/onDestroy`、`host com.tencent.mobileqq 9.3.95 (17218)`、`hosted compose ui on com.tencent.mobileqq.activity.SplashActivity, moduleRes=true`；`uiautomator dump` 可见 `androidx.compose.ui.platform.ComposeView`，截图为 Compose 消息页（`/tmp/qq9395/after3.png`、`verified2.png`；rebase 后最终 APK 验证截图 `/tmp/qq9395/final-pr3.png`）；桥接日志 `loadRecentChats: 104 conversations`、`loadContacts: 152 friends` 正常，`FATAL_QQ=0`。
+- 备注：ColorOS `LOG_FLOWCTRL` 有每进程 300 行配额（冷启动日志洪峰会丢弃部分行，例如 `hosted compose ui` 偶尔被丢）；用 `uiautomator` 的 ComposeView + 截图交叉确认。
 ### 16:00 v1.0.6 装机与发布记录
 
 - 提交：`a3b4524 release: v1.0.6 (versionCode 32)`，tag `32-1.0.6`；main 与 tag 均已 push 到 origin。
