@@ -1,3 +1,51 @@
+### 21:40 撤回重新编辑：多条撤回互不覆盖（未提交）
+
+- 需求（m37425 / m37426）：新消息撤回后旧消息的「重新编辑」也会消失。
+- 根因：`RecallReeditStore` 每个 chatId 只存一条 `_tip` / `_text`，新撤回覆盖旧撤回；`ChatDetailScreen` / 两套 UI 也只传单个 `RecallReedit`。
+- 修改：
+  - `RecallReeditStore.kt` 改为按 chatId 存 JSON 映射「灰条消息 id → 原文」，每群最多保留 50 条；`load` 返回 `Map<String, String>`，`save(context, chatId, tipMessageId, text)` 合并写入。
+  - `ChatDetailScreen.kt`：状态改为 `recallReedits: Map<String, String>`；撤回成功后追加到 map 并落盘；向两套 UI 传 `recallReedits`。
+  - `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：参数改为 `recallReedits`；`onRecallReedit: (String) -> Unit` 接收原文；`ChatMessageItem*` 改为 `recallReeditText` + `onRecallReedit: ((String) -> Unit)?`，按每条灰条各自取值。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 11s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 8s；APK 4,892,637 B，sha256 `5874e0557aab468274cfbfdbf7d3204efcc3c3da3c7b1a7a0f3531bdb09af554`（未 bump，仍 32 / 1.0.6）。
+- 装机 `7d047e79`：install Success → LSPosed 重注册（新路径 `/data/app/~~3u9GxLUp_YsPlsqBcnwWWA==/io.github.haperwu.modernqq-u6XyWQGK-aIimVt3qIJSOA==/base.apk`）→ reboot → `boot_completed=1`；`versionCode=32 versionName=1.0.6`；冷启 QQ 焦点 `SplashActivity`、`FATAL_QQ=0`；截图 `/tmp/rr4.png`。
+
+### 21:35 撤回重新编辑持久化（未提交）
+
+- 需求（m37399）：「退出聊天后重新进入重新编辑就没了」。
+- 实现：
+  - 新增 `ui/screen/chat/RecallReeditStore.kt`：SharedPreferences `modernqq_recall_reedit`，按 `chatId` 保存 `_tip`（撤回灰条消息 id）与 `_text`（被撤回原文），`load/save` 均 `runCatching`。
+  - `ChatDetailScreen.kt`：`recallReedit` 初值改为 `RecallReeditStore.load(context, chat.id)`；撤回成功后同时 `RecallReeditStore.save(context, chat.id, reedit)`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 4s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 4s；APK 4,892,845 B，sha256 `38642c3245f65996cab63a6a2f62c2e2daf9face088eb2f2c3a75b63986fd621`（未 bump，仍 32 / 1.0.6）。
+- 装机 `7d047e79`：install Success → LSPosed 重注册（新路径 `/data/app/~~j0-tqgnkxZK-N-FTaWtdjQ==/io.github.haperwu.modernqq-YwqYBqsOlRloPcoaGGGxxQ==/base.apk`）→ reboot → `boot_completed=1`；`versionCode=32 versionName=1.0.6`；冷启 QQ 焦点 `SplashActivity`、`FATAL_QQ=0`；截图 `/tmp/rr3.png`。
+
+### 21:25 重新编辑放进灰色框里（未提交）
+
+- 需求（m37373）：重新编辑放进灰色框里。
+- 修改：`ChatDetailMaterial.kt` 的 `SystemMessageMaterial` 与 `ChatDetailMiuix.kt` 的 `SystemMessageMiuix` 去掉外层 Row，把「重新编辑」可点文本放进灰条 Surface/Box 内部，与灰条文字同一行，内边距统一由灰条容器提供。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 6s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 4s；APK 4,889,697 B，sha256 `a66fb851279621b20996493ecabc859d681fede6bb1a9a24da0f8d484dd0d8b2`（未 bump，仍 32 / 1.0.6）。
+- 装机 `7d047e79`：install Success → LSPosed 重注册 → reboot → `boot_completed=1`；版本 `versionCode=32 versionName=1.0.6`；冷启 QQ 日志 `ModernQQ: loadContacts: 3 friends`、`msfWake: cancel chain (app foreground)`，`FATAL_QQ=0`；截图 `/tmp/rr2.png`。
+
+### 21:05 撤回消息「重新编辑」（未提交）
+
+- 需求（m37192）：撤回重新编辑功能。
+- 实现：
+  - `ui/screen/chat/ChatDetailScreen.kt`：新增 `internal data class RecallReedit(val tipMessageId: String, val text: String)`；`onRecallMessage` 在撤回前记录自己 TEXT 消息文本与旧消息 id 集合，撤回成功并 reload 后查找新增/同 id 的「撤回」SYSTEM 灰条，记录 `recallReedit` 状态并传给两套 ChatDetail。
+  - `ui/screen/chat/ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：新增参数 `recallReedit`；`onRecallReedit` 把原文写回 `composer.onTextChange`、清 `@` 目标、收起面板、`chatInputFocusRequester.requestFocus()` + `imeController.requestShow("recall-reedit")`；`ChatMessageItem*` 把匹配灰条的 `onReedit` 传给 `SystemMessage*`。
+  - `SystemMessageMaterial` / `SystemMessageMiuix` 新增 `onReedit`，在「撤回」灰条右侧显示主色「重新编辑」可点文本。
+  - `res/values/strings_chat.xml` 新增 `chat_recall_reedit`（重新编辑）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 12s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 8s；APK 4,891,913 B，sha256 `75551bfbbb64f1740e89605855e7f531dcfc5871dfa928571a474ca02504f075`（版本未 bump，仍 32 / 1.0.6）。
+- 装机 `7d047e79`：`adb install -r` Success → LSPosed 重注册（新路径 `/data/app/~~Nl9CBg-LzIrbOPEathAmTQ==/io.github.haperwu.modernqq-Rl-QuQSaP7qEyXMD8104Sg==/base.apk`）→ reboot → `boot_completed=1`；冷启 QQ：`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/rr1.png`。
+
+### 20:40 频道列表去掉「[无消息]」（未提交）
+
+- 需求（m37129）：频道去掉“[无消息]”。
+- 根因：`QqBridge.mapRecentContact` 对 abstract 为空的会话统一兜底 `"[无消息]"`，QQ 频道（guild，chatType=16）摘要始终为空，因此列表每行都显示 `[无消息]`。
+- 修改：
+  - `xposed/QqBridge.kt`（~4865）：`ifBlank` 兜底改为 `when { isTroopAssistant -> "点击查看收进群助手的群消息"; isGuild -> ""; else -> "[无消息]" }`。
+  - `ui/screen/chat/ChatMaterial.kt`（`ChatListRowMaterial` 的 `supportingContent`）与 `ui/screen/chat/ChatMiuix.kt`（列表行摘要 `Text`）改为摘要为空时不渲染摘要行（两套 UI 同步）。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 33s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 21s；APK 4,889,861 B，sha256 `29f10ed1f250e9892c1916acbbffb17585324c5ba9f8de15d160417533bd1905`（版本未 bump，仍 32 / 1.0.6）。
+- 装机 `7d047e79`：`adb install -r` Success → LSPosed 重注册（新路径 `/data/app/~~iqsM7FHt2PEdypQqsLBLVw==/io.github.haperwu.modernqq-X5-JjxgtsFKS1mLBn6Dj0g==/base.apk`，enabled=1、scope=com.tencent.mobileqq）→ reboot → `boot_completed=1`；冷启 QQ：`loadRecentChats: 9 conversations`、`FATAL_QQ=0`；截图 `/tmp/gd1.png`：腾讯QQ频道# 行不再显示 `[无消息]`，摘要行收起，其余会话（如 PenOSCrack 交流群无摘要时仍显示 `[无消息]`）不变。
+
 ### 16:00 v1.0.6 装机与发布记录
 
 - 提交：`a3b4524 release: v1.0.6 (versionCode 32)`，tag `32-1.0.6`；main 与 tag 均已 push 到 origin。

@@ -4862,7 +4862,7 @@ internal object QqBridge {
         val lastMessage = buildString {
             append(summaryPrefix)
             append(lastContent ?: fallbackPreview)
-        }.ifBlank { if (isTroopAssistant) "点击查看收进群助手的群消息" else "[无消息]" }
+        }.ifBlank { when { isTroopAssistant -> "点击查看收进群助手的群消息"; isGuild -> ""; else -> "[无消息]" } }
 
         val draftFlag = (invokeGetter(info, "getDraftFlag") as? Number)?.toInt() ?: 0
         val draftList = invokeGetter(info, "getDraft") as? List<*>

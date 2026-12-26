@@ -565,11 +565,13 @@ internal fun ChatListRowMaterial(
                 }
             },
             supportingContent = {
-                Text(
-                    text = summary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (summary.isNotEmpty()) {
+                    Text(
+                        text = summary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             },
             trailingContent = {
                 Column(

@@ -261,6 +261,7 @@ internal fun ChatDetailMiuix(
     onClearReply: () -> Unit = {},
     onDeleteMessage: (ChatMessage) -> Unit = {},
     onRecallMessage: (ChatMessage) -> Unit = {},
+    recallReedits: Map<String, String> = emptyMap(),
     onFileClick: (ChatMessage) -> Unit = {},
     downloadingFileMsgId: Long = 0L,
     fileDownloadProgress: Int = -1,
@@ -493,6 +494,13 @@ internal fun ChatDetailMiuix(
     }
 
     val chatInputFocusRequester = remember { FocusRequester() }
+    val onRecallReedit: (String) -> Unit = { text ->
+        composer.onTextChange(text)
+        composer.clearAtTargets()
+        composer.closePanels()
+        runCatching { chatInputFocusRequester.requestFocus() }
+        imeController.requestShow("recall-reedit")
+    }
     // 打开面板前记录键盘是否展开：关闭面板时若之前是展开状态则恢复键盘，否则保持收起不动 IME。
     var imeWasVisibleBeforePanel by remember { mutableStateOf(false) }
     val onTogglePanel: (ChatPanel) -> Unit = { target ->
@@ -834,6 +842,8 @@ internal fun ChatDetailMiuix(
                                         selfGroupName = selfGroupName,
                                         senderRole = item.message.groupRoleOf(memberRoles),
                                         onArkGroupNoticeClick = onArkGroupNoticeClick,
+                                        recallReeditText = recallReedits[item.message.id],
+                                        onRecallReedit = onRecallReedit,
                                     )
                                 }
                             }
@@ -958,6 +968,8 @@ internal fun ChatMessageItemMiuix(
     selfGroupName: String? = null,
     senderRole: GroupMemberRole? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
+    recallReeditText: String? = null,
+    onRecallReedit: ((String) -> Unit)? = null,
 ) {
     val message = item.message
     Column(
@@ -973,6 +985,7 @@ internal fun ChatMessageItemMiuix(
                 text = message.content,
                 raw = message.systemRaw,
                 unknown = message.systemUnknown,
+                onReedit = recallReeditText?.let { text -> onRecallReedit?.let { cb -> { cb(text) } } },
             )
         } else {
             MessageRowMiuix(
@@ -2419,6 +2432,7 @@ private fun SystemMessageMiuix(
     text: String,
     raw: String = "",
     unknown: Boolean = false,
+    onReedit: (() -> Unit)? = null,
 ) {
     var showRaw by remember { mutableStateOf(false) }
     val hasRaw = raw.isNotBlank()
@@ -2435,14 +2449,28 @@ private fun SystemMessageMiuix(
                 .background(colorScheme.surfaceContainerHigh)
                 .then(if (hasRaw) Modifier.clickable { showRaw = true } else Modifier),
         ) {
-            Text(
-                // 认不出来的灰条：正文是兜底文案，后面明确提示可以看原文。
-                text = if (unknown && hasRaw) "$text · $hint" else text,
-                fontSize = 11.sp,
-                color = colorScheme.onSurfaceVariantSummary,
-                maxLines = 2,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            )
+            ) {
+                Text(
+                    // 认不出来的灰条：正文是兜底文案，后面明确提示可以看原文。
+                    text = if (unknown && hasRaw) "$text · $hint" else text,
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2,
+                )
+                if (onReedit != null) {
+                    Text(
+                        text = stringResource(R.string.chat_recall_reedit),
+                        fontSize = 11.sp,
+                        color = colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .clickable { onReedit() },
+                    )
+                }
+            }
         }
     }
     if (hasRaw) {

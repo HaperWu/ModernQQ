@@ -637,16 +637,18 @@ private fun ChatRowContentMiuix(
                         )
                     }
                 }
-                Text(
-                    text = summary,
-                    // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。
-                    modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight(550),
-                    color = secondaryColor,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                if (summary.isNotEmpty()) {
+                    Text(
+                        text = summary,
+                        // 滚动中暂停跑马灯，减少滚动期间的持续 layout/动画开销。
+                        modifier = if (scrolling) Modifier else Modifier.basicMarquee(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight(550),
+                        color = secondaryColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
             Column(
                 modifier = Modifier.padding(start = 12.dp),

@@ -102,6 +102,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  *
  * 导航约定：MainActivity 通过 `Route.ChatDetail(chatId)` 调用，签名保持不变。
  */
+/** 撤回后「重新编辑」：灰条消息 id + 原消息文本。 */
+internal data class RecallReedit(val tipMessageId: String, val text: String)
+
 @Composable
 fun ChatDetailScreen(
     chatId: String,
@@ -1539,9 +1542,19 @@ private fun ChatDetailContent(
             }
         }
     }
+    // 撤回后灰条旁的「重新编辑」入口（QQ 同款）；按灰条消息 id → 原文保存，多条撤回互不覆盖。
+    var recallReedits by remember(chat.id) {
+        mutableStateOf(RecallReeditStore.load(context, chat.id))
+    }
     // 长按菜单 - 撤回消息（菜单只在自己发送且 2 分钟内的消息上显示该项）
     val onRecallMessage: (ChatMessage) -> Unit = { message ->
         val msgId = message.chatRecordMsgId
+        val reeditText = if (message.type == ChatMessageType.TEXT && message.content.isNotBlank()) {
+            message.content
+        } else {
+            null
+        }
+        val oldIds = baseMessages.map { it.id }.toSet()
         if (msgId == 0L) {
             android.widget.Toast.makeText(
                 context,
@@ -1569,6 +1582,17 @@ private fun ChatDetailContent(
                     if (reloaded != null) {
                         baseMessages = reloaded
                         localMessages = emptyList()
+                        if (reeditText != null) {
+                            val tip = reloaded.lastOrNull {
+                                it.type == ChatMessageType.SYSTEM &&
+                                    it.content.contains("撤回") &&
+                                    (it.id !in oldIds || it.id == message.id)
+                            }
+                            if (tip != null) {
+                                recallReedits = recallReedits + (tip.id to reeditText)
+                                RecallReeditStore.save(context, chat.id, tip.id, reeditText)
+                            }
+                        }
                     }
                     withContext(Dispatchers.IO) {
                         io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
@@ -2261,6 +2285,7 @@ private fun ChatDetailContent(
             showTopBarAvatar = showChatTopBarAvatar,
             onDeleteMessage = onDeleteMessage,
             onRecallMessage = onRecallMessage,
+            recallReedits = recallReedits,
             onFileClick = onFileClick,
             downloadingFileMsgId = downloadingFileMsgId,
             fileDownloadProgress = fileDownloadProgress,
@@ -2328,6 +2353,7 @@ private fun ChatDetailContent(
             showTopBarAvatar = showChatTopBarAvatar,
             onDeleteMessage = onDeleteMessage,
             onRecallMessage = onRecallMessage,
+            recallReedits = recallReedits,
             onFileClick = onFileClick,
             downloadingFileMsgId = downloadingFileMsgId,
             fileDownloadProgress = fileDownloadProgress,
