@@ -1,3 +1,9 @@
+### 16:00 v1.0.6 装机与发布记录
+
+- 提交：`a3b4524 release: v1.0.6 (versionCode 32)`，tag `32-1.0.6`；main 与 tag 均已 push 到 origin。
+- 两仓库 release 均含 `ModernQQ-v1.0.6.apk`（4,889,829 B，sha256 `e9e02f8d4d15385fb54499d5fb77c50bc81c09f4d61356be3033d5c213807fa3`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.0.6 (versionCode 32)`，https://github.com/HaperWu/ModernQQ/releases/tag/32-1.0.6）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.6`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/32-1.0.6）；模块仓库首次创建 release 上传资源报 404，重试成功（两仓库资源 digest 与本地一致）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；LSPosed 重新注册（新路径 `/data/app/~~ryAuOkYh38OVmsMA7n65xg==/io.github.haperwu.modernqq-YjSMBDDe7rZpsgbDiLOIdg==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=32 versionName=1.0.6`；冷启 QQ：`loadRecentChats: 9 conversations, avatars=8, c2cAvatars=6/7, groupAvatars=2/2`、`FATAL_QQ=0`；截图 `/tmp/v106.png`。
+
 ### 15:56 v1.0.6 发版记录
 
 - 版本：`versionCode = 32` / `versionName = "1.0.6"`；`module.prop` → `version=1.0.6` / `versionCode=32`。

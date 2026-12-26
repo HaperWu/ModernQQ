@@ -1,5 +1,5 @@
 - [x] 通知选项「不推送 @全体成员」+ 例外群聊页：设置仓库/VM/两套 UI + 路由 `Route.NotificationAtAllExceptions`；QqBridge `shouldSuppressAtAllNotification`/`isAtAllRecord`/`isAtAllText`（kernel 通知、MiPush、:MSF 待机通知三路径均静默）；构建成功、装机验证开关/例外页/prefs 写入（HANDOFF 15:50，未提交）
-- [ ] 待用户验收「不推送 @全体成员」与例外群聊（真实 @全体消息触发；随 v1.0.6 验收）
+- [ ] 待用户验收「不推送 @全体成员」与例外群聊（真实 @全体消息触发；已随 v1.0.6 发布）
 - [x] 群聊免打扰开启后「收进群助手」子选项：QqBridge `isGroupInAssistant`/`setGroupInAssistant`（ASSISTANT↔RECEIVE）+ 两套 ChatInfo UI + fallback isMuted，装机验证通过并随 v1.0.5 发布（HANDOFF 12:25 / 13:45）
 - [x] 群公告「看不全」已修并随 v1.0.4 发布：根因是缺 `qun.qq.com` 的 p_skey（ec=1）；`IPskeyManager.getPskey` 回调接口改为动态反射（`fk1.a`），实测 `get_t_list` 返回 11 条完整公告（HANDOFF 09:40 / 10:10）
 - [ ] 群公告次级数据源：SSO 0x852_48 的 auth 反射（`I0(long)` 返回空）与本地 `TroopNotificationCache` 混淆字节仍待适配（H5 可用后优先级低）
