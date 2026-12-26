@@ -57,6 +57,10 @@ data class SettingsUiState(
     val notificationSenderAvatars: Boolean = true,
     /** 通知内回复后清除收到的历史消息。 */
     val notificationClearHistory: Boolean = false,
+    /** 群聊 @全体成员 不推送通知。 */
+    val notificationSuppressAtAll: Boolean = false,
+    /** 「不推送 @全体成员」的例外群聊 chatId 集合（仍推送 @全体成员）。 */
+    val notificationAtAllExceptions: Set<String> = emptySet(),
 )
 
 @Immutable
@@ -72,4 +76,6 @@ data class SettingsScreenActions(
     val onSetNotificationBubbles: (Boolean) -> Unit,
     val onSetNotificationSenderAvatars: (Boolean) -> Unit,
     val onSetNotificationClearHistory: (Boolean) -> Unit,
+    val onSetNotificationSuppressAtAll: (Boolean) -> Unit,
+    val onOpenNotificationAtAllExceptions: () -> Unit,
 )

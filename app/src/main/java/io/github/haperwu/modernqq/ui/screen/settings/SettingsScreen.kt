@@ -32,6 +32,8 @@ fun SettingPager(navigator: Navigator) {
         onSetNotificationBubbles = { enabled -> viewModel.setNotificationBubbles(enabled) },
         onSetNotificationSenderAvatars = { enabled -> viewModel.setNotificationSenderAvatars(enabled) },
         onSetNotificationClearHistory = { enabled -> viewModel.setNotificationClearHistory(enabled) },
+        onSetNotificationSuppressAtAll = { enabled -> viewModel.setNotificationSuppressAtAll(enabled) },
+        onOpenNotificationAtAllExceptions = { navigator.push(Route.NotificationAtAllExceptions) },
     )
 
     when (LocalUiMode.current) {

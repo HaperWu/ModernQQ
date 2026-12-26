@@ -34,6 +34,12 @@
     <string name="settings_notification_sender_avatars_summary">群聊通知中显示发送者 QQ 头像</string>
     <string name="settings_notification_clear_history">回复后清除历史</string>
     <string name="settings_notification_clear_history_summary">在通知里回复后只保留自己发送的消息</string>
+    <string name="settings_notification_suppress_at_all">不推送 @全体成员</string>
+    <string name="settings_notification_suppress_at_all_summary">群聊收到 @全体成员 时不提醒、不发送通知</string>
+    <string name="settings_notification_at_all_exceptions">例外群聊</string>
+    <string name="settings_notification_at_all_exceptions_summary">这些群聊的 @全体成员 仍会正常推送</string>
+    <string name="settings_notification_at_all_exceptions_note">开启「不推送 @全体成员」后，以下群聊的 @全体成员 仍会正常提醒；其他群聊静默。</string>
+    <string name="settings_notification_at_all_exceptions_empty">暂无群聊</string>
     <string name="account_switch_unavailable">多账号切换仅在 QQ 中可用</string>
     <string name="account_switch_failed">切换账号失败</string>
 </resources>

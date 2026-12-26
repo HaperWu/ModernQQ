@@ -27246,6 +27246,10 @@ internal object QqBridge {
         io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_SENDER_AVATARS
     private const val NOTIFICATION_CLEAR_HISTORY_KEY =
         io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_CLEAR_HISTORY
+    private const val NOTIFICATION_SUPPRESS_AT_ALL_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_SUPPRESS_AT_ALL
+    private const val NOTIFICATION_AT_ALL_EXCEPTIONS_KEY =
+        io.github.haperwu.modernqq.data.repository.KEY_NOTIFICATION_AT_ALL_EXCEPTIONS
 
     /** 与 [readNotificationModeSetting] 相同的三级读取链：HostSettingsPrefs → modernqq_host.xml → 模块远端偏好。 */
     private fun readNotificationSettingInt(key: String, defaultValue: Int): Int {
@@ -27311,6 +27315,72 @@ internal object QqBridge {
 
     internal fun isNotificationClearHistoryEnabled(): Boolean =
         runCatching { readNotificationSettingBool(NOTIFICATION_CLEAR_HISTORY_KEY, false) }.getOrDefault(false)
+
+    /** 与 [readNotificationSettingInt] 相同的三级读取链：HostSettingsPrefs → modernqq_host.xml → 模块远端偏好。 */
+    private fun readNotificationSettingString(key: String, defaultValue: String): String {
+        runCatching {
+            AppEnvironment.context
+                .getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getString(key, defaultValue)
+        }.getOrNull()?.let { return it }
+        runCatching {
+            val app = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication")
+                .invoke(null) as? Context ?: return@runCatching null
+            val dir = app.applicationInfo?.dataDir ?: return@runCatching null
+            val file = java.io.File(dir, "shared_prefs/${HostPaths.HOST_PREFS}.xml")
+            if (!file.exists()) return@runCatching null
+            Regex("""<string name="${Regex.escape(key)}">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
+                .find(file.readText())?.groupValues?.get(1)
+        }.getOrNull()?.let { return it }
+        return runCatching {
+            ModernQQModule.instance
+                ?.getRemotePreferences("settings")
+                ?.getString(key, defaultValue)
+        }.getOrNull() ?: defaultValue
+    }
+
+    internal fun isNotificationSuppressAtAllEnabled(): Boolean =
+        runCatching { readNotificationSettingBool(NOTIFICATION_SUPPRESS_AT_ALL_KEY, false) }.getOrDefault(false)
+
+    internal fun isNotificationAtAllException(chatId: String): Boolean = runCatching {
+        if (chatId.isBlank()) return@runCatching false
+        readNotificationSettingString(NOTIFICATION_AT_ALL_EXCEPTIONS_KEY, "")
+            .split('|')
+            .any { it.trim() == chatId }
+    }.getOrDefault(false)
+
+    /** 当前会话的 @全体成员 是否应静默：开启开关且不在例外群聊名单中。 */
+    internal fun shouldSuppressAtAllNotification(chatId: String): Boolean = runCatching {
+        isNotificationSuppressAtAllEnabled() && !isNotificationAtAllException(chatId)
+    }.getOrDefault(false)
+
+    /** 文本里是否出现群 @全体成员 提示（离线推送/待机通知只有文本可用）。 */
+    internal fun isAtAllText(vararg texts: String?): Boolean =
+        texts.any { !it.isNullOrEmpty() && it.contains("@全体成员") }
+
+    /** 消息元素或 MsgRecord.atType 是否包含群 @全体成员（AT_TYPE_ALL=1）。 */
+    private fun isAtAllRecord(record: Any?): Boolean = runCatching {
+        val rec = record ?: return@runCatching false
+        val elements = invokeGetter(rec, "getElements") as? List<*> ?: emptyList<Any?>()
+        for (element in elements) {
+            element ?: continue
+            val text = invokeGetter(element, "getTextElement") ?: continue
+            val atType = (invokeGetter(text, "getAtType") as? Number)?.toInt() ?: 0
+            if ((atType and AT_TYPE_ALL) != 0) return true
+            val content = invokeGetter(text, "getContent") as? String
+            if (content != null && content.contains("@全体成员")) return true
+        }
+        val rawAtType = (invokeGetter(rec, "getAtType") as? Number)?.toInt() ?: 0
+        (rawAtType and AT_TYPE_ALL) != 0
+    }.getOrDefault(false)
+
+    /** :MSF 待机离线通知用（只有标题/正文/chatId 文本）。 */
+    internal fun shouldSuppressStandbyAtAll(info: StandbyNotifyHook.PushInfo): Boolean = runCatching {
+        if (!isAtAllText(info.title, info.message)) return@runCatching false
+        val chatId = info.chatId ?: "tim_${info.chatType}_${info.peerUin}"
+        shouldSuppressAtAllNotification(chatId)
+    }.getOrDefault(false)
 
     /** 设置页改了通知子选项后调用：按新选项重建已有模块通知。 */
     internal fun onNotificationSettingsChanged() {
@@ -29108,6 +29178,10 @@ internal object QqBridge {
         val handleAt = android.os.SystemClock.uptimeMillis()
         lastModuleHandleAt = handleAt
         if (preview.isMe) return
+        if (shouldSuppressAtAllNotification(chatId) && isAtAllRecord(record)) {
+            Log.i(TAG, "notify: skip at-all chat=$chatId")
+            return
+        }
         if (isNotifyEcho(chatId, preview)) {
             Log.i(TAG, "notify: skip echo chat=$chatId")
             return
@@ -29295,6 +29369,12 @@ internal object QqBridge {
             return false
         }
         val info = chatId?.let { notifyChatInfo(it) }
+        if (chatId != null && shouldSuppressAtAllNotification(chatId) &&
+            isAtAllText(title, content)
+        ) {
+            Log.i(TAG, "notify: mipush skip at-all chat=$chatId")
+            return false
+        }
         val revision = java.util.UUID.randomUUID().toString()
         val body = content.replace('\n', ' ').take(80).ifBlank { "[新消息]" }
         val builder = if (android.os.Build.VERSION.SDK_INT >= 26) {

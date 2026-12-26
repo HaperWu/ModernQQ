@@ -21,6 +21,10 @@ const val KEY_NOTIFICATION_BUBBLES = "notification_bubbles"
 const val KEY_NOTIFICATION_SENDER_AVATARS = "notification_sender_avatars"
 /** 通知内回复后清除收到的历史消息（默认关）。 */
 const val KEY_NOTIFICATION_CLEAR_HISTORY = "notification_clear_history"
+/** 群聊 @全体成员 不推送通知（默认关）。 */
+const val KEY_NOTIFICATION_SUPPRESS_AT_ALL = "notification_suppress_at_all"
+/** 「不推送 @全体成员」的例外群聊 chatId（竖线分隔，默认空）。 */
+const val KEY_NOTIFICATION_AT_ALL_EXCEPTIONS = "notification_at_all_exceptions"
 val NOTIFICATION_HISTORY_LIMITS = 1..10
 const val NOTIFICATION_HISTORY_LIMIT_MIN = 1
 const val NOTIFICATION_HISTORY_LIMIT_MAX = 10
@@ -171,6 +175,21 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var notificationClearHistory: Boolean
         get() = prefs.getBoolean(KEY_NOTIFICATION_CLEAR_HISTORY, false)
         set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_CLEAR_HISTORY, value) }
+
+    override var notificationSuppressAtAll: Boolean
+        get() = prefs.getBoolean(KEY_NOTIFICATION_SUPPRESS_AT_ALL, false)
+        set(value) = prefs.edit { putBoolean(KEY_NOTIFICATION_SUPPRESS_AT_ALL, value) }
+
+    override var notificationAtAllExceptions: Set<String>
+        get() = prefs.getString(KEY_NOTIFICATION_AT_ALL_EXCEPTIONS, null)
+            ?.split('|')
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+        set(value) = prefs.edit {
+            putString(KEY_NOTIFICATION_AT_ALL_EXCEPTIONS, value.filter { it.isNotBlank() }.joinToString("|"))
+        }
 }
 
 /** 监听 UI 相关设置项的变化。 */

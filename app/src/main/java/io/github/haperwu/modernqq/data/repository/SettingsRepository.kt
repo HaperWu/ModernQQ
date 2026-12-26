@@ -58,4 +58,8 @@ interface SettingsRepository {
     var notificationSenderAvatars: Boolean
     /** 在通知里回复后清除收到的历史消息，只保留自己发送的消息。 */
     var notificationClearHistory: Boolean
+    /** 群聊 @全体成员 不推送通知（默认关）。 */
+    var notificationSuppressAtAll: Boolean
+    /** 「不推送 @全体成员」的例外群聊 chatId 集合（这些群仍推送 @全体成员）。 */
+    var notificationAtAllExceptions: Set<String>
 }

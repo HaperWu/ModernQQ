@@ -64,6 +64,8 @@ class SettingsViewModel(
                     notificationBubbles = repo.notificationBubbles,
                     notificationSenderAvatars = repo.notificationSenderAvatars,
                     notificationClearHistory = repo.notificationClearHistory,
+                    notificationSuppressAtAll = repo.notificationSuppressAtAll,
+                    notificationAtAllExceptions = repo.notificationAtAllExceptions,
                 )
             }
         }
@@ -121,6 +123,21 @@ class SettingsViewModel(
     fun setNotificationClearHistory(enabled: Boolean) {
         repo.notificationClearHistory = enabled
         _uiState.update { it.copy(notificationClearHistory = enabled) }
+        notifyOptionsChanged()
+    }
+
+    fun setNotificationSuppressAtAll(enabled: Boolean) {
+        repo.notificationSuppressAtAll = enabled
+        _uiState.update { it.copy(notificationSuppressAtAll = enabled) }
+        notifyOptionsChanged()
+    }
+
+    fun setNotificationAtAllException(chatId: String, enabled: Boolean) {
+        if (chatId.isBlank()) return
+        val current = repo.notificationAtAllExceptions
+        val next = if (enabled) current + chatId else current - chatId
+        repo.notificationAtAllExceptions = next
+        _uiState.update { it.copy(notificationAtAllExceptions = next) }
         notifyOptionsChanged()
     }
 

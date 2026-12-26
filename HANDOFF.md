@@ -1,3 +1,41 @@
+### 15:56 v1.0.6 发版记录
+
+- 版本：`versionCode = 32` / `versionName = "1.0.6"`；`module.prop` → `version=1.0.6` / `versionCode=32`。
+- `./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 13s；APK 4,889,829 B，sha256 `e9e02f8d4d15385fb54499d5fb77c50bc81c09f4d61356be3033d5c213807fa3`。
+- 发布内容（v1.0.5 之后）：
+  - 通知选项新增「不推送 @全体成员」开关；开启后可设置「例外群聊」名单（这些群的 @全体成员 仍正常推送）。
+  - 内核通知、MiPush 离线推送、`:MSF` 待机通知三条路径均支持静默，静默时记录日志。
+  - 例外群聊独立子页（Material / Miuix 两套 UI），群聊免打扰内「收进群助手」相关逻辑保持不变。
+
+### 15:50 通知选项：不推送「@全体成员」+ 例外群聊（随 v1.0.6 发布）
+
+- 需求（m36749）：通知选项中添加「不推送 @全体成员」（群聊 @全体成员 不推送），并提供设置例外（可推送 @全体成员 的群聊）。
+- 设置层：
+  - `data/repository/SettingsRepository.kt`：新增 `notificationSuppressAtAll: Boolean`、`notificationAtAllExceptions: Set<String>`。
+  - `data/repository/SettingsRepositoryImpl.kt`：新增 `KEY_NOTIFICATION_SUPPRESS_AT_ALL = "notification_suppress_at_all"`、`KEY_NOTIFICATION_AT_ALL_EXCEPTIONS = "notification_at_all_exceptions"`（集合按 `|` 拼接存成单字符串，便于 XML 兜底与 `SettingsSyncReceiver` 同步）。
+  - `ui/screen/settings/SettingsUiState.kt`：新增两个字段；`SettingsScreenActions` 新增 `onSetNotificationSuppressAtAll`、`onOpenNotificationAtAllExceptions`。
+  - `ui/viewmodel/SettingsViewModel.kt`：新增 `setNotificationSuppressAtAll(enabled)`、`setNotificationAtAllException(chatId, enabled)`（写 repo + 更新 state + `notifyOptionsChanged()`）；`refresh()` 读入新字段。
+  - `ui/screen/settings/SettingsScreen.kt`：补齐 action（`onOpenNotificationAtAllExceptions` → `Route.NotificationAtAllExceptions`）。
+- 路由与 UI：
+  - `ui/navigation3/Routes.kt`：新增 `Route.NotificationAtAllExceptions`；`ui/ModernQQRoot.kt` 注册 `NotificationAtAllExceptionsScreen()`。
+  - `ui/screen/settings/NotificationOptionsScreen.kt`：两套 UI 在「回复后清除历史」后新增开关「不推送 @全体成员」；开启后出现「例外群聊」入口（Material `SegmentedListItem`，Miuix `ArrowPreference`），点击进入例外页。
+  - 新增 `ui/screen/settings/NotificationAtAllExceptionsScreen.kt`：两套 UI（Material `ExpressiveScaffold` + `LazyColumn` + `TonalCard` + `ExpressiveSwitch`；Miuix `Scaffold` + `groupedCardItems` + `SwitchPreference`），列出 `LiveChats` 中的群聊（含名单里不在当前会话列表的残留 id）供勾选例外。
+  - `res/values/strings_settings.xml`：新增 `settings_notification_suppress_at_all(_summary)`、`settings_notification_at_all_exceptions(_summary)`、`settings_notification_at_all_exceptions_note`、`settings_notification_at_all_exceptions_empty`。
+- 桥接层（`xposed/QqBridge.kt`）：
+  - 新增 `readNotificationSettingString`（与 int/bool 相同的三级读取链：HostSettingsPrefs → `modernqq_host.xml` 正则 → 模块远端偏好）。
+  - 新增 `isNotificationSuppressAtAllEnabled()`、`isNotificationAtAllException(chatId)`、`shouldSuppressAtAllNotification(chatId)`（开启开关且不在例外名单）。
+  - 新增 `isAtAllText(vararg)`（文本含 `@全体成员`，用于 MiPush/待机通知）、`isAtAllRecord(record)`（扫描 `TextElement.atType & AT_TYPE_ALL`、内容含 `@全体成员`、`MsgRecord.atType & AT_TYPE_ALL`）、`shouldSuppressStandbyAtAll(info)`。
+  - `maybePostMessageNotification`：在 `preview.isMe` 之后检查 `shouldSuppressAtAllNotification(chatId) && isAtAllRecord(record)` → 打日志 `notify: skip at-all chat=...` 并 return（此前已更新 `lastModuleHandleAt`，`NativeNotifyHook` 持有的原生通知 4s 后会被判为「已被模块处理」而丢弃）。
+  - `postMiPushNotification`：`chatId != null && shouldSuppressAtAllNotification(chatId) && isAtAllText(title, content)` → 日志 `notify: mipush skip at-all chat=...`，返回 false。
+  - `xposed/NativeNotifyHook.kt`：待机通知 `standby != null` 时先判 `shouldSuppressStandbyAtAll(standby)` → 日志 `notify: suppress standby at-all ...`，`return@intercept null` 直接吞掉原生通知。
+- 构建：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 41s（修复后 2s）。
+  - `./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 42s；APK 4,889,817 B；sha256 `2044dc42381704f01269b7c4deff79b198343ef0240e9f5e69c613e860e3a20c`（版本未 bump，仍 31 / 1.0.5）。
+- 装机 `7d047e79` 验证：`adb install -r` Success → LSPosed 重注册（新路径 `.../io.github.haperwu.modernqq-ZZhLNE3R7xOvkXOmTO6mVw==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1` → 冷启 QQ `loadRecentChats: 9 conversations`、`FATAL_QQ=0`。
+  - 设置 → 通知选项：可见「不推送 @全体成员」开关（`/tmp/op1.png`）；开启后出现「例外群聊」入口（`/tmp/op2.png`）；点开进入例外群聊页，列出 PenOSCrack 交流群等群聊及开关（`/tmp/ex1.png`）。
+  - 勾选 PenOSCrack 为例外 → `modernqq_host.xml` 写入 `notification_suppress_at_all=true` 与 `notification_at_all_exceptions=tim_2_961114239`；取消勾选 → 例外清空；关闭开关 → `notification_suppress_at_all=false`（已恢复原状态）。
+  - 未实测真实 @全体消息触发（需群内有人发 @全体成员）。
+
 ### 13:45 v1.0.5 装机与发布记录
 
 - 提交：`9d6c7cc release: v1.0.5 (versionCode 31)`，tag `31-1.0.5`；首次 push SSL 失败导致远端 tag 被指到旧 main，已 `--force` 重推，`git ls-remote origin` 确认 main 与 tag 均为 `9d6c7cc410ef895565144ffb0f9c8842e55731e5`。

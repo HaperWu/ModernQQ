@@ -110,6 +110,14 @@ internal object NativeNotifyHook {
                             null
                         }
                         if (standby != null) {
+                            if (QqBridge.shouldSuppressStandbyAtAll(standby)) {
+                                Log.i(
+                                    TAG,
+                                    "notify: suppress standby at-all chat=${standby.chatId ?: "-"} " +
+                                        "title=${standby.title.take(24)}",
+                                )
+                                return@intercept null
+                            }
                             val context = runCatching { QqBridge.notificationContext() }.getOrNull()
                             val replacement = context?.let {
                                 runCatching {

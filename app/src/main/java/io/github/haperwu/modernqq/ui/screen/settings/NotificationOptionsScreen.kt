@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -52,6 +54,7 @@ import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.SegmentedColumn
+import io.github.haperwu.modernqq.ui.component.material.SegmentedListItem
 import io.github.haperwu.modernqq.ui.component.material.SegmentedSwitchItem
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
@@ -62,6 +65,7 @@ import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopAppBar
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopBarGlassButton
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.groupedCardItems
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
 import io.github.haperwu.modernqq.ui.viewmodel.SettingsViewModel
 import kotlin.math.roundToInt
@@ -73,6 +77,7 @@ import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -98,6 +103,8 @@ fun NotificationOptionsScreen() {
         onSetNotificationBubbles = { enabled -> viewModel.setNotificationBubbles(enabled) },
         onSetNotificationSenderAvatars = { enabled -> viewModel.setNotificationSenderAvatars(enabled) },
         onSetNotificationClearHistory = { enabled -> viewModel.setNotificationClearHistory(enabled) },
+        onSetNotificationSuppressAtAll = { enabled -> viewModel.setNotificationSuppressAtAll(enabled) },
+        onOpenNotificationAtAllExceptions = {},
     )
     when (LocalUiMode.current) {
         UiMode.Miuix -> NotificationOptionsMiuix(uiState, actions)
@@ -216,6 +223,40 @@ private fun NotificationOptionsMaterial(
                             onCheckedChange = actions.onSetNotificationClearHistory,
                         )
                     },
+                    {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.Notifications,
+                            title = stringResource(id = R.string.settings_notification_suppress_at_all),
+                            summary = stringResource(id = R.string.settings_notification_suppress_at_all_summary),
+                            checked = uiState.notificationSuppressAtAll,
+                            onCheckedChange = actions.onSetNotificationSuppressAtAll,
+                        )
+                    },
+                    {
+                        if (uiState.notificationSuppressAtAll) {
+                            SegmentedListItem(
+                                onClick = { navigator.push(Route.NotificationAtAllExceptions) },
+                                headlineContent = {
+                                    Text(stringResource(id = R.string.settings_notification_at_all_exceptions))
+                                },
+                                supportingContent = {
+                                    Text(stringResource(id = R.string.settings_notification_at_all_exceptions_summary))
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Group,
+                                        contentDescription = null,
+                                    )
+                                },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                    )
+                                },
+                            )
+                        }
+                    },
                 ),
             )
             Text(
@@ -291,7 +332,7 @@ private fun NotificationOptionsMiuix(
                     outerTopPadding = 12.dp,
                     outerBottomPadding = 6.dp,
                     outerHorizontalPadding = 0.dp,
-                    items = listOf(
+                    items = listOfNotNull(
                         CardItem("historyLimit") {
                             Column(
                                 modifier = Modifier
@@ -366,6 +407,31 @@ private fun NotificationOptionsMiuix(
                                 onCheckedChange = actions.onSetNotificationClearHistory,
                             )
                         },
+                        CardItem("suppressAtAll") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_notification_suppress_at_all),
+                                summary = stringResource(R.string.settings_notification_suppress_at_all_summary),
+                                checked = uiState.notificationSuppressAtAll,
+                                onCheckedChange = actions.onSetNotificationSuppressAtAll,
+                            )
+                        },
+                        if (uiState.notificationSuppressAtAll) {
+                            CardItem("atAllExceptions") {
+                                ArrowPreference(
+                                    title = stringResource(R.string.settings_notification_at_all_exceptions),
+                                    summary = stringResource(R.string.settings_notification_at_all_exceptions_summary),
+                                    onClick = { navigator.push(Route.NotificationAtAllExceptions) },
+                                    startAction = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Group,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                            tint = colorScheme.onBackground,
+                                        )
+                                    },
+                                )
+                            }
+                        } else null,
                     ),
                 )
                 item(key = "note") {

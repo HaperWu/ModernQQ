@@ -215,6 +215,11 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object NotificationOptions : Route
 
+    /** 「不推送 @全体成员」的例外群聊选择页。 */
+    @Parcelize
+    @Serializable
+    data object NotificationAtAllExceptions : Route
+
     @Parcelize
     @Serializable
     data object ColorPalette : Route
