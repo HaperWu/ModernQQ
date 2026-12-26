@@ -1,5 +1,5 @@
-- [x] 撤回消息「重新编辑」：撤回成功后在「撤回」灰条内显示「重新编辑」，点击回填原文并聚焦输入框（Material + Miuix）；已移进灰色框；按 chatId + 灰条消息 id 存映射（每群 50 条），多条撤回互不覆盖、退出重进仍显示（HANDOFF 21:40，未提交）
-- [x] 频道列表去掉「[无消息]」：QqBridge guild 摘要兜底为空 + 两套 UI 摘要为空时不渲染摘要行；构建、装机验证通过（HANDOFF 20:40，未提交）
+- [x] 撤回消息「重新编辑」：撤回成功后在「撤回」灰条内显示「重新编辑」，点击回填原文并聚焦输入框（Material + Miuix）；已移进灰色框；按 chatId + 灰条消息 id 存映射（每群 50 条），多条撤回互不覆盖、退出重进仍显示；随 v1.1.0 发布（HANDOFF 21:40 / 21:52）
+- [x] 频道列表去掉「[无消息]」：QqBridge guild 摘要兜底为空 + 两套 UI 摘要为空时不渲染摘要行；随 v1.1.0 发布（HANDOFF 20:40 / 21:52）
 - [x] 通知选项「不推送 @全体成员」+ 例外群聊页：设置仓库/VM/两套 UI + 路由 `Route.NotificationAtAllExceptions`；QqBridge `shouldSuppressAtAllNotification`/`isAtAllRecord`/`isAtAllText`（kernel 通知、MiPush、:MSF 待机通知三路径均静默）；构建成功、装机验证开关/例外页/prefs 写入（HANDOFF 15:50，未提交）
 - [ ] 待用户验收「不推送 @全体成员」与例外群聊（真实 @全体消息触发；已随 v1.0.6 发布）
 - [x] 群聊免打扰开启后「收进群助手」子选项：QqBridge `isGroupInAssistant`/`setGroupInAssistant`（ASSISTANT↔RECEIVE）+ 两套 ChatInfo UI + fallback isMuted，装机验证通过并随 v1.0.5 发布（HANDOFF 12:25 / 13:45）

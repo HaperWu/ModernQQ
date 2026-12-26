@@ -1,3 +1,9 @@
+### 21:52 v1.1.0 装机与发布记录
+
+- 提交：`6bed714 release: v1.1.0 (versionCode 33)`，tag `33-1.1.0`；main 与 tag 均已 push 到 origin 并核对指向 `6bed7148938826d06cf42175a11f9933e476e89a`。
+- 两仓库 release 均含 `ModernQQ-v1.1.0.apk`（4,892,641 B，sha256 `7f4c2161c21f51cbc0f90725a04f6777e87ac57cf69554d5396700884f880aeb`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.1.0 (versionCode 33)`，https://github.com/HaperWu/ModernQQ/releases/tag/33-1.1.0）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.1.0`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/33-1.1.0；首次创建时模块仓库镜像 tag 尚未同步导致 404，待 tag 出现后重试成功）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；LSPosed 重注册（`/data/app/~~62DaRQNJAlnIFoUplRFXJA==/io.github.haperwu.modernqq-lDQGiJA54qjudxYDoI1l4w==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=33 versionName=1.1.0`；冷启 QQ：`onPackageReady`、`loadRecentChats: 9 conversations …`、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v110.png`。
+
 ### 21:40 撤回重新编辑：多条撤回互不覆盖（未提交）
 
 - 需求（m37425 / m37426）：新消息撤回后旧消息的「重新编辑」也会消失。
