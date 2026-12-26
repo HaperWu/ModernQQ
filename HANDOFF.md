@@ -1,3 +1,9 @@
+### 10:10 v1.0.4 装机与发布记录
+
+- 提交：`1437cb5 release: v1.0.4 (versionCode 30)`，tag `30-1.0.4`；main 与 tag 均已 push 到 origin。
+- 两仓库 release 均含 `ModernQQ-v1.0.4.apk`（4,878,469 B，sha256 `52678d72dc3ca50f4f640f3709e63f0501f10f78de075a677e56a119898c4bf0`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.0.4 (versionCode 30)`，https://github.com/HaperWu/ModernQQ/releases/tag/30-1.0.4）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.0.4`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/30-1.0.4）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；LSPosed 重新注册（`/data/app/~~UZo1d_SGAOjSj94m1jmS5Q==/io.github.haperwu.modernqq-1vbYFhEgPP1gnIEkvFEu2A==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=30 versionName=1.0.4`；冷启 QQ：焦点 `SplashActivity`、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v104.png`。
+
 ### 09:40 群公告「看不全」修复验证通过（pskey 根因）
 
 - 真正根因：H5 接口本身没问题（实测 `GET get_t_list` 与页面 JS 的 `POST list_announce` 都可用），问题在 Cookie 缺少 `qun.qq.com` 的 `p_skey`：缺它时服务端返回 `ec=1`（页面 JS 注释：`群公告首屏 ec=1(pskey未下发)`）。

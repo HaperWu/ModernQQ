@@ -1,4 +1,4 @@
-- [x] 群公告「看不全」已修：根因是缺 `qun.qq.com` 的 p_skey（ec=1）；`IPskeyManager.getPskey` 回调接口改为动态反射（`fk1.a`），实测 `get_t_list` 返回 11 条完整公告（HANDOFF 09:40）
+- [x] 群公告「看不全」已修并随 v1.0.4 发布：根因是缺 `qun.qq.com` 的 p_skey（ec=1）；`IPskeyManager.getPskey` 回调接口改为动态反射（`fk1.a`），实测 `get_t_list` 返回 11 条完整公告（HANDOFF 09:40 / 10:10）
 - [ ] 群公告次级数据源：SSO 0x852_48 的 auth 反射（`I0(long)` 返回空）与本地 `TroopNotificationCache` 混淆字节仍待适配（H5 可用后优先级低）
 ## 群公告看不全修复（2026-12-26 08:20；未提交）
 
