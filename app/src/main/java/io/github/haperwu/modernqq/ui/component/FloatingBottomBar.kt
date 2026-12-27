@@ -212,7 +212,7 @@ fun FloatingBottomBar(
     backdrop: Backdrop,
     tabsCount: Int,
     isBlurEnabled: Boolean = true,
-    content: @Composable RowScope.((Int) -> Unit) -> Unit
+    content: @Composable RowScope.((Int) -> Unit, Boolean) -> Unit
 ) {
     val isInDark = isInDarkTheme()
     val pillShape = remember { CircleShape }
@@ -398,7 +398,7 @@ fun FloatingBottomBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CompositionLocalProvider(LocalContentColor provides tabContentColor) {
-                content(::activateTab)
+                content(::activateTab, false)
             }
         }
 
@@ -432,7 +432,7 @@ fun FloatingBottomBar(
                         .height(56.dp)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    content = { content(::activateTab) }
+                    content = { content(::activateTab, true) }
                 )
             }
         }
@@ -518,7 +518,7 @@ fun FloatingBottomBar(
                                     translationX = if (isLtr) -progressOffset else progressOffset
                                 },
                             verticalAlignment = Alignment.CenterVertically,
-                            content = { content(::activateTab) },
+                            content = { content(::activateTab, true) },
                         )
                     }
                 }

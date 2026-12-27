@@ -1,3 +1,18 @@
+### 16:05 发版 v1.1.2（versionCode 35）
+
+- 包含 issue #12 修复（Miuix iOS-like 悬浮底栏点不到「我的」）。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 13s；APK 4,894,957 B，sha256 `271e097ca68162b6cf0386fad8c01ff362dde70ac579f810ba4f536abadcee4e`。
+
+### 15:58 修复 issue #12：Miuix iOS-like 玻璃底栏点不到「我的」（未提交）
+
+- 根因（issue #12）：`FloatingBottomBar` 在模糊模式下于主 Row 之上叠了一层 `alpha(0f)` 的复制 Row（折射/着色层），复制 Row 再次调用 `content(::activateTab)`；`BottomBarMiuix` 给 Profile 项挂了 `longPressTab`（带 `pointerInput`）。透明复制层命中「我的」却只做长按检测、不处理短按，主底栏的 pointerInput 收不到事件 → 短按无反应；消息/联系人无指针修饰符所以正常，滑动走主 Row 拖拽也正常。
+- 修复（2 文件，+8/-6）：
+  - `ui/component/FloatingBottomBar.kt`：`content` 回调签名改为 `@Composable RowScope.((Int) -> Unit, Boolean) -> Unit`（第二参 `isSample`）；主 Row（L401）传 `false`，模糊复制 Row（L435）与非模糊指示器复制 Row（L521）传 `true`。
+  - `ui/component/bottombar/BottomBarMiuix.kt`：iOS-like 分支 lambda 接 `(activateTab, isSample)`，仅 `!isSample && index == BottomBarDestination.Profile.ordinal` 时挂 `Modifier.longPressTab(onProfileLongPress)`；附注释说明复制层不能挂指针输入。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 2s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 2s；APK 4,894,949 B，sha256 `48b66914ad7e19c3325b7c26bcea94bd88f7e6e99579fd2e228203f58e047c3f`（版本未 bump，仍 34 / 1.1.1）。
+- 装机 `7d047e79`：`adb install -r` Success → LSPosed 重注册（新路径 `/data/app/~~5tZYbl5QSnsE4ECzG3SOQA==/io.github.haperwu.modernqq-kgD0vZgJI2Ww7dWOrEGwog==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1`；冷启 QQ：`compose lifecycle -> RESUMED`，`FATAL_QQ=0`。
+- 真机验证（临时开启主题设置「悬浮底栏 + 模糊 + iOS-like」）：主界面底栏点「消息」→ 切到消息页，再点「我的」→ 切到我的页（修复前点「我的」无反应）；验证后已恢复原设置（悬浮底栏关、模糊关、风格 Glass），见 `/tmp/fb2.png`、`/tmp/fb3.png`、`/tmp/rs5.png`。
+
 ### 15:05 v1.1.1 装机与发布记录
 
 - 合并 PR #11（asdukw，QQ 9.3.95 / Android 17 生命周期 hook 适配）：PR 基于 `cb73268` 与 main 的 `HANDOFF.md` / `TODO.md` 冲突；代码（`QqUiHook.kt`）与 `docs/QQ适配.md` 无冲突，已 `git apply` 到 main 并手工并入文档条目。

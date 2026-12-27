@@ -209,7 +209,7 @@ fun BottomBarMiuix(
                     backdrop = backdrop,
                     tabsCount = items.size,
                     isBlurEnabled = enableFloatingBottomBarBlur,
-                ) { activateTab ->
+                ) { activateTab, isSample ->
                     items.forEachIndexed { index, item ->
                         FloatingBottomBarItem(
                             selected = mainState.selectedPage == index,
@@ -217,7 +217,9 @@ fun BottomBarMiuix(
                                 activateTab(index)
                             },
                             modifier = Modifier.defaultMinSize(minWidth = 76.dp).then(
-                                if (index == BottomBarDestination.Profile.ordinal) {
+                                // 复制层（isSample）只负责玻璃折射/着色，不能挂指针输入，
+                                // 否则透明复制层会截获命中，主底栏的短按点击收不到事件。
+                                if (!isSample && index == BottomBarDestination.Profile.ordinal) {
                                     Modifier.longPressTab(onProfileLongPress)
                                 } else {
                                     Modifier
