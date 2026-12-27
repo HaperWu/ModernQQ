@@ -1,3 +1,11 @@
+### 15:05 v1.1.1 装机与发布记录
+
+- 合并 PR #11（asdukw，QQ 9.3.95 / Android 17 生命周期 hook 适配）：PR 基于 `cb73268` 与 main 的 `HANDOFF.md` / `TODO.md` 冲突；代码（`QqUiHook.kt`）与 `docs/QQ适配.md` 无冲突，已 `git apply` 到 main 并手工并入文档条目。
+- 提交：`ebd9624 release: v1.1.1 (versionCode 34)`，tag `34-1.1.1`；main 与 tag 均已 push 到 origin。
+- 两仓库 release 均含 `ModernQQ-v1.1.1.apk`（4,895,021 B，sha256 `4129e7c7ca673e8f9810212cb0620d7ce7bee28ea8bc99ab4ce2437d7c1af824`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.1.1 (versionCode 34)`，https://github.com/HaperWu/ModernQQ/releases/tag/34-1.1.1）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.1.1`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/34-1.1.1；由镜像自动生成，digest 与本地一致）。
+- 构建：`:app:compileDebugKotlin` → BUILD SUCCESSFUL in 24s；`:app:assembleRelease` → BUILD SUCCESSFUL in 1m 23s。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；LSPosed 重注册（`/data/app/~~ggGeQSQhIGB0cy4O7fXDSQ==/io.github.haperwu.modernqq-diHC1xEPXseP4lInhKX0XA==/base.apk`，enabled=1、scope=com.tencent.mobileqq、wal checkpoint ok）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=34 versionName=1.1.1`；冷启 QQ 日志：`hookHostLifecycle mqq.app.AppActivity: onResume/onWindowFocusChanged/onStop/onDestroy`、`hookHostLifecycle com.tencent.mobileqq.activity.SplashActivity: onWindowFocusChanged/onDestroy`、`hosted compose ui on com.tencent.mobileqq.activity.SplashActivity, moduleRes=true`、`loadRecentChats: 10 conversations …`，`FATAL_QQ=0`。
+
 ### 16:12 feat/qq-9.3.95：适配 QQ 9.3.95（Android 17）UI 接管未挂载（PR #11）
 
 - 现象：模块与全部 hook 正常安装、日志有 `host com.tencent.mobileqq 9.3.95 (17218)`，但无 `hosted compose ui` / 无登录重试日志，界面保持 QQ 原生。
