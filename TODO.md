@@ -1,3 +1,10 @@
+## QQ 9.3.95 适配（PR #11 / feat/qq-9.3.95）
+
+- [x] `QqUiHook.hookHostLifecycle` 补 hook 宿主声明的 `onResume` / `onWindowFocusChanged`（`mqq.app.AppActivity`、`SplashActivity`），加 300ms 去重与 `hookHostLifecycle` 日志（PR #11）
+- [x] `docs/QQ适配.md` 记录 Android 17 / QQ 9.3.95 生命周期 hook 变化
+- [x] 作者真机（3B164300U8A00000，Android 17，QQ 9.3.95）验证 UI 接管成功；并入当前 main 后编译通过
+- [ ] 待人工点按回归 QQ 9.3.95 其它桥接功能（聊天收发/群文件/群管理/通知跳转等）
+
 - [x] 撤回消息「重新编辑」：撤回成功后在「撤回」灰条内显示「重新编辑」，点击回填原文并聚焦输入框（Material + Miuix）；已移进灰色框；按 chatId + 灰条消息 id 存映射（每群 50 条），多条撤回互不覆盖、退出重进仍显示；随 v1.1.0 发布（HANDOFF 21:40 / 21:52）
 - [x] 频道列表去掉「[无消息]」：QqBridge guild 摘要兜底为空 + 两套 UI 摘要为空时不渲染摘要行；随 v1.1.0 发布（HANDOFF 20:40 / 21:52）
 - [x] 通知选项「不推送 @全体成员」+ 例外群聊页：设置仓库/VM/两套 UI + 路由 `Route.NotificationAtAllExceptions`；QqBridge `shouldSuppressAtAllNotification`/`isAtAllRecord`/`isAtAllText`（kernel 通知、MiPush、:MSF 待机通知三路径均静默）；构建成功、装机验证开关/例外页/prefs 写入（HANDOFF 15:50，未提交）

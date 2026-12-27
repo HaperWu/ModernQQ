@@ -1,3 +1,12 @@
+### 16:12 feat/qq-9.3.95：适配 QQ 9.3.95（Android 17）UI 接管未挂载（PR #11）
+
+- 现象：模块与全部 hook 正常安装、日志有 `host com.tencent.mobileqq 9.3.95 (17218)`，但无 `hosted compose ui` / 无登录重试日志，界面保持 QQ 原生。
+- 根因：只 hook 框架 `Activity.onResume` / `Activity.onWindowFocusChanged` 在 Android 17 + QQ 9.3.95 上抓不到回调；QQ 的 `mqq.app.AppActivity` 自己声明了 `onResume`，`com.tencent.mobileqq.activity.SplashActivity` 自己声明了 `onWindowFocusChanged`。
+- 修复：`xposed/QqUiHook.kt` 的 `hookHostLifecycle` 在保留 onStop/onDestroy 的基础上补 hook 宿主声明的 `onResume` / `onWindowFocusChanged`（`mqq.app.AppActivity`、`SplashActivity`），复用 `onActivityEvent` 并加 300ms 去重（宿主调 super 时框架/宿主两条 hook 都命中）；新增 `hookHostLifecycle <class>: ...` 日志。`docs/QQ适配.md` 同步补充升级注意点。
+- 构建/验证（作者 PR 记录，基于 `cb73268`）：`:app:compileDebugKotlin` / `:app:assembleRelease` 均 BUILD SUCCESSFUL（APK 4,890,905 B，sha256 `fbdc8e0015b3aa64687fa83ab86f40905799b9f9875571e22be80da65b29a576`，debug 签名）；真机 3B164300U8A00000 / Android 17 / QQ 9.3.95 冷启日志 `hookHostLifecycle mqq.app.AppActivity: onResume/onWindowFocusChanged/onStop/onDestroy`、`hookHostLifecycle ...SplashActivity: onWindowFocusChanged/onDestroy`、`host com.tencent.mobileqq 9.3.95 (17218)`、`hosted compose ui on ...SplashActivity, moduleRes=true`，`uiautomator dump` 见 `ComposeView`，`loadRecentChats: 104 conversations`、`loadContacts: 152 friends`、`FATAL_QQ=0`。
+- 备注：ColorOS `LOG_FLOWCTRL` 有每进程 300 行配额（冷启动日志洪峰会丢弃部分行，例如 `hosted compose ui` 偶尔被丢）；用 `uiautomator` 的 ComposeView + 截图交叉确认。
+- 并入方式：PR 基于 `cb73268` 与 main 的 `HANDOFF.md`/`TODO.md` 冲突；代码与 `docs/QQ适配.md` 无冲突，已 `git apply` 到 main，文档条目手工并入下方历史。并入当前 main（`e785d75`）后在临时 worktree 跑 `:app:compileDebugKotlin` → BUILD SUCCESSFUL in 1m 7s。
+
 ### 21:52 v1.1.0 装机与发布记录
 
 - 提交：`6bed714 release: v1.1.0 (versionCode 33)`，tag `33-1.1.0`；main 与 tag 均已 push 到 origin 并核对指向 `6bed7148938826d06cf42175a11f9933e476e89a`。

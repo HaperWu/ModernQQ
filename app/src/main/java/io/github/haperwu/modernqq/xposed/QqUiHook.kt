@@ -3,7 +3,10 @@ package io.github.haperwu.modernqq.xposed
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * QQ 侧 hook：在主框架 Activity 的生命周期节点上挂载自写 Compose 界面。
@@ -44,6 +47,15 @@ internal object QqUiHook {
     @Volatile
     private var loginRetryAttempts = 0
 
+    /**
+     * 框架 Activity.onResume / onWindowFocusChanged 与宿主自己声明的同名方法会同时命中
+     * （宿主调用 super 时两条 hook 都会触发），用时间戳去重，避免同一次生命周期回调里
+     * 重复执行前台刷新/补挂逻辑。
+     */
+    private val lastResumeEventAt = Collections.synchronizedMap(WeakHashMap<Activity, Long>())
+    private val lastFocusEventAt = Collections.synchronizedMap(WeakHashMap<Activity, Long>())
+    private const val DUPLICATE_EVENT_WINDOW_MS = 300L
+
     /** 宿主是否已登录（拿不到运行时一律当未登录）。 */
     private fun isHostLoggedIn(): Boolean = runCatching {
         val cl = ModernQQModule.hostClassLoader ?: return@runCatching false
@@ -81,8 +93,9 @@ internal object QqUiHook {
         hookAnnouncementResponse(module, classLoader)
         hookGroupCardShareArk(module, classLoader)
         hookPadOrientationLock(module, classLoader)
-        // QQ 的 AppActivity/SplashActivity 可能重写生命周期但不调用 super，
-        // 单独补 hook 用于划掉任务后的阶梯唤醒触发。
+        // 实测 QQ 9.3.95（Android 17）上只 hook 框架 Activity 的 onResume / onWindowFocusChanged
+        // 抓不到回调（Compose 覆盖层永远不挂载，也没有登录重试日志）；QQ 的 AppActivity 声明了
+        // onResume，SplashActivity 声明了 onWindowFocusChanged，直接在宿主类上补 hook 更可靠。
         hookHostLifecycle(module, classLoader, "mqq.app.AppActivity")
         hookHostLifecycle(module, classLoader, "com.tencent.mobileqq.activity.SplashActivity")
         installNotifyHooks(module, classLoader)
@@ -99,11 +112,59 @@ internal object QqUiHook {
         ReplyReceiver.install(module, classLoader)
     }
 
-    /** 宿主 Activity 自己声明的 onStop/onDestroy（不依赖 super 调用）。 */
+    /**
+     * 宿主 Activity 自己声明的生命周期方法（不依赖 super 调用）。
+     *
+     * onResume / onWindowFocusChanged 是 Compose UI 挂载入口：QQ 9.3.95 上框架
+     * `Activity` 的这两个方法 hook 未触发，必须直接 hook 宿主
+     * `mqq.app.AppActivity` / `SplashActivity` 声明的实现（宿主方法若调用 super，两条 hook
+     * 都会命中，由 [onActivityEvent] 的 300ms 去重兜底）。
+     */
     private fun hookHostLifecycle(module: ModernQQModule, classLoader: ClassLoader, className: String) {
         val clazz = runCatching { Class.forName(className, false, classLoader) }.getOrNull() ?: return
+        val resume = clazz.declaredMethods.firstOrNull { it.name == "onResume" && it.parameterCount == 0 }
+        val focus = clazz.declaredMethods.firstOrNull {
+            it.name == "onWindowFocusChanged" && it.parameterCount == 1 &&
+                it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+        }
         val stop = clazz.declaredMethods.firstOrNull { it.name == "onStop" && it.parameterCount == 0 }
         val destroy = clazz.declaredMethods.firstOrNull { it.name == "onDestroy" && it.parameterCount == 0 }
+        val hooked = mutableListOf<String>()
+        if (resume != null) {
+            runCatching {
+                module.hook(resume).intercept { chain ->
+                    val result = chain.proceed()
+                    (chain.thisObject as? Activity)?.let { activity ->
+                        onActivityEvent(module, activity, hostEvent = true, event = "resume")
+                        if (isNativeMapPage(activity)) {
+                            scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
+                        }
+                        if (isNativeLocationPicker(activity)) {
+                            schedulePickerSnapshot(activity)
+                        }
+                    }
+                    result
+                }
+                hooked += "onResume"
+            }.onFailure { Log.w(TAG, "hook $className.onResume failed: ${it.message}") }
+        }
+        if (focus != null) {
+            runCatching {
+                module.hook(focus).intercept { chain ->
+                    val result = chain.proceed()
+                    val hasFocus = chain.args.firstOrNull() as? Boolean == true
+                    val activity = chain.thisObject as? Activity
+                    if (hasFocus && activity != null) {
+                        onActivityEvent(module, activity, hostEvent = true, event = "focus")
+                        if (activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity") {
+                            scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
+                        }
+                    }
+                    result
+                }
+                hooked += "onWindowFocusChanged"
+            }.onFailure { Log.w(TAG, "hook $className.onWindowFocusChanged failed: ${it.message}") }
+        }
         if (stop != null) {
             runCatching {
                 module.hook(stop).intercept { chain ->
@@ -111,6 +172,7 @@ internal object QqUiHook {
                     (chain.thisObject as? Activity)?.let { MsfWakeHook.onMainActivityStopped(it) }
                     result
                 }
+                hooked += "onStop"
             }.onFailure { Log.w(TAG, "hook $className.onStop failed: ${it.message}") }
         }
         if (destroy != null) {
@@ -120,8 +182,10 @@ internal object QqUiHook {
                     (chain.thisObject as? Activity)?.let { MsfWakeHook.onMainActivityDestroyed(it) }
                     result
                 }
+                hooked += "onDestroy"
             }.onFailure { Log.w(TAG, "hook $className.onDestroy failed: ${it.message}") }
         }
+        Log.i(TAG, "hookHostLifecycle $className: ${if (hooked.isEmpty()) "none" else hooked.joinToString("/")}")
     }
 
     /**
@@ -352,7 +416,7 @@ internal object QqUiHook {
                 locProbeDone = true
             }
             (chain.thisObject as? Activity)?.let { activity ->
-                onActivityEvent(module, activity, hostEvent = true)
+                onActivityEvent(module, activity, hostEvent = true, event = "resume")
                 if (isNativeMapPage(activity)) {
                     scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
                 }
@@ -532,7 +596,7 @@ internal object QqUiHook {
             val hasFocus = chain.args.firstOrNull() as? Boolean == true
             if (hasFocus) {
                 (chain.thisObject as? Activity)?.let { activity ->
-                    onActivityEvent(module, activity, hostEvent = true)
+                    onActivityEvent(module, activity, hostEvent = true, event = "focus")
                     if (activity.javaClass.name == "com.tencent.mobileqq.activity.QQMapActivity") {
                         scheduleLocationSnapshot(activity, QqBridge.pendingLocationSnap)
                     }
@@ -685,9 +749,21 @@ internal object QqUiHook {
      * @param hostEvent true 表示来自宿主自己的生命周期回调（不是我们排的重试），
      *   此时把登录重试计数归零 —— 宿主再次 resume/focus 说明登录态可能变了。
      */
-    private fun onActivityEvent(module: ModernQQModule, activity: Activity, hostEvent: Boolean = false) {
+    private fun onActivityEvent(
+        module: ModernQQModule,
+        activity: Activity,
+        hostEvent: Boolean = false,
+        event: String = "retry",
+    ) {
         if (activity.javaClass.name != MAIN_ACTIVITY) return
         if (activity.isFinishing) return
+        if (event == "resume" || event == "focus") {
+            val now = SystemClock.uptimeMillis()
+            val map = if (event == "resume") lastResumeEventAt else lastFocusEventAt
+            val previous = map[activity]
+            if (previous != null && now - previous < DUPLICATE_EVENT_WINDOW_MS) return
+            map[activity] = now
+        }
         if (hostEvent) {
             loginRetryAttempts = 0
             // QQ 图片编辑器可能把调用方 Activity 重新拉起并带 PhotoConst.SINGLE_PHOTO_PATH。
