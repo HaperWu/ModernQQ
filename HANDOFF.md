@@ -1,3 +1,12 @@
+### 18:20 发布 v1.1.3（versionCode 36）
+
+- 包含内容：设置「两次返回退出」（HANDOFF 17:12）与 issue #1/#2/#7 修复（HANDOFF 17:52）。
+- 版本：`app/build.gradle.kts` → `versionCode = 36` / `versionName = "1.1.3"`；`app/src/main/resources/META-INF/xposed/module.prop` → `version=1.1.3` / `versionCode=36`。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 15s（44 actionable tasks: 20 executed, 24 up-to-date）；APK 4,896,225 B，sha256 `4e509ffb072a8bbe0829fdfea0ff281d5637cec5d8cd7d11aa047039577730a7`。
+- 提交与推送：`fefa29e release: v1.1.3 (versionCode 36)`，tag `36-1.1.3`。直连 github DNS 解析到 57.155.223.240 不可达，`git push` 两次超时/SSL EOF；使用 `git -c http.curloptResolve=github.com:443:140.82.113.3 push origin main` 与同 tag 推送成功；`git -c http.curloptResolve=... ls-remote origin main refs/tags/36-1.1.3` 确认 main 与 tag 均为 `fefa29e093218584a582f6eabe160feb5174d253`。
+- 两仓库 release 均含 `ModernQQ-v1.1.3.apk`（4,896,225 B，sha256 `4e509ffb072a8bbe0829fdfea0ff281d5637cec5d8cd7d11aa047039577730a7`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.1.3 (versionCode 36)`，https://github.com/HaperWu/ModernQQ/releases/tag/36-1.1.3）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.1.3`，镜像自动生成，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/36-1.1.3）。
+- 装机验证：本轮结束时 `adb devices` 无设备（7d047e79 不在线，重启 adb server 后仍无），**未做 v1.1.3 装机验证**；手机重新连上后需 `adb install -r` + LSPosed 重注册（`tools/lspd_enable.py`）并回归「两次返回退出」与 #1/#2/#7 项。
+
 ### 17:52 处理 issue #1、#2、#7（未提交，版本仍 35 / 1.1.2）
 
 - 需求（m38144）：处理 issue #1（系统推送通知逻辑）、#2（聊天页面内的问题）、#7（图片展示问题）。

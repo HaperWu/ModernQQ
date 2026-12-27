@@ -1,3 +1,5 @@
+- [x] 发布 v1.1.3（versionCode 36）：包含「两次返回退出」与 issue #1/#2/#7 修复；APK sha256 `4e509ffb…`；tag `36-1.1.3`；两仓库 release 已发（HANDOFF 18:20）
+- [ ] v1.1.3 真机装机验收待补：本轮 7d047e79 不在线（未 install/reboot/验证），复连后执行 install + LSPosed 重注册并回归
 - [x] issue #1/#2/#7（未提交）：推送 channel `CHANNEL_ID_THIRD_PUSH_MSG` 纳入原生通知压制/清理，通知小图标改用宿主包资源；`resolveSenderDisplayName` 修群聊发送者显示 QQ 号（聊天与通知预览）；`openArkCard` 普通 http(s) 卡片优先 ExternalLink；#1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对已在 v0.9.6+ 实现，真机复测群昵称、左右滑图、画廊按钮通过（HANDOFF 17:52）
 - [ ] 待用户验收：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方卡片跳转（随下次发版）
 - [x] 设置新增「两次返回退出」开关（主题设置页，Material + Miuix 双 UI）：消息首页返回第一次 Toast、2 秒内再按一次退出（`moveTaskToBack`）；构建与真机验证通过（HANDOFF 17:12，未提交）
