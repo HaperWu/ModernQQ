@@ -82,6 +82,7 @@ fun ColorPaletteScreen() {
             }
         },
         onSetEnableSwipeDismiss = viewModel::setEnableSwipeDismiss,
+        onSetEnableDoubleBackExit = viewModel::setEnableDoubleBackExit,
         onSetPagerInterceptionMode = viewModel::setPagerInterceptionMode,
         onSetPageScale = viewModel::setPageScale,
     )

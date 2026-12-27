@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerDefaults.pageNestedScrollConnection
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -214,6 +215,7 @@ object ChatListJumpRequests {
 fun MainScreen(
     initialPage: Int = 0,
     pagerInterceptionMode: Int = PagerInterceptionMode.CrossAxis.ordinal,
+    enableDoubleBackExit: Boolean = false,
     onPageChanged: (Int) -> Unit = {},
 ) {
     val navController = LocalNavigator.current
@@ -406,7 +408,7 @@ fun MainScreen(
         mainPagerState.syncPage()
     }
 
-    MainScreenBackHandler(mainPagerState, navController)
+    MainScreenBackHandler(mainPagerState, navController, enableDoubleBackExit)
 
     CompositionLocalProvider(
         LocalMainPagerState provides mainPagerState
@@ -632,15 +634,21 @@ fun MainScreen(
     }
 }
 
+private const val DOUBLE_BACK_EXIT_WINDOW_MS = 2000L
+
 @Composable
 private fun MainScreenBackHandler(
     mainState: MainPagerState,
     navController: Navigator,
+    enableDoubleBackExit: Boolean = false,
 ) {
-    val isPagerBackHandlerEnabled by remember {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    var lastExitBackAt by remember { mutableStateOf(0L) }
+    val isPagerBackHandlerEnabled by remember(enableDoubleBackExit) {
         derivedStateOf {
             navController.current() is Route.Main && navController.backStackSize() == 1 &&
-                mainState.selectedPage != 0
+                (mainState.selectedPage != 0 || enableDoubleBackExit)
         }
     }
 
@@ -650,7 +658,19 @@ private fun MainScreenBackHandler(
         state = navEventState,
         isBackEnabled = isPagerBackHandlerEnabled,
         onBackCompleted = {
-            mainState.animateToPage(0)
+            if (mainState.selectedPage != 0) {
+                lastExitBackAt = 0L
+                mainState.animateToPage(0)
+            } else if (enableDoubleBackExit) {
+                val now = SystemClock.uptimeMillis()
+                if (lastExitBackAt != 0L && now - lastExitBackAt <= DOUBLE_BACK_EXIT_WINDOW_MS) {
+                    lastExitBackAt = 0L
+                    runCatching { activity?.moveTaskToBack(true) }
+                } else {
+                    lastExitBackAt = now
+                    Toast.makeText(context, R.string.double_back_exit_hint, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     )
 }

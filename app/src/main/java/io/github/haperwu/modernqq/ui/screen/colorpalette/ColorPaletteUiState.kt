@@ -38,6 +38,7 @@ data class ColorPaletteScreenActions(
     val onSetNavigationRailStyle: (Int) -> Unit,
     val onSetEnablePredictiveBack: (Boolean) -> Unit,
     val onSetEnableSwipeDismiss: (Boolean) -> Unit,
+    val onSetEnableDoubleBackExit: (Boolean) -> Unit,
     val onSetPagerInterceptionMode: (Int) -> Unit,
     val onSetPageScale: (Float) -> Unit,
 )

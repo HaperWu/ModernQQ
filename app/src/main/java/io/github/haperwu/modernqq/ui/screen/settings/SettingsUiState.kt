@@ -15,6 +15,8 @@ data class SettingsUiState(
     val colorSpec: String = ColorSpecVersion.SPEC_2025.name,
     val enablePredictiveBack: Boolean = true,
     val enableSwipeDismiss: Boolean = true,
+    /** 两次返回退出：消息首页第一次返回弹提示，再按一次才退出。 */
+    val enableDoubleBackExit: Boolean = false,
     val pagerInterceptionMode: Int = 1,
     val enableBlur: Boolean = true,
     val enableFloatingBottomBar: Boolean = false,

@@ -22,6 +22,7 @@ data class MainActivityUiState(
     val navTransitionStyle: Int,
     val navigationRailStyle: Int,
     val enableSwipeDismiss: Boolean,
+    val enableDoubleBackExit: Boolean,
     val pagerInterceptionMode: Int,
     val uiMode: UiMode,
 )

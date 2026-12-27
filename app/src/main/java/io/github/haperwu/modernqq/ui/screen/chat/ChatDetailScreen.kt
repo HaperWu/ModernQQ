@@ -2768,31 +2768,27 @@ private const val MediaLogTag = "ModernQQ"
 /** 创建系统相机拍照输出用的 MediaStore Uri（无需 FileProvider）。 */
 /**
  * ARK 卡片点击跳转（M3E/Miuix 共用）：
- * - 小程序通用链接（m.q.qq.com）/ mqqapi:// 等 QQ 私有 scheme：必须先交给 QQ 自己的
- *   JumpActivity / JumpAction 分发（[MessageSource.openArkUrl]），否则系统浏览器打不开；
- * - 普通第三方 http(s) 链接：走 [ExternalLink]（Custom Tabs / QQ 浏览器），失败再回退宿主分发。
+ * - http(s) 链接：直接走 [ExternalLink]（Custom Tabs / QQ 浏览器），成功即返回。
+ *   QQ 的 JumpActivity 对普通网页链接经常启动后立刻自行销毁、什么都不打开，不能作为优先路径；
+ * - mqqapi:// 等 QQ 私有 scheme：交给 QQ 自己的 JumpActivity / JumpAction 分发
+ *   （[MessageSource.openArkUrl]），系统浏览器打不开，失败只打日志。
  */
 internal fun openArkCard(context: Context, url: String, forceExternal: Boolean = false) {
     if (url.isBlank()) return
     val uri = runCatching { Uri.parse(url) }.getOrNull()
     val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
-    val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
-    val prefersQqDispatch = !isHttp ||
-        host == "m.q.qq.com" ||
-        host == "mqq.qq.com" ||
-        host == "qm.qq.com" ||
-        host.endsWith(".q.qq.com")
-    if (prefersQqDispatch) {
-        val handled = AppDataSources.messageSource?.openArkUrl(url) == true ||
-            AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
-        if (handled) return
-        // 宿主分发失败：普通网页链接再退回浏览器；非 http(s) 无法交给浏览器时只打日志。
-        if (!isHttp) return
+    if (isHttp) {
+        if (ExternalLink.open(context, url, forceExternal)) return
+        // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpActivity 再试一次（部分链接只有 QQ 能路由）。
+        AppDataSources.messageSource?.openArkUrl(url)
+        return
     }
-    if (ExternalLink.open(context, url, forceExternal)) return
-    // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpActivity 再试一次（某些第三方链接只有 QQ 能路由）。
-    AppDataSources.messageSource?.openArkUrl(url)
+    val handled = AppDataSources.messageSource?.openArkUrl(url) == true ||
+        AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
+    if (!handled) {
+        Log.w(MediaLogTag, "openArkCard: host dispatch failed url=${url.take(120)}")
+    }
 }
 
 /**

@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.filled.Brightness1
 import androidx.compose.material.icons.filled.Brightness3
@@ -360,6 +361,15 @@ fun ColorPaletteScreenMaterial(
                                 summary = stringResource(id = R.string.settings_enable_swipe_dismiss_summary),
                                 checked = uiState.enableSwipeDismiss,
                                 onCheckedChange = actions.onSetEnableSwipeDismiss,
+                            )
+                        },
+                        {
+                            SegmentedSwitchItem(
+                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                                title = stringResource(id = R.string.settings_enable_double_back_exit),
+                                summary = stringResource(id = R.string.settings_enable_double_back_exit_summary),
+                                checked = uiState.enableDoubleBackExit,
+                                onCheckedChange = actions.onSetEnableDoubleBackExit,
                             )
                         },
                         {

@@ -14,6 +14,8 @@ interface SettingsRepository {
 
     var enablePredictiveBack: Boolean
     var enableSwipeDismiss: Boolean
+    /** 两次返回退出：在消息首页第一次按返回提示，2 秒内再按一次才退出。 */
+    var enableDoubleBackExit: Boolean
     var pagerInterceptionMode: Int
 
     var enableBlur: Boolean

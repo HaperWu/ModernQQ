@@ -40,6 +40,7 @@ class SettingsViewModel(
                     colorSpec = repo.colorSpec,
                     enablePredictiveBack = repo.enablePredictiveBack,
                     enableSwipeDismiss = repo.enableSwipeDismiss,
+                    enableDoubleBackExit = repo.enableDoubleBackExit,
                     pagerInterceptionMode = repo.pagerInterceptionMode,
                     enableBlur = repo.enableBlur,
                     enableFloatingBottomBar = repo.enableFloatingBottomBar,
@@ -239,6 +240,11 @@ class SettingsViewModel(
     fun setEnableSwipeDismiss(enabled: Boolean) {
         repo.enableSwipeDismiss = enabled
         _uiState.update { it.copy(enableSwipeDismiss = enabled) }
+    }
+
+    fun setEnableDoubleBackExit(enabled: Boolean) {
+        repo.enableDoubleBackExit = enabled
+        _uiState.update { it.copy(enableDoubleBackExit = enabled) }
     }
 
     fun setPagerInterceptionMode(mode: Int) {

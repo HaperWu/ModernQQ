@@ -245,6 +245,7 @@ fun ModernQQRoot(
                     MainScreen(
                         initialPage = selectedMainPage,
                         pagerInterceptionMode = uiState.pagerInterceptionMode,
+                        enableDoubleBackExit = uiState.enableDoubleBackExit,
                         onPageChanged = viewModel::setSelectedMainPage,
                     )
                 }

@@ -1,3 +1,6 @@
+- [x] issue #1/#2/#7（未提交）：推送 channel `CHANNEL_ID_THIRD_PUSH_MSG` 纳入原生通知压制/清理，通知小图标改用宿主包资源；`resolveSenderDisplayName` 修群聊发送者显示 QQ 号（聊天与通知预览）；`openArkCard` 普通 http(s) 卡片优先 ExternalLink；#1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对已在 v0.9.6+ 实现，真机复测群昵称、左右滑图、画廊按钮通过（HANDOFF 17:52）
+- [ ] 待用户验收：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方卡片跳转（随下次发版）
+- [x] 设置新增「两次返回退出」开关（主题设置页，Material + Miuix 双 UI）：消息首页返回第一次 Toast、2 秒内再按一次退出（`moveTaskToBack`）；构建与真机验证通过（HANDOFF 17:12，未提交）
 - [x] issue #12：Miuix iOS-like 悬浮底栏「我的」点不到 —— 已修（复制层 isSample 不挂 longPressTab 指针输入），编译/构建/真机点击验证通过，随 v1.1.2 发布（HANDOFF 15:58 / 16:10）
 ## QQ 9.3.95 适配（PR #11 / feat/qq-9.3.95）
 

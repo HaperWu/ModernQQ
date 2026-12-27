@@ -4993,6 +4993,39 @@ internal object QqBridge {
             ?: nickName?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * 消息发送者显示名：跳过与 QQ 号相同的占位值（部分群消息的 getSendMemberName / getSendRemarkName
+     * 会直接给出 QQ 号），群聊再回查群成员缓存的群名片/昵称，避免群聊里只显示 QQ 号。
+     */
+    private fun resolveSenderDisplayName(
+        record: Any,
+        chatId: String,
+        senderUid: String,
+        senderUin: Long,
+        isGroup: Boolean,
+    ): String {
+        val uinText = senderUin.takeIf { it != 0L }?.toString().orEmpty()
+        fun usable(value: String?): String? =
+            value?.trim()?.takeIf { it.isNotEmpty() && it != uinText }
+        val remark = usable(invokeGetter(record, "getSendRemarkName") as? String)
+        val memberName = usable(invokeGetter(record, "getSendMemberName") as? String)
+        val nickName = usable(invokeGetter(record, "getSendNickName") as? String)
+        if (isGroup) {
+            val groupCode = chatMeta[chatId]?.groupCode
+                ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
+                ?: 0L
+            val cachedName = usable(
+                groupMembersCache[groupCode]?.list?.firstOrNull {
+                    (senderUid.isNotEmpty() && it.uid == senderUid) ||
+                        (senderUin != 0L && (it.uin == uinText || it.uin == senderUid))
+                }?.name,
+            )
+            return remark ?: memberName ?: nickName ?: cachedName ?: "对方"
+        }
+        val peerName = usable(invokeGetter(record, "getPeerName") as? String)
+        return remark ?: memberName ?: nickName ?: peerName ?: "对方"
+    }
+
     // ---------------------------------------------------------------------
     // 我的资料
     // ---------------------------------------------------------------------
@@ -11183,12 +11216,7 @@ internal object QqBridge {
         val senderName = if (isMe) {
             "我"
         } else {
-            listOf(
-                invokeGetter(record, "getSendRemarkName") as? String,
-                invokeGetter(record, "getSendMemberName") as? String,
-                invokeGetter(record, "getSendNickName") as? String,
-                invokeGetter(record, "getPeerName") as? String,
-            ).firstOrNull { !it.isNullOrBlank() } ?: "对方"
+            resolveSenderDisplayName(record, chatId, senderUid, senderUin, meta?.isGroup == true)
         }
         val recordSeq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
@@ -27610,6 +27638,8 @@ internal object QqBridge {
     private val NATIVE_CHAT_CHANNELS = setOf(
         "CHANNEL_ID_SHOW_BADGE",
         "CHANNEL_ID_HIDE_BADGE",
+        // 厂商推送（HMS/OPush 等）新消息通知 channel：不清会和模块通知重复。
+        "CHANNEL_ID_THIRD_PUSH_MSG",
     )
 
     /**
@@ -28153,27 +28183,31 @@ internal object QqBridge {
                     .invoke(null) as? Context
             }.getOrNull()
 
-    /** 通知小图标直接用 TIM 自己的 drawable（通知本身挂在 TIM 包名下，资源 ID 可直接解析）。 */
+    /** 通知小图标用宿主包自己的 drawable（通知挂在宿主包名下，资源 ID 才能被系统解析）。 */
     @Volatile
     private var notifySmallIconRes: Int = 0
 
     private fun timNotificationIconRes(): Int {
         notifySmallIconRes.takeIf { it != 0 }?.let { return it }
         return runCatching {
-            val res = timApplicationContext()?.resources
-                ?: AppEnvironment.context
-                    .createPackageContext("com.tencent.tim", 0)
-                    .resources
-            // TIM 自带的通知图标（QUI 通知铃铛）；名字可能随版本调整，按优先级找。
+            val ctx = notifyContext()
+                ?: return@runCatching android.R.drawable.stat_notify_chat
+            val pkg = ctx.packageName
+            val res = ctx.resources
+            // 宿主自带的通知图标（QQ 的 qui_notify 等）；名字可能随版本调整，按优先级找。
             val names = listOf(
                 "qui_notify",
                 "notification_icon",
                 "qq_notification_icon",
                 "icon_recent_lbs_hello_notify_small",
+                "notification_icon_small",
             )
             val id = names.firstNotNullOfOrNull { name ->
-                res.getIdentifier(name, "drawable", "com.tencent.tim").takeIf { it != 0 }
-            } ?: android.R.drawable.stat_notify_chat
+                listOf("drawable", "mipmap").firstNotNullOfOrNull { type ->
+                    res.getIdentifier(name, type, pkg).takeIf { it != 0 }
+                }
+            } ?: ctx.applicationInfo.icon.takeIf { it != 0 }
+                ?: android.R.drawable.stat_notify_chat
             notifySmallIconRes = id
             id
         }.getOrDefault(android.R.drawable.stat_notify_chat)
@@ -28370,19 +28404,25 @@ internal object QqBridge {
         val msgId: Long = 0L,
     )
 
-    private fun notifyPreview(record: Any?): NotifyPreview? {
+    private fun notifyPreview(record: Any?, chatId: String = ""): NotifyPreview? {
         record ?: return null
         val msgId = (invokeGetter(record, "getMsgId") as? Number)?.toLong() ?: 0L
         val senderUid = invokeGetter(record, "getSenderUid") as? String ?: ""
         val senderUin = (invokeGetter(record, "getSenderUin") as? Number)?.toLong() ?: 0L
         val isMe = (myUid != null && senderUid == myUid) ||
             (senderUin != 0L && senderUin.toString() == myUin)
-        val sender = listOf(
-            invokeGetter(record, "getSendRemarkName") as? String,
-            invokeGetter(record, "getSendMemberName") as? String,
-            invokeGetter(record, "getSendNickName") as? String,
-            invokeGetter(record, "getPeerName") as? String,
-        ).firstOrNull { !it.isNullOrBlank() } ?: "对方"
+        val sender = if (isMe) {
+            listOf(
+                invokeGetter(record, "getSendRemarkName") as? String,
+                invokeGetter(record, "getSendMemberName") as? String,
+                invokeGetter(record, "getSendNickName") as? String,
+                invokeGetter(record, "getPeerName") as? String,
+            ).firstOrNull { !it.isNullOrBlank() } ?: "对方"
+        } else {
+            resolveSenderDisplayName(
+                record, chatId, senderUid, senderUin, chatMeta[chatId]?.isGroup == true,
+            )
+        }
         @Suppress("UNCHECKED_CAST")
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
         var summary = ""
@@ -29174,7 +29214,7 @@ internal object QqBridge {
             Log.i(TAG, "notify: skip chat=$chatId (foreground in this chat)")
             return
         }
-        val preview = notifyPreview(record) ?: return
+        val preview = notifyPreview(record, chatId) ?: return
         val handleAt = android.os.SystemClock.uptimeMillis()
         lastModuleHandleAt = handleAt
         if (preview.isMe) return

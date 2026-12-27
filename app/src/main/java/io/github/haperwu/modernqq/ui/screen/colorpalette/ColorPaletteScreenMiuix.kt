@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BlurOn
@@ -604,6 +605,20 @@ fun ColorPaletteScreenMiuix(
                                 },
                                 checked = uiState.enableSwipeDismiss,
                                 onCheckedChange = actions.onSetEnableSwipeDismiss,
+                            )
+                            SwitchPreference(
+                                title = stringResource(id = R.string.settings_enable_double_back_exit),
+                                summary = stringResource(id = R.string.settings_enable_double_back_exit_summary),
+                                startAction = {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowBack,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        contentDescription = stringResource(id = R.string.settings_enable_double_back_exit),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.enableDoubleBackExit,
+                                onCheckedChange = actions.onSetEnableDoubleBackExit,
                             )
                             ColorPaletteDropdownPreference(
                                 title = stringResource(id = R.string.settings_pager_gesture_mode),

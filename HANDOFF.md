@@ -1,3 +1,29 @@
+### 17:52 处理 issue #1、#2、#7（未提交，版本仍 35 / 1.1.2）
+
+- 需求（m38144）：处理 issue #1（系统推送通知逻辑）、#2（聊天页面内的问题）、#7（图片展示问题）。
+- #1-1 推送重复 + 通知图标：`NativeNotifyHook.SUPPRESS_CHANNELS` 与 `QqBridge.NATIVE_CHAT_CHANNELS` 加入 `CHANNEL_ID_THIRD_PUSH_MSG`（QQ 系统通知设置里的「新消息通知」channel，厂商推送 HMS/OPush 走这里）；`QqBridge.timNotificationIconRes()` 改用宿主 `notifyContext()` 的包名/资源查 `qui_notify`/`notification_icon`/`qq_notification_icon`/`icon_recent_lbs_hello_notify_small`/`notification_icon_small`（drawable/mipmap），兜底 `applicationInfo.icon` 再 `stat_notify_chat`。
+- #1-3 群聊发送者显示 QQ 号：`QqBridge.resolveSenderDisplayName(record, chatId, senderUid, senderUin, isGroup)` 新增，跳过与 QQ 号相同的占位值；群聊回查 `groupMembersCache[groupCode]?.list`（uid 或 uin 匹配）取群名片/昵称，单聊回落 peerName；已接入 `mapMsgRecord` 与 `notifyPreview(record, chatId)`（调用点传 chatId）。
+- #2-1 三方卡片打不开：`ChatDetailScreen.openArkCard` 改为 http(s) 链接一律先走 `ExternalLink.open`（Custom Tabs / QQ 浏览器）成功即返回，失败再交宿主 `openArkUrl`；非 http 的 QQ scheme 才走 `openArkUrl`/`openArkJumpUrl`，失败打日志（QQ JumpActivity 对普通网页链接经常静默销毁）。lua 卡片仍优先 `ExternalLink.openInQq`。
+- #1-2（频道显示）、#1-4（相册 QQ 图片编辑器）、#1-5（预测性返回）、#1-6（相机临时照片自动删除）与 #7-1（超长图放大清晰度/区域解码）、#2-2/#7-2（左右滑切换图片）、#7-3（多媒体按钮画廊）经核对已在 v0.9.6 起的版本实现（`chat_image_edit`、`deleteSource`、`ChatImageGalleryOverlay`/`HorizontalPager`/区域解码均落于 01a203b），本轮未改。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 14s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 13s；APK 4,896,229 B，sha256 `db545c47f2b54e8936e2f5db3bcd837b03463fa43ab94bc24dc64e8f48e044d8`。
+- 装机 `7d047e79`：`./tools/install_and_enable.sh 7d047e79` 的安装成功（versionCode=35 / 1.1.2 未变），但第 4 步 LSPosed DB 拉取为空；改为 su 把手动 `/data/adb/lspd/config/modules_config.db*` 拷到 `/data/local/tmp/modernqq-config.db*` 后 `adb pull`，运行 `tools/lspd_enable.py ... com.tencent.mobileqq`（enabled=1、scope 正确、wal checkpoint ok）→ 推回并删除 wal/shm → reboot → `boot_completed=1`；冷启 QQ：`onPackageReady`、`loadRecentChats: 9 conversations`、`FATAL_QQ=0`。
+- 真机验证：群聊 PenOSCrack 中发送者显示昵称「猪咪 / 挽风屿你 大肥鱼他爸 / [X7p]Kaelan」而非 QQ 号（`/tmp/fx2.png`）；Haper 会话点第一张图片后左滑切到第二张（`/tmp/fx4.png` → `/tmp/fx5.png`）；图片查看器点九宫格按钮打开「聊天图片与视频（7）」（`/tmp/fx9.png`）。推送重复/通知图标/通知内群昵称需真实 HMS 推送消息触发后再验收。
+
+### 17:12 设置新增「两次返回退出」（未提交）
+
+- 需求（m37988）：在设置添加「两次返回退出」类功能——在主页消息页返回第一次弹出 Toast，再按一次才退出。
+- 修改：
+  - `data/repository/SettingsRepository.kt` / `SettingsRepositoryImpl.kt`：新增 `enableDoubleBackExit`（prefs key `enable_double_back_exit`，默认 false），并加入 `UI_SETTINGS_KEYS` 监听集合。
+  - `ui/screen/settings/SettingsUiState.kt`、`ui/viewmodel/SettingsViewModel.kt`：新增 `enableDoubleBackExit` 状态与 `setEnableDoubleBackExit`。
+  - `ui/screen/colorpalette/ColorPaletteUiState.kt`、`ColorPaletteScreen.kt`：`onSetEnableDoubleBackExit` action 接线。
+  - `ColorPaletteScreenMiuix.kt`（SwitchPreference + ArrowBack 图标）与 `ColorPaletteScreenMaterial.kt`（SegmentedSwitchItem）双 UI 新增「两次返回退出」开关。
+  - `ui/viewmodel/MainActivityUiState.kt` / `MainActivityViewModel.kt`：透传 `enableDoubleBackExit`；`ui/ModernQQRoot.kt` 传给 `MainScreen`。
+  - `ui/MainActivity.kt`：`MainScreen` 增加 `enableDoubleBackExit` 参数；`MainScreenBackHandler` 在 `Route.Main && backStackSize()==1` 且 `selectedPage==0` 且开关开启时启用返回处理器——第一次返回记录时间并 `Toast`「再按一次返回退出」，`DOUBLE_BACK_EXIT_WINDOW_MS = 2000L` 内再按一次 `activity.moveTaskToBack(true)`；非首页页返回仍先 `animateToPage(0)`。
+  - `res/values/strings.xml`：`settings_enable_double_back_exit`、`settings_enable_double_back_exit_summary`、`double_back_exit_hint`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 29s；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 19s；APK 4,896,009 B，sha256 `55fd9fc674fb5c10d89dac58ed39b5e9c33b77c91995ae4d5b196728ae011118`（版本未 bump，仍 35 / 1.1.2）。
+- 装机 `7d047e79`：`adb install -r` Success → LSPosed 重注册（`/data/app/~~S9vKW7LAhhu4MGWXMelcHg==/io.github.haperwu.modernqq-AI2ul1MHdXzpgyL7ej6tjg==/base.apk`，enabled=1、scope=com.tencent.mobileqq）→ reboot → `boot_completed=1`；`FATAL_QQ=0`。
+- 真机验证：主题设置页出现「两次返回退出」开关（截图 `/tmp/db2.png`）；开启后消息首页按一次返回出现 Toast「再按一次返回退出」且停留在 QQ（`/tmp/db4.png`）；2 秒内再按一次返回 → 焦点变为 launcher（已退出）；验证后已把开关恢复为关闭（`/tmp/db6.png`）。
+
 ### 16:10 v1.1.2 装机与发布记录
 
 - 提交：`7fb353f release: v1.1.2 (versionCode 35)`，tag `35-1.1.2`；首次 push 网络超时，重试成功；`git ls-remote origin` 确认 main 与 tag 均为 `7fb353ffbab176aa5443c39d314a91432017f777`。

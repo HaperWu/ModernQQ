@@ -19,7 +19,12 @@ internal object NativeNotifyHook {
 
     private const val TAG = "ModernQQ"
     private const val HOLD_MS = 4_000L
-    private val SUPPRESS_CHANNELS = setOf("CHANNEL_ID_SHOW_BADGE", "CHANNEL_ID_HIDE_BADGE")
+    private val SUPPRESS_CHANNELS = setOf(
+        "CHANNEL_ID_SHOW_BADGE",
+        "CHANNEL_ID_HIDE_BADGE",
+        // 厂商推送（HMS/OPush 等）新消息通知 channel：不压住会和模块通知重复。
+        "CHANNEL_ID_THIRD_PUSH_MSG",
+    )
     private val loggedChannels = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val holdHandler = Handler(Looper.getMainLooper())
     private val holdBypass = ThreadLocal<Boolean>()

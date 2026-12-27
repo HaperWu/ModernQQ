@@ -61,6 +61,7 @@ class MainActivityViewModel(
             navTransitionStyle = settingRepo.navTransitionStyle,
             navigationRailStyle = settingRepo.navigationRailStyle,
             enableSwipeDismiss = settingRepo.enableSwipeDismiss,
+            enableDoubleBackExit = settingRepo.enableDoubleBackExit,
             pagerInterceptionMode = settingRepo.pagerInterceptionMode,
             uiMode = UiMode.fromValue(settingRepo.uiMode),
         )
