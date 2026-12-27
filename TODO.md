@@ -1,4 +1,4 @@
-- [ ] issue #12：Miuix iOS-like 悬浮底栏「我的」点不到 —— 已修（复制层 isSample 不挂 longPressTab 指针输入），编译/构建/真机点击验证通过，未提交，待发布后关闭 issue（HANDOFF 15:58）
+- [x] issue #12：Miuix iOS-like 悬浮底栏「我的」点不到 —— 已修（复制层 isSample 不挂 longPressTab 指针输入），编译/构建/真机点击验证通过，随 v1.1.2 发布（HANDOFF 15:58 / 16:10）
 ## QQ 9.3.95 适配（PR #11 / feat/qq-9.3.95）
 
 - [x] `QqUiHook.hookHostLifecycle` 补 hook 宿主声明的 `onResume` / `onWindowFocusChanged`（`mqq.app.AppActivity`、`SplashActivity`），加 300ms 去重与 `hookHostLifecycle` 日志（PR #11）

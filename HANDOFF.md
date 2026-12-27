@@ -1,3 +1,9 @@
+### 16:10 v1.1.2 装机与发布记录
+
+- 提交：`7fb353f release: v1.1.2 (versionCode 35)`，tag `35-1.1.2`；首次 push 网络超时，重试成功；`git ls-remote origin` 确认 main 与 tag 均为 `7fb353ffbab176aa5443c39d314a91432017f777`。
+- 两仓库 release 均含 `ModernQQ-v1.1.2.apk`（4,894,957 B，sha256 `271e097ca68162b6cf0386fad8c01ff362dde70ac579f810ba4f536abadcee4e`，与本地 APK 一致）：`HaperWu/ModernQQ`（`v1.1.2 (versionCode 35)`，https://github.com/HaperWu/ModernQQ/releases/tag/35-1.1.2）、`Xposed-Modules-Repo/io.github.haperwu.modernqq`（`ModernQQ v1.1.2`，https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/35-1.1.2）。
+- 装机（`7d047e79`）：`adb install -r` → `Success`；LSPosed 重新注册（`/data/app/~~AeoOynZJmKQojTiAl7nDfA==/io.github.haperwu.modernqq-_iQ4KgSij_QRRlOcNyxDlg==/base.apk`，enabled=1、scope=com.tencent.mobileqq）→ reboot → `boot_completed=1`；`dumpsys package` → `versionCode=35 versionName=1.1.2`；冷启 QQ：焦点 `SplashActivity`、`compose lifecycle -> RESUMED`、`FATAL_QQ=0`；截图 `/tmp/v112.png`。
+
 ### 16:05 发版 v1.1.2（versionCode 35）
 
 - 包含 issue #12 修复（Miuix iOS-like 悬浮底栏点不到「我的」）。
