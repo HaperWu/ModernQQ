@@ -1811,369 +1811,407 @@ internal object QqBridge {
         return ok
     }
 
-    /** 真实表情包列表：IEmoticonManagerService.syncGetTabEmoticonPackages(0)（已安装 tab 表情包）。 */
-    fun loadStickerPacks(): List<StickerPack>? {
-        if (!isHost) return null
-        val service = emoticonManagerService() ?: run {
-            Log.w(TAG, "emoji: stickerPacks IEmoticonManagerService unavailable")
-            return null
-        }
-        val method = service.javaClass.methods.firstOrNull {
-            it.name == "syncGetTabEmoticonPackages" && it.parameterCount == 1 &&
-                it.parameterTypes[0] == Int::class.javaPrimitiveType
-        } ?: run {
-            Log.w(TAG, "emoji: stickerPacks syncGetTabEmoticonPackages not found")
-            return null
-        }
-        return runCatching {
-            @Suppress("UNCHECKED_CAST")
-            val packages = method.invoke(service, 0) as? List<Any?> ?: emptyList()
-            val coverDeadline = perfUptime() + 8_000L
-            val packs = packages.mapNotNull { pkg ->
-                pkg ?: return@mapNotNull null
-                val epId = invokeGetter(pkg, "getEpId") as? String
-                    ?: runCatching { pkg.javaClass.getField("epId").get(pkg) as? String }.getOrNull()
-                    ?: return@mapNotNull null
-                val name = invokeGetter(pkg, "getName") as? String
-                    ?: runCatching { pkg.javaClass.getField("name").get(pkg) as? String }.getOrNull()
-                    ?: epId
-                val coverUrl = invokeGetter(pkg, "getImageUrl") as? String
-                    ?: runCatching { pkg.javaClass.getField("imageUrl").get(pkg) as? String }.getOrNull()
-                    ?: ""
-                val firstEmotionId = invokeGetter(pkg, "getFirstEmotionId") as? String
-                    ?: runCatching { pkg.javaClass.getField("firstEmotionId").get(pkg) as? String }
-                        .getOrNull()
-                    ?: ""
-                val coverPath = resolvePackCoverPath(epId, coverDeadline)
-                StickerPack(
-                    id = epId,
-                    name = name,
-                    previewEmoji = firstEmotionId,
-                    coverUrl = coverUrl,
-                    coverPath = coverPath,
-                    downloaded = true,
-                )
-            }
-            Log.i(
-                TAG,
-                "emoji: stickerPacks count=${packs.size} raw=${packages.size} " +
-                    "withCover=${packs.count { it.coverPath != null }} " +
-                    "first=${packs.take(3).map { it.name }}",
-            )
-            packs
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "emoji: stickerPacks failed: ${t.javaClass.simpleName} ${t.message}",
-            )
-            null
-        }
-    }
-
-    // ---------------------------------------------------------------------
-    // 表情包内表情 / 封面 / MarketFace 发送（QQ EmoticonManager + MarketFace）
-    // ---------------------------------------------------------------------
-
-    private data class CachedPackEmojis(val list: List<CustomEmoji>, val at: Long)
-
-    /** 包内表情内存缓存（同一包重复点不重复拉；仅有本地图片的结果缓存，失败下轮重试）。 */
-    private val stickerPackEmojiCache = ConcurrentHashMap<String, CachedPackEmojis>()
-
-    private const val STICKER_PACK_EMOJI_TTL_MS = 5 * 60_000L
+    // 这两个开关会在消息映射/撤回回调里被高频读取；HostSettingsPrefs 未本地写过时会走
+    // 跨进程 remote 读，不能每条消息都读一次，用 1 秒 TTL 缓存。
+    @Volatile
+    private var antiRecallSettingAt = 0L
 
     @Volatile
-    private var stickerBaseLogged = false
+    private var antiRecallSettingValue = false
 
     @Volatile
-    private var stickerCandidateLogs = 0
+    private var flashPicSettingAt = 0L
 
-    /** QQ 表情包本地目录基址（AppConstants.SDCARD_EMOTICON_SAVE，VFS 私有路径）。 */
-    private fun emoticonSaveBaseDir(): String? = runCatching {
-        val cl = hostClassLoader() ?: return@runCatching null
-        Class.forName("com.tencent.mobileqq.app.AppConstants", false, cl)
-            .getField("SDCARD_EMOTICON_SAVE").get(null) as? String
-    }.getOrNull()?.takeIf { it.isNotBlank() }?.also { base ->
-        if (!stickerBaseLogged) {
-            stickerBaseLogged = true
-            Log.i(TAG, "stickerPack: base=$base exists=${java.io.File(base).isDirectory}")
-        }
-    }
+    @Volatile
+    private var flashPicSettingValue = false
 
-    private fun stickerPackCacheDir(): java.io.File? {
-        val context = appContext() ?: hostContext() ?: return null
-        return java.io.File(context.cacheDir, "sticker_pack").apply { mkdirs() }
-    }
-
-    /** 文件是否真的是一张可解码图片（QQ 大表情 <eId> 是加密数据，不能当图片用）。 */
-    private fun isImageContentFile(path: String?): Boolean {
-        if (path.isNullOrBlank()) return false
-        val file = java.io.File(path)
-        if (!file.isFile || file.length() <= 0L) return false
-        return runCatching {
-            file.inputStream().use { input ->
-                val head = ByteArray(12)
-                val n = input.read(head)
-                if (n < 4) return@use false
-                val png = head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() &&
-                    head[2] == 'N'.code.toByte() && head[3] == 'G'.code.toByte()
-                val gif = head[0] == 'G'.code.toByte() && head[1] == 'I'.code.toByte() &&
-                    head[2] == 'F'.code.toByte()
-                val jpg = head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()
-                val webp = n >= 12 && head[0] == 'R'.code.toByte() &&
-                    head[1] == 'I'.code.toByte() && head[2] == 'F'.code.toByte() &&
-                    head[3] == 'F'.code.toByte() && head[8] == 'W'.code.toByte() &&
-                    head[9] == 'E'.code.toByte() && head[10] == 'B'.code.toByte() &&
-                    head[11] == 'P'.code.toByte()
-                png || gif || jpg || webp
-            }
+    /** 防撤回开关（默认关）。三级读取链：HostSettingsPrefs → modernqq_host.xml → 模块远端偏好。 */
+    internal fun isAntiRecallEnabled(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - antiRecallSettingAt < 1_000L) return antiRecallSettingValue
+        antiRecallSettingValue = runCatching {
+            readNotificationSettingBool(
+                io.github.haperwu.modernqq.data.repository.KEY_ENABLE_ANTI_RECALL, false,
+            )
         }.getOrDefault(false)
+        antiRecallSettingAt = now
+        return antiRecallSettingValue
     }
 
-    private fun eIdSub(eId: String): String = if (eId.length >= 2) eId.substring(0, 2) else eId
+    /** 闪照按普通图片查看开关（默认关）。 */
+    internal fun isFlashPicEnabled(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - flashPicSettingAt < 1_000L) return flashPicSettingValue
+        flashPicSettingValue = runCatching {
+            readNotificationSettingBool(
+                io.github.haperwu.modernqq.data.repository.KEY_ENABLE_FLASH_PIC, false,
+            )
+        }.getOrDefault(false)
+        flashPicSettingAt = now
+        return flashPicSettingValue
+    }
 
-    /** QQ 表情 CDN 的 mod 目录（epId % 10，和 com.tencent.mobileqq.v.a.a.m 一致）。 */
-    private fun epMod(epId: String): Int {
-        val mod = ((epId.toLongOrNull() ?: epId.hashCode().toLong()) % 10).toInt()
-        return if (mod < 0) mod + 10 else mod
+    /** 当前登录账号的内核 uid（撤回推送解析 C2C 对端用；未就绪时返回 null）。 */
+    internal fun currentSelfUid(): String? = myUid
+
+    // ---------------------------------------------------------------------
+    // 防撤回（本地快照方案）：内核撤回消息后会删本地库，ModernQQ 只读内核数据，
+    // 因此在映射消息时缓存最近消息快照；收到撤回回调时把原消息转入「已撤回保留表」，
+    // 之后 loadMessages 重新拉取时把原消息补回（标注「已撤回」）。
+    // ---------------------------------------------------------------------
+
+    private val messageSnapshotByChat =
+        java.util.concurrent.ConcurrentHashMap<String, LinkedHashMap<Long, ChatMessage>>()
+    private val recalledMessagesByChat =
+        java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<Long, ChatMessage>>()
+
+    /**
+     * 防撤回：缓存最近映射过的消息快照（每会话最多 240 条），撤回回调时用来找回原文。
+     * 始终缓存、是否真正保留由撤回/合并时的开关决定：这样刚打开开关后不用重新加载整页消息，
+     * 也能找回此前已经映射过的消息。
+     */
+    private fun rememberMessageSnapshot(chatId: String, message: ChatMessage) {
+        if (message.msgId == 0L) return
+        runCatching {
+            val map = messageSnapshotByChat.getOrPut(chatId) {
+                object : LinkedHashMap<Long, ChatMessage>(64, 0.75f, true) {
+                    override fun removeEldestEntry(
+                        eldest: MutableMap.MutableEntry<Long, ChatMessage>?,
+                    ): Boolean = size > 240
+                }
+            }
+            synchronized(map) {
+                val existing = map[message.msgId]
+                // 撤回/编辑可能用同一个 msgId 把原消息改写成系统灰条：保留最初那份原文快照。
+                val replacedByTip = existing != null &&
+                    message.type == ChatMessageType.SYSTEM && existing.type != ChatMessageType.SYSTEM
+                if (!replacedByTip) map[message.msgId] = message.copy(timeSeparator = null)
+            }
+        }
     }
 
     /**
-     * 查找 QQ 已下载的包内表情本地图片（MarketFaceConstants 约定）：
-     * `<SDCARD_EMOTICON_SAVE><epId>/` 下优先明文预览 `<eId>_thu.png`/`<eId>_aio.png`，
-     * 其次 `<eId>.png/.gif/.webp`；`<eId>`/`<eId>_apng` 可能是加密数据/zip，仅当内容确是图片才用。
+     * 按 msgId 找快照：优先指定的会话，找不到时全局搜。撤回回调里的 chatType/peerUid
+     * 在不同 QQ 版本/群聊里可能拼不回和会话列表一致的 chatId，用 msgId 兜底定位。
      */
-    private fun findLocalPackEmojiPath(packId: String, eId: String): String? {
-        if (packId.isBlank() || eId.isBlank()) return null
-        val base = emoticonSaveBaseDir() ?: return null
-        val dir = java.io.File(base, packId)
-        if (!dir.isDirectory) {
-            if (stickerCandidateLogs < 8) {
-                stickerCandidateLogs++
-                Log.i(TAG, "stickerPack: candidates pack=$packId dir=$dir exists=false")
+    private fun findMessageSnapshot(chatId: String?, msgId: Long): Pair<String, ChatMessage>? {
+        if (msgId == 0L) return null
+        if (!chatId.isNullOrBlank()) {
+            messageSnapshotByChat[chatId]?.let { map ->
+                synchronized(map) { map[msgId] }?.let { return chatId to it }
             }
-            return null
         }
-        val names = listOf(
-            "${eId}_thu.png",
-            "${eId}_aio.png",
-            "$eId.png",
-            "$eId.gif",
-            "$eId.webp",
-            "${eId}_apng",
-            eId,
+        for ((id, map) in messageSnapshotByChat) {
+            if (id == chatId) continue
+            val found = synchronized(map) { map[msgId] } ?: continue
+            return id to found
+        }
+        return null
+    }
+
+    @Volatile
+    private var lastAntiRecallDiagAt = 0L
+
+    /** 防撤回诊断日志：短期限频后写入 modernqq-diag.log，便于真机确认开关/快照/回调是否命中。 */
+    private fun diagAntiRecall(message: String, force: Boolean = false) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!force && now - lastAntiRecallDiagAt < 500L) return
+        lastAntiRecallDiagAt = now
+        DiagLog.record(null, "antiRecall: $message")
+    }
+
+    /**
+     * 撤回后内核通常会先删本地消息（onMsgDelete）再插一条撤回灰条；也有版本只回调 onMsgRecall。
+     * 删回调里先把「最近删掉且仍在快照里」的消息记为待定，等下一次加载列表看到撤回灰条时
+     * 再转成已撤回保留——这样清空聊天记录之类的大量删除不会被误当成撤回。
+     */
+    private class PendingDeleted(val msgId: Long, val snapshot: ChatMessage, val atUptime: Long)
+
+    private val pendingDeletedByChat =
+        java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<Long, PendingDeleted>>()
+
+    private fun isRecallTipMessage(message: ChatMessage): Boolean {
+        if (message.type != ChatMessageType.SYSTEM) return false
+        val text = message.content + "\n" + message.systemRaw
+        return text.contains("撤回") || text.contains("recall", ignoreCase = true)
+    }
+
+    /** 已写过「发现撤回灰条」日志的灰条 key（避免轮询时重复刷日志）。 */
+    private val loggedRecallTips = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** 把原消息复制成「已撤回保留」形态（时间标签带已撤回后缀）。 */
+    private fun recallMarked(source: ChatMessage): ChatMessage {
+        if (source.recalled) return source
+        return source.copy(
+            recalled = true,
+            timeLabel = if (source.timeLabel.isBlank()) "已撤回" else "${source.timeLabel} · 已撤回",
+            timeSeparator = null,
         )
-        for (name in names) {
-            val file = java.io.File(dir, name)
-            if (file.isFile && file.length() > 0L && isImageContentFile(file.absolutePath)) {
-                Log.i(
-                    TAG,
-                    "stickerPack: local hit pack=$packId eId=$eId name=$name " +
-                        "size=${file.length()}",
+    }
+
+    /**
+     * 兜底恢复：当前页出现撤回灰条，但快照里有些本页范围内原本存在的消息在当前列表里消失
+     * （或同一个 msgId 被原地改写成了系统灰条）——把这些消息直接转为已撤回保留。
+     * 覆盖两种情况：
+     * 1) QQ 9.3.x 不再回调 onMsgRecall（IKernelMsgListener 包装层里它是空实现），只通过
+     *    onMsgInfoListUpdate 把列表更新成灰条；
+     * 2) 撤回时内核对原消息做的是「原地替换」（msgId 不变、类型变 SYSTEM），原逻辑
+     *    用 msgId !in presentIds 判定会漏掉这种。
+     */
+    private fun recoverMissingSnapshotsOnRecallTip(chatId: String, messages: List<ChatMessage>) {
+        val snapshot = messageSnapshotByChat[chatId] ?: return
+        val tips = messages.filter { isRecallTipMessage(it) }
+        if (tips.isEmpty()) return
+        var hasNewTip = false
+        tips.forEach { tip ->
+            val key = "tip:" + chatId + ":" + if (tip.msgId != 0L) tip.msgId else tip.id.hashCode().toLong()
+            if (loggedRecallTips.add(key)) {
+                hasNewTip = true
+                diagAntiRecall(
+                    "tip chat=$chatId msg=${tip.msgId} time=${tip.timestampMs} " +
+                        "text=${tip.content.take(40)} snap=${synchronized(snapshot) { snapshot.size }}",
+                    force = true,
                 )
-                return file.absolutePath
             }
         }
-        val fallback = dir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith(eId) && it.length() > 0L }
-            ?.firstOrNull { isImageContentFile(it.absolutePath) }
-            ?.absolutePath
-        if (fallback != null) {
-            Log.i(TAG, "stickerPack: local hit(prefix) pack=$packId eId=$eId path=$fallback")
-            return fallback
+        val presentById = messages.associateBy { it.msgId }
+        val pageMin = messages.minOfOrNull { it.timestampMs } ?: 0L
+        val retained = recalledMessagesByChat.getOrPut(chatId) {
+            java.util.concurrent.ConcurrentHashMap()
         }
-        if (stickerCandidateLogs < 8) {
-            stickerCandidateLogs++
-            val existing = names.map { java.io.File(dir, it) }
-                .filter { it.isFile }
-                .map { "${it.name}:${it.length()}:${isImageContentFile(it.absolutePath)}" }
-            Log.i(
-                TAG,
-                "stickerPack: candidates pack=$packId eId=$eId dir=${dir.absolutePath} " +
-                    "files=${existing.take(6)}",
-            )
+        val snapshotValues = synchronized(snapshot) { snapshot.values.toList() }
+        val chosen = LinkedHashMap<Long, ChatMessage>()
+
+        fun goneFromPage(msg: ChatMessage): Boolean {
+            val current = presentById[msg.msgId]
+            // 当前页里找不到，或者同一个 msgId 已经变成系统灰条（原地替换）。
+            return current == null || current.type == ChatMessageType.SYSTEM
         }
-        return null
+
+        tips.sortedBy { it.timestampMs }.forEach { tip ->
+            val tipTime = tip.timestampMs
+            // 1) 同 msgId 原地改成灰条：直接取快照原文。
+            val sameId = snapshotValues.firstOrNull { msg ->
+                msg.msgId != 0L && msg.msgId == tip.msgId &&
+                    msg.type != ChatMessageType.SYSTEM && !msg.recalled
+            }
+            if (sameId != null && !retained.containsKey(sameId.msgId) && !chosen.containsKey(sameId.msgId)) {
+                chosen[sameId.msgId] = sameId
+                return@forEach
+            }
+            // 2) 原消息被删除、另插一条新 msgId 的灰条：取灰条时间前、本页范围内最近一条消失的快照消息。
+            val candidates = snapshotValues.filter { msg ->
+                msg.msgId != 0L && msg.type != ChatMessageType.SYSTEM && !msg.recalled &&
+                    !retained.containsKey(msg.msgId) && !chosen.containsKey(msg.msgId) &&
+                    goneFromPage(msg) &&
+                    (pageMin == 0L || msg.timestampMs >= pageMin - 60_000L) &&
+                    (tipTime == 0L || msg.timestampMs <= tipTime + 60_000L)
+            }
+            val pick = candidates.maxByOrNull { it.timestampMs } ?: return@forEach
+            chosen[pick.msgId] = pick
+        }
+        if (chosen.isEmpty()) {
+            if (hasNewTip) {
+                diagAntiRecall(
+                    "recover-none chat=$chatId tips=${tips.size} snap=${snapshotValues.size} present=${messages.size}",
+                    force = true,
+                )
+            }
+            return
+        }
+        chosen.forEach { (id, msg) -> retained[id] = recallMarked(msg) }
+        diagAntiRecall("recover-snapshots chat=$chatId n=${chosen.size} tips=${tips.size}", force = true)
     }
 
-    /** QQ 包封面本地文件：`<base><epId>/color.png` / `list.png` / `gray.png`（emosm.i.n 约定）。 */
-    private fun findLocalPackCoverPath(packId: String): String? {
-        val base = emoticonSaveBaseDir() ?: return null
-        val dir = java.io.File(base, packId)
-        if (!dir.isDirectory) return null
-        return listOf("color.png", "list.png", "gray.png", "200x200.png", "cover.png")
-            .map { java.io.File(dir, it) }
-            .firstOrNull { it.isFile && it.length() > 0L && isImageContentFile(it.absolutePath) }
-            ?.absolutePath
+    /** 把某会话待定的删除消息转为已撤回保留（仅在当前列表出现撤回灰条时调用）。 */
+    private fun promotePendingDeleted(chatId: String): Int {
+        val pending = pendingDeletedByChat.remove(chatId) ?: return 0
+        if (!isAntiRecallEnabled()) return 0
+        val now = android.os.SystemClock.uptimeMillis()
+        var promoted = 0
+        pending.values.forEach { item ->
+            if (now - item.atUptime > 60_000L) return@forEach
+            recalledMessagesByChat.getOrPut(chatId) { java.util.concurrent.ConcurrentHashMap() }[item.msgId] =
+                recallMarked(item.snapshot)
+            promoted++
+        }
+        if (promoted > 0) diagAntiRecall("promote-deleted chat=$chatId n=$promoted", force = true)
+        return promoted
     }
 
-    /** QQ 表情包图片下载：IEmojiManagerService.downloadAIOEmoticon(Emoticon, taskType=14)（异步）。 */
-    private fun requestTimPackEmojiDownload(eId: String, emoticon: Any): Boolean {
-        if (!isHost) return false
-        val service = timRuntimeService("com.tencent.mobileqq.emoticon.api.IEmojiManagerService", "")
-            ?: run {
-                Log.w(TAG, "stickerPack: IEmojiManagerService unavailable eId=$eId")
-                return false
+    private fun describeCallbackArg(arg: Any?): String = when (arg) {
+        null -> "null"
+        is String -> "String(${arg.take(32)})"
+        is Number, is Boolean -> "${arg.javaClass.simpleName}($arg)"
+        is Collection<*> -> {
+            val preview = arg.take(6).joinToString(",") { item ->
+                (item as? Number)?.toString() ?: item?.javaClass?.simpleName ?: "null"
             }
-        val method = service.javaClass.methods.firstOrNull {
-            it.name == "downloadAIOEmoticon" && it.parameterCount == 2 &&
-                it.parameterTypes[0].isInstance(emoticon)
-        } ?: run {
-            Log.w(TAG, "stickerPack: downloadAIOEmoticon not found eId=$eId")
-            return false
+            "${arg.javaClass.simpleName}(${arg.size})[$preview]"
         }
-        val ret = runCatching {
-            val result = method.invoke(service, emoticon, 14)
-            result as? Boolean ?: true
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "stickerPack: downloadAIOEmoticon failed eId=$eId: " +
-                    "${t.javaClass.simpleName} ${t.message}",
-            )
-            false
-        }
-        Log.i(TAG, "stickerPack: download ret=$ret eId=$eId")
-        return ret
-    }
-
-    /**
-     * HTTP 下载到目标文件（带 status/bytes 日志），成功后校验确实是图片。
-     */
-    private fun httpFetchImage(url: String, target: java.io.File, label: String): Boolean {
-        val ok = runCatching {
-            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-            connection.connectTimeout = 2_500
-            connection.readTimeout = 4_000
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                    "Version/4.0 Chrome/126.0 Mobile Safari/537.36",
-            )
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                Log.i(TAG, "stickerPack: http $label url=$url status=$status bytes=0")
-                connection.disconnect()
-                return@runCatching false
-            }
-            val tmp = java.io.File(target.parentFile, target.name + ".tmp")
-            var bytes = 0L
-            connection.inputStream.use { input ->
-                tmp.outputStream().use { output -> bytes = input.copyTo(output) }
-            }
-            connection.disconnect()
-            Log.i(TAG, "stickerPack: http $label url=$url status=$status bytes=$bytes")
-            if (bytes > 0L && tmp.isFile) {
-                if (target.exists()) target.delete()
-                tmp.renameTo(target)
+        is Array<*> -> "Array(${arg.size})"
+        else -> {
+            val chatType = invokeGetter(arg, "getChatType")
+            val peerUid = invokeGetter(arg, "getPeerUid")
+            val peerUin = invokeGetter(arg, "getPeerUin")
+            val msgId = invokeGetter(arg, "getMsgId")
+            if (chatType != null || peerUid != null) {
+                "${arg.javaClass.simpleName}(chatType=$chatType peer=${peerUid.toString().take(16)} " +
+                    "uin=$peerUin msgId=$msgId)"
             } else {
-                tmp.delete()
+                "${arg.javaClass.simpleName}"
             }
-            target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "stickerPack: http $label failed url=$url: " +
-                    "${t.javaClass.simpleName} ${t.message}",
-            )
-            false
         }
-        return ok
+    }
+
+    /** 从内核 Contact 对象拼会话 id（撤回/删除回调里带的是 Contact，不是 MsgRecord）。 */
+    private fun contactChatId(contact: Any): String? {
+        val chatType = (invokeGetter(contact, "getChatType") as? Number)?.toInt() ?: 0
+        val peerUid = (invokeGetter(contact, "getPeerUid") as? String).orEmpty()
+        val peerUin = (invokeGetter(contact, "getPeerUin") as? Number)?.toLong()
+            ?: (invokeGetter(contact, "getPeerUin") as? String)?.toLongOrNull()
+            ?: 0L
+        return buildChatId(chatType, peerUid, peerUin)
     }
 
     /**
-     * HTTP 兜底下载包内表情（QQ 4.1 真实 CDN 规则）：
-     * - 大表情预览：`https://i.gtimg.cn/club/item/parcel/item/<eId[0:2]>/<eId>/126x126.png`
-     *   （AIO 明文预览：`.../<eId>/<w>x<h>.png`，EmotionPanelConstans.emoticonAIOPreviewExtensionUrl）
-     * - 小表情：`https://i.gtimg.cn/qqshow/admindata/comdata/vipSmallEmoji_item_<epId>/<eId>.gif`
-     *   / `<eId>.png` / `<eId>_apng.png`
-     * 存 `cacheDir/sticker_pack/<packId>_<eId>_<kind>.<ext>`。
+     * 处理 onMsgDelete(Contact, ArrayList<Long>)：
+     * 删除可能是「对方撤回」也可能是「清空聊天记录」；只对少量 msgId 且命中快照的做待定记录，
+     * 后续看到撤回灰条再转正，避免被清空的旧消息复活。
      */
-    private fun downloadPackEmojiByHttp(packId: String, eId: String, width: Int, height: Int): String? {
-        val dir = stickerPackCacheDir() ?: return null
-        val sub = eIdSub(eId)
-        val candidates = ArrayList<Triple<String, String, String>>() // url, suffix, ext
-        candidates.add(
-            Triple(
-                "https://i.gtimg.cn/club/item/parcel/item/$sub/$eId/126x126.png",
-                "preview",
-                "png",
-            ),
-        )
-        if (width > 0 && height > 0) {
-            candidates.add(
-                Triple(
-                    "https://i.gtimg.cn/club/item/parcel/item/$sub/$eId/${width}x${height}.png",
-                    "aio",
-                    "png",
-                ),
-            )
+    private fun handleMsgDeleteCallback(methodName: String, args: Array<out Any?>?) {
+        if (args.isNullOrEmpty()) return
+        val contact = args.firstOrNull { arg ->
+            arg != null && arg !is Number && arg !is String &&
+                (invokeGetter(arg, "getChatType") != null && invokeGetter(arg, "getPeerUid") != null)
         }
-        candidates.add(
-            Triple(
-                "https://i.gtimg.cn/qqshow/admindata/comdata/vipSmallEmoji_item_$packId/$eId.gif",
-                "smallgif",
-                "gif",
-            ),
-        )
-        candidates.add(
-            Triple(
-                "https://i.gtimg.cn/qqshow/admindata/comdata/vipSmallEmoji_item_$packId/$eId.png",
-                "smallpng",
-                "png",
-            ),
-        )
-        for ((url, suffix, ext) in candidates) {
-            val target = java.io.File(dir, "${packId}_${eId}_$suffix.$ext")
-            if (target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)) {
-                return target.absolutePath
-            }
-            if (httpFetchImage(url, target, "emoji")) {
-                Log.i(TAG, "stickerPack: emoji image ok pack=$packId eId=$eId path=${target.absolutePath}")
-                return target.absolutePath
+        val chatId = contact?.let { contactChatId(it) }
+        val msgIds = ArrayList<Long>()
+        fun collect(value: Any?, depth: Int) {
+            if (value == null || depth > 2 || msgIds.size >= 200) return
+            when (value) {
+                is Number -> if (value.toLong() > 0L) msgIds.add(value.toLong())
+                is Collection<*> -> value.forEach { collect(it, depth + 1) }
+                is Array<*> -> value.forEach { collect(it, depth + 1) }
             }
         }
-        return null
+        args.forEach { if (it !== contact) collect(it, 0) }
+        var pending = 0
+        val enabled = isAntiRecallEnabled()
+        if (enabled && chatId != null && msgIds.size in 1..4) {
+            val now = android.os.SystemClock.uptimeMillis()
+            msgIds.forEach { msgId ->
+                val hit = findMessageSnapshot(chatId, msgId) ?: return@forEach
+                pendingDeletedByChat
+                    .getOrPut(hit.first) { java.util.concurrent.ConcurrentHashMap() }[msgId] =
+                    PendingDeleted(msgId, hit.second, now)
+                pending++
+            }
+        }
+        diagAntiRecall(
+            "delete cb=$methodName chat=${chatId ?: "-"} n=${msgIds.size} ids=${msgIds.take(4)} " +
+                "pending=$pending enabled=$enabled",
+            force = true,
+        )
     }
 
     /**
-     * 表情包封面：本地 QQ 包目录 color/list/gray.png → 包内首个可显示表情 → CDN 封面下载。
-     * 大表情封面 `https://i.gtimg.cn/club/item/parcel/img/parcel/<epId%10>/<epId>/126x126.png`，
-     * 小表情封面 `https://i.gtimg.cn/qqshow/admindata/comdata/vipSmallEmoji_item_<epId>/color.png`。
+     * 防撤回：把被撤回的消息从快照里取出并保留，后续 loadMessages 会把它补回列表。
+     * 优先用内存快照（撤回前的原文），[fallback] 为撤回回调自带的 MsgRecord 映射结果。
      */
-    private fun resolvePackCoverPath(packId: String, deadline: Long): String? {
-        findLocalPackCoverPath(packId)?.let { path ->
-            Log.i(TAG, "stickerPack: cover pack=$packId path=$path source=local")
-            return path
+    private fun retainRecalledMessage(chatId: String?, msgId: Long, fallback: ChatMessage? = null) {
+        if (msgId == 0L) return
+        if (!isAntiRecallEnabled()) {
+            diagAntiRecall("skip(disabled) msg=$msgId chat=${chatId ?: "-"}")
+            return
         }
-        stickerPackEmojiCache[packId]?.list?.firstOrNull { it.imagePath != null }?.imagePath?.let { path ->
-            Log.i(TAG, "stickerPack: cover pack=$packId path=$path source=emoji")
-            return path
+        runCatching {
+            val found = findMessageSnapshot(chatId, msgId)
+            val targetChatId = found?.first ?: chatId
+            val source = found?.second ?: fallback
+            if (targetChatId.isNullOrBlank() || source == null) {
+                diagAntiRecall(
+                    "miss msg=$msgId chat=${chatId ?: "-"} snapChats=${messageSnapshotByChat.size} " +
+                        "fallback=${fallback != null}",
+                )
+                return@runCatching
+            }
+            val recalled = recallMarked(source)
+            recalledMessagesByChat
+                .getOrPut(targetChatId) { java.util.concurrent.ConcurrentHashMap() }[msgId] = recalled
+            diagAntiRecall("retained msg=$msgId chat=$targetChatId type=${source.type}")
+            Log.i(TAG, "antiRecall: retained msg=$msgId chat=$targetChatId type=${source.type}")
         }
-        val dir = stickerPackCacheDir() ?: return null
-        val mod = epMod(packId)
-        val candidates = listOf(
-            "https://i.gtimg.cn/club/item/parcel/img/parcel/$mod/$packId/126x126.png" to "big",
-            "https://i.gtimg.cn/qqshow/admindata/comdata/vipSmallEmoji_item_$packId/color.png" to "small",
-            "https://i.gtimg.cn/qqshow/admindata/comdata/vipSmallEmoji_item_$packId/200x200.png" to "small200",
-        )
-        for ((url, suffix) in candidates) {
-            if (perfUptime() > deadline) {
-                Log.i(TAG, "stickerPack: cover pack=$packId timeout")
-                break
+    }
+
+    /** 防撤回：把已保留的撤回消息补回消息列表（存在则用原文替换并标注，缺失则按时间/seq 插回原位）。 */
+    private fun mergeRetainedRecalled(chatId: String, messages: List<ChatMessage>): List<ChatMessage> {
+        val hasRecallTip = messages.any { isRecallTipMessage(it) }
+        if (!isAntiRecallEnabled()) {
+            if (hasRecallTip) {
+                val tip = messages.first { isRecallTipMessage(it) }
+                val key = "off:" + chatId + ":" + if (tip.msgId != 0L) tip.msgId else tip.id.hashCode().toLong()
+                if (loggedRecallTips.add(key)) {
+                    diagAntiRecall("tip chat=$chatId msg=${tip.msgId} enabled=false（设置页防撤回开关未开启）", force = true)
+                }
             }
-            val target = java.io.File(dir, "cover_${packId}_$suffix.png")
-            if (target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)) {
-                Log.i(TAG, "stickerPack: cover pack=$packId path=${target.absolutePath} source=cache")
-                return target.absolutePath
-            }
-            if (httpFetchImage(url, target, "cover")) {
-                Log.i(TAG, "stickerPack: cover pack=$packId path=${target.absolutePath} source=http")
-                return target.absolutePath
-            }
+            return messages
         }
-        Log.i(TAG, "stickerPack: cover pack=$packId path=null")
-        return null
+        // 先处理「删除回调 + 撤回灰条」这条链路：列表里能看到撤回灰条才确认刚才的删除是撤回。
+        if (hasRecallTip && pendingDeletedByChat.containsKey(chatId)) {
+            promotePendingDeleted(chatId)
+        }
+        // 兜底：内核没回调（或回调参数对不上）时，靠快照与当前页对比找回被撤回的消息。
+        if (hasRecallTip) runCatching { recoverMissingSnapshotsOnRecallTip(chatId, messages) }
+        val recalled = recalledMessagesByChat[chatId] ?: return messages
+        if (recalled.isEmpty()) return messages
+        return runCatching {
+            val presentIds = messages.mapTo(HashSet()) { it.msgId }
+            val missing = recalled.values
+                .filter { it.msgId != 0L && it.msgId !in presentIds }
+                .sortedWith(compareBy({ it.timestampMs }, { it.seq.takeIf { s -> s > 0L } ?: it.msgId }))
+            val marked = messages.map { msg ->
+                val kept = recalled[msg.msgId]
+                when {
+                    kept == null -> msg
+                    msg.recalled -> msg
+                    // 内核仍返回该消息但内容可能已被清空：用撤回前的原文替换，保留当前时间分隔符。
+                    else -> kept.copy(timeSeparator = msg.timeSeparator)
+                }
+            }
+            val merged = if (missing.isEmpty()) {
+                marked
+            } else {
+                (marked + missing).sortedWith(
+                    compareBy({ it.timestampMs }, { it.seq.takeIf { s -> s > 0L } ?: it.msgId }),
+                )
+            }
+            if (missing.isNotEmpty() || marked.any { it.recalled }) {
+                diagAntiRecall("merge chat=$chatId present=${messages.size} missing=${missing.size} -> ${merged.size}")
+            }
+            merged
+        }.getOrDefault(messages)
+    }
+
+    /** 防撤回轮询：记录每个会话首次开始观察时的开关/快照状态（诊断用，每个会话只写一次）。 */
+    private val antiRecallWatchLogged = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 聊天页防撤回兜底轮询（UI 在页面前台时定时调用，阻塞，需在 IO 线程）：
+     * QQ 9.3.90 的 IKernelMsgListener 包装层里 onMsgRecall 被实现成空操作，撤回往往只体现为
+     * 消息列表更新（灰条 / 删除），单靠 push 回调不一定能触发刷新；这里静默拉一次最新页，
+     * 让 [mergeRetainedRecalled] 的灰条/快照对比恢复能执行。关闭防撤回时直接返回 null。
+     */
+    fun pollMessagesForAntiRecall(chatId: String): List<ChatMessage>? {
+        if (!isHost || chatId.isBlank()) return null
+        val enabled = isAntiRecallEnabled()
+        if (antiRecallWatchLogged.add(chatId)) {
+            val snap = messageSnapshotByChat[chatId]
+            val snapSize = if (snap == null) 0 else synchronized(snap) { snap.size }
+            diagAntiRecall("watch chat=$chatId enabled=$enabled snap=$snapSize", force = true)
+        }
+        if (!enabled) return null
+        return loadMessages(chatId)
     }
 
     /** 从宿主对象取字段（兼容字段/简单 getter）。 */
@@ -3013,16 +3051,20 @@ internal object QqBridge {
     private fun registerMsgListenerIfReady() {
         if (msgListenerRegistered) return
         val service = msgService ?: return
-        val cl = hostClassLoader() ?: return
-        val listenerClass = runCatching {
-            Class.forName("com.tencent.qqnt.kernel.nativeinterface.IKernelMsgListener", false, cl)
+        // 直接拿 addMsgListener 方法的形参类型当监听接口：避免另起 ClassLoader 加载出
+        // 同名不同类的接口，导致反射 invoke 报 argument type mismatch（表现为实时推送/撤回回调全收不到）。
+        val addMethod = runCatching {
+            service.javaClass.methods.firstOrNull { it.name == "addMsgListener" && it.parameterCount == 1 }
         }.getOrNull()
-        if (listenerClass == null) {
-            if (loggedListenerCallbacks.add("missing:IKernelMsgListener")) {
-                Log.w(TAG, "push: IKernelMsgListener not found; realtime push disabled")
+        if (addMethod == null) {
+            if (loggedListenerCallbacks.add("missing:addMsgListener")) {
+                Log.w(TAG, "push: addMsgListener not found on ${service.javaClass.name}; realtime push disabled")
+                DiagLog.record(null, "push: addMsgListener missing on ${service.javaClass.name}")
             }
             return
         }
+        val listenerClass = addMethod.parameterTypes[0]
+        val cl = listenerClass.classLoader ?: hostClassLoader() ?: return
         if (!msgListenerMethodsLogged) {
             msgListenerMethodsLogged = true
             val methods = listenerClass.methods.joinToString(", ") { method ->
@@ -3052,17 +3094,20 @@ internal object QqBridge {
             }
             mainHandler.post {
                 runCatching {
-                    service.javaClass
-                        .getMethod("addMsgListener", listenerClass)
-                        .invoke(service, proxy)
+                    addMethod.invoke(service, proxy)
                     msgListenerRegistered = true
-                    Log.i(TAG, "push: kernel msg listener registered")
+                    Log.i(TAG, "push: kernel msg listener registered on ${service.javaClass.simpleName}")
+                    DiagLog.record(null, "push: listener registered ${listenerClass.name} via ${service.javaClass.simpleName}")
                 }.onFailure {
-                    val cause = (it as? java.lang.reflect.InvocationTargetException)?.targetException
+                    val cause = (it as? java.lang.reflect.InvocationTargetException)?.targetException ?: it
                     Log.w(
                         TAG,
                         "push: register msg listener failed, retry in ${MSG_LISTENER_RETRY_MS}ms: " +
                             "${it.javaClass.simpleName} cause=$cause",
+                    )
+                    DiagLog.record(
+                        null,
+                        "push: listener register failed ${it.javaClass.simpleName} cause=${cause?.let { c -> "${c.javaClass.simpleName}: ${c.message}" }}",
                     )
                 }
             }
@@ -3073,6 +3118,24 @@ internal object QqBridge {
     private fun handleKernelListenerCallback(methodName: String, args: Array<out Any?>?) {
         // Proxy 也会收到 Object 的 hashCode/equals/toString（框架内部调用，不是内核回调），直接忽略。
         if (methodName == "hashCode" || methodName == "equals" || methodName == "toString") return
+        // 每种内核回调第一次出现时记一行（带参数摘要），便于真机核对 QQ 版本实际推了哪些回调。
+        if (loggedListenerCallbacks.add("seen:$methodName")) {
+            runCatching {
+                diagAntiRecall(
+                    "seen $methodName args=${args.orEmpty().joinToString(", ") { describeCallbackArg(it) }}",
+                    force = true,
+                )
+            }
+        }
+        // 撤回/删除类回调先无条件落一条诊断（含参数摘要），确认内核到底回调了哪个方法。
+        if (methodName.contains("Recall", ignoreCase = true) || methodName.contains("Delete", ignoreCase = true)) {
+            runCatching {
+                diagAntiRecall(
+                    "cb=$methodName args=${args.orEmpty().joinToString(", ") { describeCallbackArg(it) }}",
+                    force = true,
+                )
+            }
+        }
         if (methodName == "onRichMediaDownloadComplete") {
             val info = args?.firstOrNull()
             // 群文件下载完成/失败也走 richmedia 传输回调（fileId/fileModelId 匹配 pending）。
@@ -3118,6 +3181,12 @@ internal object QqBridge {
             runCatching { handleGroupFileTransfer(info, complete = false) }
             handleRichMediaProgress(info)
             return
+        }
+        // onMsgDelete(Contact, ArrayList<Long>)：对方撤回时内核会删原消息，这里先记为待定撤回；
+        // 列表出现撤回灰条后再转正（见 mergeRetainedRecalled），清空聊天记录不会被误保留。
+        if (methodName.startsWith("onMsgDelete")) {
+            runCatching { handleMsgDeleteCallback(methodName, args) }
+                .onFailure { Log.w(TAG, "antiRecall: delete handler failed ${it.javaClass.simpleName}") }
         }
         // onMsgRecall(int chatType, String peerUid, long msgId)：参数没有 MsgRecord，单独轻量解析。
         // 解析失败（例如是 MsgRecord 版本的重载）时退回下面的通用逻辑（chatId=null 事件 + 刷新）。
@@ -3188,24 +3257,57 @@ internal object QqBridge {
     }
 
     /**
-     * 轻量解析扁平参数版的撤回回调 `onMsgRecall(int chatType, String peerUid, long msgId)`：
-     * 参数里没有 MsgRecord。解析成功则 emit 带 chatId/msgId 的 RECALL 事件 + 去抖刷新；
-     * 解析失败返回 false，交给通用逻辑（chatId=null 事件 + 刷新）。
+     * 解析扁平参数版的撤回回调（常见签名 `onMsgRecall(int chatType, String peerUid, long msgId)`）。
+     * 不同 QQ 版本的参数顺序/类型可能略有差异（peerUid 可能是 Long，群聊 peerUid 可能为空），
+     * 这里按类型扫描参数；chatId 拼不出来时按 msgId 在快照里全局定位。
+     * 参数里带 MsgRecord 或解析失败时返回 false，交给通用逻辑。
      */
     private fun handleFlatMsgRecall(methodName: String, args: Array<out Any?>?): Boolean {
-        if (args == null || args.size < 3) return false
-        val chatType = (args[0] as? Number)?.toInt() ?: return false
-        val peerUid = args[1] as? String
-        if (chatType <= 0 || peerUid.isNullOrBlank()) return false
-        val chatId = buildChatId(chatType, peerUid, 0L) ?: return false
-        val msgId = (args[2] as? Number)?.toLong() ?: 0L
-        val msgIds = if (msgId != 0L) listOf(msgId) else emptyList<Long>()
+        if (args == null || args.isEmpty()) return false
+        if (collectMsgRecords(args).isNotEmpty()) return false
+        var chatType = 0
+        var peerUid = ""
+        var peerUin = 0L
+        val nums = ArrayList<Long>()
+        args.forEach { arg ->
+            when (arg) {
+                is Number -> nums.add(arg.toLong())
+                is String -> if (peerUid.isBlank() && arg.isNotBlank()) {
+                    peerUid = arg
+                    arg.toLongOrNull()?.takeIf { it > 100L }?.let { peerUin = it }
+                }
+            }
+        }
+        nums.firstOrNull { it in 1L..200L }?.let { chatType = it.toInt() }
+        val bigNums = nums.filter { it !in 1L..200L }
+        val msgId = bigNums.maxOrNull() ?: 0L
+        if (peerUin == 0L) {
+            peerUin = nums.firstOrNull { it > 200L && it != msgId } ?: 0L
+        }
+        if (msgId == 0L && chatType == 0) return false
+        val snapshotHit = findMessageSnapshot(null, msgId)
+        val candidateChatId = snapshotHit?.first
+            ?: if (chatType > 0) {
+                (if (peerUid.isNotBlank()) buildChatId(chatType, peerUid, 0L) else null)
+                    ?: (if (peerUin > 0L) buildChatId(chatType, "", peerUin) else null)
+            } else {
+                null
+            }
+        if (msgId == 0L && candidateChatId == null) return false
+        val msgIds = if (msgId != 0L) listOf(msgId) else emptyList()
+        if (msgId != 0L) runCatching { retainRecalledMessage(candidateChatId, msgId) }
         LiveEvents.emitMessageEvent(
-            MessageEvent(chatId = chatId, msgIds = msgIds, kind = MessageEvent.Kind.RECALL),
+            MessageEvent(chatId = candidateChatId, msgIds = msgIds, kind = MessageEvent.Kind.RECALL),
         )
         if (shouldLogPush(methodName)) {
-            Log.i(TAG, "push: $methodName chat=$chatId n=${msgIds.size} ids=$msgIds (flat args)")
+            Log.i(TAG, "push: $methodName chat=${candidateChatId ?: "-"} n=${msgIds.size} ids=$msgIds (flat args)")
         }
+        diagAntiRecall(
+            "recall cb=$methodName args=" +
+                args.joinToString(",") { it?.javaClass?.simpleName ?: "null" } +
+                " chatType=$chatType peer=${peerUid.take(12)} chat=${candidateChatId ?: "-"} msg=$msgId",
+            force = true,
+        )
         scheduleLiveChatsRefresh()
         return true
     }
@@ -3228,6 +3330,19 @@ internal object QqBridge {
             if (msgId == 0L && chatId == null) return@forEach
             val ids = grouped.getOrPut(chatId) { ArrayList() }
             if (msgId != 0L && !ids.contains(msgId)) ids.add(msgId)
+        }
+        // 撤回：回调里带了 MsgRecord 时直接把原消息转成快照并保留（防撤回）。
+        if (kind == MessageEvent.Kind.RECALL) {
+            records.forEach { record ->
+                runCatching {
+                    val chatId = chatIdForMsgRecord(record)
+                    val msgId = (invokeGetter(record, "getMsgId") as? Number)?.toLong() ?: 0L
+                    if (chatId != null && msgId != 0L) {
+                        val mapped = mapMsgRecord(chatId, record)?.message
+                        retainRecalledMessage(chatId, msgId, mapped)
+                    }
+                }
+            }
         }
         // 新消息 → 系统通知（后台/其它会话才提醒；只入队，不阻塞内核回调线程）。
         if (kind == MessageEvent.Kind.NEW) {
@@ -5814,7 +5929,9 @@ internal object QqBridge {
                 olderStates[chatId] = OlderState(nextSeq = minSeq)
             }
             if (verboseDebugLogs) Log.i(TAG, "loadMessages($chatId): ${messages.size} msgs")
-            resolveReplyPreviews(chatId, messages)
+            val resolvedMessages = resolveReplyPreviews(chatId, mergeRetainedRecalled(chatId, messages))
+            if (triggerDownloads) prefetchVideoUrls(chatId, resolvedMessages)
+            resolvedMessages
         } catch (t: Throwable) {
             Log.e(TAG, "loadMessages failed: ${t.javaClass.simpleName} ${t.message}", t)
             null
@@ -11822,6 +11939,20 @@ internal object QqBridge {
         }
         val recordSeq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
+        // 闪照：QQ 内核用 MsgRecord.subMsgType 的 8192 位（部分版本还看 msgType=-2000/-2006）
+        // 标记闪照，普通图片链路上会被当成一次性消息。开启开关后清掉该位并按普通图片处理。
+        val subMsgTypeRaw = (invokeGetter(record, "getSubMsgType") as? Number)?.toInt() ?: 0
+        val msgTypeRaw = (invokeGetter(record, "getMsgType") as? Number)?.toInt() ?: 0
+        val flashPic = isFlashPicEnabled() &&
+            ((subMsgTypeRaw and 8192) != 0 || msgTypeRaw == -2000 || msgTypeRaw == -2006)
+        if (flashPic) {
+            val cleared = runCatching { FlashPicHook.clearFlashFlag(record) }.getOrDefault(false)
+            Log.i(
+                TAG,
+                "flashPic: msg=$msgId chat=$chatId subMsgType=$subMsgTypeRaw msgType=$msgTypeRaw " +
+                    "cleared=$cleared",
+            )
+        }
         val (rawAtType, atMe) = resolveAtMe(record, elements)
         if (verboseDebugLogs && (rawAtType != 0 || atMe)) {
             Log.i(
@@ -11856,6 +11987,26 @@ internal object QqBridge {
         // 必须经内核 getRichMediaElement(downloadType=2) 请求下载。
         if (described.type == ChatMessageType.IMAGE && !pathUsable(described.imagePath)) {
             requestPicThumb(chatId, msgId, described.elementId)
+        }
+        // 闪照：内核可能拒绝按普通图片下载，额外用 PicElement.originImageUrl 直接 HTTP 拉取兜底。
+        if (flashPic && described.type == ChatMessageType.IMAGE && !pathUsable(described.imagePath)) {
+            runCatching {
+                val picElement = elements.firstOrNull { el ->
+                    el != null &&
+                        ((invokeGetter(el, "getElementType") as? Number)?.toInt() == ELEMENT_TYPE_PIC)
+                }
+                val pic = picElement?.let { invokeGetter(it, "getPicElement") }
+                val url = (pic?.let { invokeGetter(it, "getOriginImageUrl") } as? String)
+                    ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                val elementId = (picElement?.let { invokeGetter(it, "getElementId") } as? Number)
+                    ?.toLong() ?: described.elementId
+                if (url != null && elementId != 0L) {
+                    Log.i(TAG, "flashPic: direct download msg=$msgId elem=$elementId url=${url.take(80)}")
+                    requestImageUrlDownload(msgId, elementId, url)
+                }
+            }.onFailure {
+                Log.w(TAG, "flashPic: direct download setup failed msg=$msgId ${it.javaClass.simpleName}")
+            }
         }
         // sendStatus: 0=failed, 1=sending, 2/3=success（QQ AIO 的实际语义）。
         val rawSendStatus = (invokeGetter(record, "getSendStatus") as? Number)?.toInt() ?: 2
@@ -11923,6 +12074,7 @@ internal object QqBridge {
             videoPath = if (described.type == ChatMessageType.VIDEO) described.mediaPath else null,
             elementId = described.elementId,
             msgId = msgId,
+            isFlashPic = flashPic,
             downloadProgress = described.downloadProgress,
             transferStatus = described.transferStatus,
             arkApp = described.arkApp,

@@ -815,6 +815,23 @@ private fun ChatDetailContent(
             }
     }
 
+    // 防撤回兜底：部分 QQ 版本撤回不会推 onMsgRecall（包装层里是空实现），只把消息列表改成
+    // 撤回灰条；开启防撤回且页面在前台时静默轮询最新一页，让 QqBridge 的快照/灰条恢复有机会执行。
+    androidx.compose.runtime.LaunchedEffect(chat.id, liveMessages) {
+        if (!liveMessages) return@LaunchedEffect
+        while (true) {
+            delay(1500)
+            if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) continue
+            val latest = withContext(Dispatchers.IO) {
+                runCatching { QqBridge.pollMessagesForAntiRecall(chat.id) }.getOrNull()
+            }
+            if (latest != null && latest.isNotEmpty()) {
+                ChatMessagePreviewCache.save(chat.id, latest)
+                if (latest != baseMessages) baseMessages = latest
+            }
+        }
+    }
+
     // 输入文字 / 当前展开的面板 / 待发送图片 / 待发送 @ 在两种 UI 模式之间共享。
     // 提前创建：选图入队、图片编辑器与相机回调都需要写入 composer.pendingImages。
     val composer = rememberChatComposerState()

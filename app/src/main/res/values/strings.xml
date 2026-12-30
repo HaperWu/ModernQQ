@@ -163,6 +163,10 @@
     <string name="settings_group_about">其他</string>
     <string name="settings_coming_soon">更多设置项（QQ 功能桥接、消息同步等）将在后续版本加入。</string>
 
+    <string name="settings_anti_recall">防撤回</string>
+    <string name="settings_anti_recall_summary">拦截撤回事件，在 ModernQQ 内保留被撤回的消息（标注「已撤回」；仅内存保留，重启后失效）</string>
+    <string name="settings_flash_pic">闪照以普通图片查看</string>
+    <string name="settings_flash_pic_summary">闪照按普通图片处理，可直接查看与保存</string>
     <!-- ========== 关于页 ========== -->
     <string name="about_app_name">ModernQQ</string>
     <string name="about_version">版本</string>

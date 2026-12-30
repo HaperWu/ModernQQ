@@ -2479,7 +2479,9 @@ private fun SystemMessageMaterial(
     onReedit: (() -> Unit)? = null,
 ) {
     var showRaw by remember { mutableStateOf(false) }
-    val hasRaw = raw.isNotBlank()
+    // 只有解析失败（unknown，正文落到兜底文案）的灰条才提供「查看原文」诊断入口；
+    // 正常解析出的提示（撤回/入群等）点击不应弹出内部 GrayTipElement 原文。
+    val hasRaw = unknown && raw.isNotBlank()
     val hint = stringResource(R.string.chat_system_raw_hint)
     Box(
         modifier = Modifier

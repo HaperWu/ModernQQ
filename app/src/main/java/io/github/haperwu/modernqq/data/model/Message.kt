@@ -242,6 +242,10 @@ data class ChatMessage(
     val redPacketStateText: String = "",
     /** 内核 msgId（图片查看器取原图、按 msgId 回查等用；示例数据为 0）。 */
     val msgId: Long = 0L,
+    /** 防撤回：这条消息已被撤回但被保留显示（时间标签会附带「已撤回」）。 */
+    val recalled: Boolean = false,
+    /** 闪照消息（开启「闪照以普通图片查看」后按普通图片展示）。 */
+    val isFlashPic: Boolean = false,
 ) {
 
     /**

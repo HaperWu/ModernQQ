@@ -188,6 +188,7 @@ internal object QqUiHook {
         PushWarmupHook.install(module, classLoader)
         MsfWakeHook.install(module, classLoader)
         ReplyReceiver.install(module, classLoader)
+        FlashPicHook.install(module, classLoader)
     }
 
     /**
