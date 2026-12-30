@@ -37,6 +37,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -54,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -208,6 +214,83 @@ fun SettingPagerMiuix(
                                 },
                                 checked = uiState.showChatTopBarAvatar,
                                 onCheckedChange = actions.onSetShowChatTopBarAvatar,
+                            )
+                        },
+                        CardItem("externalStickers") {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_external_stickers),
+                                summary = stringResource(R.string.settings_external_stickers_summary),
+                                onClick = actions.onOpenExternalStickers,
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Extension,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                            )
+                        },
+                        CardItem("linkCards") {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_link_cards),
+                                summary = stringResource(R.string.settings_link_cards_summary),
+                                onClick = actions.onOpenLinkCards,
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Link,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                            )
+                        },
+                        CardItem("cardAppJump") {
+                            ArrowPreference(
+                                title = stringResource(R.string.settings_card_app_jump),
+                                summary = stringResource(R.string.settings_card_app_jump_summary),
+                                onClick = actions.onOpenCardJumpOptions,
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                            )
+                        },
+                        CardItem("antiRecall") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_anti_recall),
+                                summary = stringResource(R.string.settings_anti_recall_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Shield,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.enableAntiRecall,
+                                onCheckedChange = actions.onSetAntiRecall,
+                            )
+                        },
+                        CardItem("flashPic") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_flash_pic),
+                                summary = stringResource(R.string.settings_flash_pic_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Visibility,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.enableFlashPic,
+                                onCheckedChange = actions.onSetFlashPic,
                             )
                         },
                         CardItem("notificationMode") {

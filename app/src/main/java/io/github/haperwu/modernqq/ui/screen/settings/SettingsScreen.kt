@@ -35,6 +35,13 @@ fun SettingPager(navigator: Navigator) {
         onSetNotificationSuppressAtAll = { enabled -> viewModel.setNotificationSuppressAtAll(enabled) },
         onOpenNotificationAtAllExceptions = { navigator.push(Route.NotificationAtAllExceptions) },
         onOpenCardJumpOptions = { navigator.push(Route.CardJumpOptions) },
+        onOpenExternalStickers = { navigator.push(Route.ExternalStickerOptions) },
+        onOpenLinkCards = { navigator.push(Route.LinkCardOptions) },
+        onSetEnableExternalStickers = { enabled -> viewModel.setEnableExternalStickers(enabled) },
+        onSetEnableCardAppJump = { enabled -> viewModel.setEnableCardAppJump(enabled) },
+        onSetCardJumpPackages = { packages -> viewModel.setCardJumpPackages(packages) },
+        onSetAntiRecall = { enabled -> viewModel.setAntiRecall(enabled) },
+        onSetFlashPic = { enabled -> viewModel.setFlashPic(enabled) },
     )
 
     when (LocalUiMode.current) {
