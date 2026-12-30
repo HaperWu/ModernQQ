@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
@@ -113,7 +115,7 @@ private const val ViewerBaseMaxSide = 2560
 private val imageViewerRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
 /** 放大后区域解码的像素上限（再大就继续按 2 的幂降采样，避免 OOM）。 */
-private const val ViewerRegionMaxPixels = 24_000_000L
+private const val ViewerRegionMaxPixels = 12_000_000L
 
 /** 聊天图片/视频查看器的一项（当前会话内所有可左右切换的图片与视频）。 */
 internal data class ChatGalleryImage(
@@ -212,6 +214,15 @@ fun ChatImageScreen(
     var chromeVisible by remember { mutableStateOf(true) }
     var showGallery by remember { mutableStateOf(false) }
     var currentScale by remember { mutableFloatStateOf(1f) }
+    // 原图只在翻页停止后加载：滑动过程中 currentPage 会随手指变化，若用 currentPage 会在
+    // 每一页经过时都取消/重启原图请求，造成「左右滑动图片乱加载」。这里以停稳的页为准。
+    var settledPage by remember { mutableIntStateOf(pagerState.currentPage) }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.currentPage }
+            .collect { (scrolling, page) ->
+                if (!scrolling) settledPage = page
+            }
+    }
 
     // 进入查看器登记会话；退出页面/销毁时立即结束会话（停止历史扫描、断开在途 HTTP 下载、停止轮询），
     // 避免离开查看器后仍继续跑后台流量。
@@ -361,6 +372,7 @@ fun ChatImageScreen(
                 ChatImagePage(
                     item = item,
                     isCurrent = isCurrent,
+                    loadOriginal = page == settledPage,
                     chromeVisible = chromeVisible && isCurrent,
                     onTap = { if (isCurrent) chromeVisible = !chromeVisible },
                     onBack = { navigator.pop() },
@@ -402,6 +414,7 @@ fun ChatImageScreen(
 private fun ChatImagePage(
     item: ChatGalleryImage,
     isCurrent: Boolean,
+    loadOriginal: Boolean,
     chromeVisible: Boolean,
     onTap: () -> Unit,
     onBack: () -> Unit,
@@ -431,10 +444,10 @@ private fun ChatImagePage(
     // 宿主 + 有 msgId/elementId 且为当前页时后台拉原图；失败静默保持缩略图。
     // 仅当前页触发（HorizontalPager 会预组合相邻页，避免滑动时批量下载）；
     // 页面滑走/切换/退出时 DisposableEffect 立即取消该请求，停止后台流量。
-    val originalRequestId = remember(key, isCurrent) {
-        if (isCurrent) imageViewerRequestSeq.incrementAndGet() else 0L
+    val originalRequestId = remember(key, loadOriginal) {
+        if (loadOriginal) imageViewerRequestSeq.incrementAndGet() else 0L
     }
-    DisposableEffect(key, isCurrent, originalRequestId) {
+    DisposableEffect(key, loadOriginal, originalRequestId) {
         onDispose {
             if (originalRequestId != 0L) {
                 runCatching {
@@ -443,8 +456,8 @@ private fun ChatImagePage(
             }
         }
     }
-    LaunchedEffect(key, isCurrent, originalRequestId) {
-        if (!isCurrent || originalRequestId == 0L) {
+    LaunchedEffect(key, loadOriginal, originalRequestId) {
+        if (!loadOriginal || originalRequestId == 0L) {
             originalLoading = false
             return@LaunchedEffect
         }
@@ -476,7 +489,9 @@ private fun ChatImagePage(
     val displayPath = originalPath ?: item.imagePath
 
     // 解码底图 + 打开区域解码器（仅静态图；动图继续走 AnimatedOrStaticImage）。
-    LaunchedEffect(displayPath, animatedOriginalPath) {
+    LaunchedEffect(displayPath, animatedOriginalPath, loadOriginal) {
+        // 底图只为停稳的当前页解码：相邻预组合页保持缩略图占位，避免同时驻留多张 2560px 大图。
+        if (!loadOriginal) return@LaunchedEffect
         val path = displayPath
         if (path.isBlank() || animatedOriginalPath != null) return@LaunchedEffect
         val prepared = withContext(Dispatchers.IO) {
@@ -510,10 +525,15 @@ private fun ChatImagePage(
         }
     }
 
+    // 页面滑出组合时主动回收底图/区域图/解码器，不依赖 GC 释放 native 内存。
+    val latestBaseBitmap = rememberUpdatedState(baseBitmap)
+    val latestRegionBitmap = rememberUpdatedState(regionBitmap)
     DisposableEffect(key) {
         onDispose {
             runCatching { regionDecoder?.recycle() }
             regionDecoder = null
+            latestRegionBitmap.value?.let { recycleViewerBitmap(it) }
+            latestBaseBitmap.value?.let { recycleViewerBitmap(it) }
         }
     }
 
@@ -533,7 +553,13 @@ private fun ChatImagePage(
     LaunchedEffect(regionDecoder, scale, offset, viewport, imageWidth, imageHeight) {
         val decoder = regionDecoder ?: return@LaunchedEffect
         if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
-        if (scale <= 1.02f || imageWidth <= 0 || imageHeight <= 0) return@LaunchedEffect
+        if (scale <= 1.02f) {
+            // 缩回 1x 时释放区域高清图，避免浏览多张后累积大块内存。
+            regionBitmap = null
+            regionRect = null
+            return@LaunchedEffect
+        }
+        if (imageWidth <= 0 || imageHeight <= 0) return@LaunchedEffect
         // 手势停下后再解码，避免缩放/拖动过程中反复申请大块内存。
         delay(60)
         val geometry = viewerGeometry(
@@ -893,6 +919,11 @@ private fun chooseRegionSample(srcW: Int, srcH: Int, onScreenW: Float, onScreenH
         sample *= 2
     }
     return sample
+}
+
+/** 回收查看器自己解码的 Bitmap（页面销毁时调用，失败吞掉）。 */
+private fun recycleViewerBitmap(image: ImageBitmap) {
+    runCatching { image.asAndroidBitmap().recycle() }
 }
 
 /** 底图采样率：最长边不超过 [maxSide]。 */

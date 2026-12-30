@@ -219,6 +219,16 @@ internal object QqBridge {
     private val videoPlayContextByMsg = ConcurrentHashMap<Long, VideoPlayContext>()
     private val videoPlayCtxLogged = ConcurrentHashMap.newKeySet<Long>()
 
+    /** 视频在线播放地址缓存（key=chatId:msgId:elementId）与预取节流：避免每次点开都重新请求内核。 */
+    private val videoPlayUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val videoPlayUrlPrefetchAt = ConcurrentHashMap<String, Long>()
+    private const val VIDEO_PLAY_URL_TTL_MS = 8 * 60_000L
+    // 用缓存线程池：resolveVideoPlayUrlParallel 会在自身线程里再提交 V2 / 旧 API 子任务，
+    // 固定线程池在并发预取时可能把子任务排在自己后面造成等锁超时。
+    private val videoPlayUrlExecutor = java.util.concurrent.Executors.newCachedThreadPool { r ->
+        Thread(r, "m3tim-video-url").apply { isDaemon = true }
+    }
+
     /** 记录视频消息所属会话 peer/chatType（含聊天记录/嵌套记录里的跨会话视频），供 videoPlayUrl 使用。 */
     private fun cacheVideoPlayContext(record: Any?, msgId: Long) {
         if (record == null || msgId == 0L) return
@@ -792,6 +802,9 @@ internal object QqBridge {
 
     /** 目录扫描节流：key -> 上次扫描时间（未找到候选时避免每 500ms 重复扫目录）。 */
     private val filePartialScanAt = ConcurrentHashMap<String, Long>()
+
+    /** 已完成文件按「文件名 + 大小」扫本地下载目录的节流（原生预览下载后不回填 FileElement）。 */
+    private val fileCompletedScanAt = ConcurrentHashMap<String, Long>()
 
     /** 「进度未知」日志已打过的 key（防止 UI 轮询刷屏）。 */
     private val fileProgressUnknownLogged = ConcurrentHashMap.newKeySet<String>()
@@ -2231,300 +2244,74 @@ internal object QqBridge {
         target.javaClass.getField(name).get(target) as? String
     }.getOrNull()
 
-    /**
-     * 包内表情列表（阻塞 IO）：IEmoticonManagerService.syncGetSubEmoticonsByPackageId(epId)
-     * → List<Emoticon>；本地明文预览优先，缺失时批量触发 QQ downloadAIOEmoticon 轮询 ≤5s，
-     * 仍缺失再按 QQ 真实 CDN 规则 HTTP 下载明文预览/动图。同包内存缓存 5 分钟。
-     */
-    fun loadStickerPackEmojis(packId: String): List<CustomEmoji>? {
-        if (!isHost) return null
-        if (packId.isBlank()) return null
-        val now = perfUptime()
-        stickerPackEmojiCache[packId]?.takeIf { now - it.at < STICKER_PACK_EMOJI_TTL_MS }?.let {
-            Log.i(TAG, "stickerPack: emojis pack=$packId cache=${it.list.size}")
-            return it.list
-        }
-        stickerCandidateLogs = 0
-        val started = perfUptime()
-        val base = emoticonSaveBaseDir()
-        Log.i(TAG, "stickerPack: load pack=$packId base=$base")
-        val service = emoticonManagerService() ?: run {
-            Log.w(TAG, "stickerPack: IEmoticonManagerService unavailable pack=$packId")
-            return null
-        }
-        val method = service.javaClass.methods.firstOrNull {
-            it.name == "syncGetSubEmoticonsByPackageId" && it.parameterCount == 1
-        } ?: run {
-            Log.w(TAG, "stickerPack: syncGetSubEmoticonsByPackageId not found")
-            return null
-        }
-        return runCatching {
-            @Suppress("UNCHECKED_CAST")
-            val raw = method.invoke(service, packId) as? List<Any?> ?: emptyList()
-            fun emojiId(e: Any): String =
-                hostFieldString(e, "eId")?.takeIf { it.isNotBlank() } ?: ""
-            fun emojiPackId(e: Any): String =
-                hostFieldString(e, "epId")?.takeIf { it.isNotBlank() } ?: packId
-            fun emojiName(e: Any): String =
-                hostFieldString(e, "name")?.takeIf { it.isNotBlank() }
-                    ?: hostFieldString(e, "keyword")?.takeIf { it.isNotBlank() }
-                    ?: ""
-            val paths = ConcurrentHashMap<String, String>()
-            val missing = ArrayList<Any>()
-            for (rawEmoticon in raw) {
-                rawEmoticon ?: continue
-                val eId = emojiId(rawEmoticon)
-                if (eId.isBlank()) continue
-                val local = findLocalPackEmojiPath(emojiPackId(rawEmoticon), eId)
-                if (local != null) paths[eId] = local else missing.add(rawEmoticon)
-            }
-            if (missing.isNotEmpty()) {
-                var trigger = 0
-                for (rawEmoticon in missing) {
-                    val eId = emojiId(rawEmoticon)
-                    if (requestTimPackEmojiDownload(eId, rawEmoticon)) trigger++
-                }
-                Log.i(
-                    TAG,
-                    "stickerPack: download batch pack=$packId missing=${missing.size} triggered=$trigger",
-                )
-                val deadline = perfUptime() + 5_000L
-                while (perfUptime() < deadline && paths.size < raw.count { it != null }) {
-                    Thread.sleep(300L)
-                    for (rawEmoticon in missing) {
-                        val eId = emojiId(rawEmoticon)
-                        if (eId.isBlank() || paths.containsKey(eId)) continue
-                        findLocalPackEmojiPath(emojiPackId(rawEmoticon), eId)?.let { paths[eId] = it }
-                    }
-                }
-            }
-            // QQ 下载后仍缺失的：HTTP 明文预览兜底（总预算 10s）
-            val httpDeadline = perfUptime() + 10_000L
-            val list = raw.mapNotNull { rawEmoticon ->
-                rawEmoticon ?: return@mapNotNull null
-                val eId = emojiId(rawEmoticon)
-                if (eId.isBlank()) return@mapNotNull null
-                val packIdOfEmoji = emojiPackId(rawEmoticon)
-                val width = hostFieldInt(rawEmoticon, "width") ?: 0
-                val height = hostFieldInt(rawEmoticon, "height") ?: 0
-                val local = paths[eId] ?: findLocalPackEmojiPath(packIdOfEmoji, eId)
-                val imagePath = local ?: if (perfUptime() < httpDeadline) {
-                    downloadPackEmojiByHttp(packIdOfEmoji, eId, width, height)
-                } else {
-                    null
-                }
-                CustomEmoji(
-                    id = eId,
-                    imagePath = imagePath,
-                    desc = emojiName(rawEmoticon),
-                    isMarkFace = true,
-                )
-            }
-            val withPath = list.count { it.imagePath != null }
-            Log.i(
-                TAG,
-                "stickerPack: emojis pack=$packId raw=${raw.size} withPath=$withPath " +
-                    "ms=${perfUptime() - started}",
-            )
-            if (list.isNotEmpty() && withPath > 0) {
-                stickerPackEmojiCache[packId] = CachedPackEmojis(list, perfUptime())
-                if (stickerPackEmojiCache.size > 50) {
-                    stickerPackEmojiCache.clear()
-                    stickerPackEmojiCache[packId] = CachedPackEmojis(list, perfUptime())
-                }
-            }
-            list
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "stickerPack: load emojis failed pack=$packId: ${t.javaClass.simpleName} ${t.message}",
-            )
-            null
-        }
-    }
 
-    /** 宿主对象引用的 Emoticon/EmoticonPackage 查询。 */
-    private fun findEmoticonOfPack(packId: String, eId: String): Pair<Any, Any?>? {
-        val service = emoticonManagerService() ?: return null
-        val emoticonsMethod = service.javaClass.methods.firstOrNull {
-            it.name == "syncGetSubEmoticonsByPackageId" && it.parameterCount == 1
-        } ?: return null
-        val pkgMethod = service.javaClass.methods.firstOrNull {
-            it.name == "syncFindEmoticonPackageById" && it.parameterCount == 1 &&
-                it.parameterTypes[0] == String::class.java
-        }
-        val emoticons = runCatching {
-            @Suppress("UNCHECKED_CAST")
-            val raw = emoticonsMethod.invoke(service, packId) as? List<Any?> ?: emptyList()
-            raw.firstOrNull { it != null && hostFieldString(it, "eId") == eId }
-        }.getOrNull() ?: return null
-        val pkg = runCatching {
-            pkgMethod?.invoke(service, packId)
-        }.getOrNull()
-        return emoticons to pkg
-    }
+    // ---------------------------------------------------------------------
+    // 拍一拍（双击聊天头像 → QQ QRoute IPaiYiPaiApi.sendDoubleClickReq）
+    // QQ 9.3.x 的 IKernelMsgService 里没有 sendNudge；QQ 自己的双击头像走
+    // IPaiYiPaiApi.sendDoubleClickReq(MsgRecord)（内部 PaiYiPaiHandler.U2 →
+    // R2(senderUin, peerUin, chatType)），这里复用同一管线；单聊拿不到
+    // MsgRecord 时退回 sendNudgeWithoutLimit(peerUin)。
+    // ---------------------------------------------------------------------
 
-    /** QQ sbufID 规则：com.tencent.mobileqq.emosm.i.i(eId, jobType)（0/2/4 hex 解、1 raw）。 */
-    private fun packSbufId(eId: String, jobType: Int): ByteArray {
-        runCatching {
-            val cl = hostClassLoader() ?: return@runCatching null
-            val cls = Class.forName("com.tencent.mobileqq.emosm.i", false, cl)
-            val method = cls.getMethod(
-                "i",
-                String::class.java,
-                Int::class.javaPrimitiveType,
-            )
-            method.invoke(null, eId, jobType) as? ByteArray
-        }.getOrNull()?.let { return it }
-        return if (jobType == 0 || jobType == 2 || jobType == 4) {
-            runCatching {
-                ByteArray(eId.length / 2) { index ->
-                    eId.substring(index * 2, index * 2 + 2).toInt(16).toByte()
-                }
-            }.getOrDefault(eId.toByteArray())
-        } else {
-            eId.toByteArray()
-        }
-    }
+    private const val PAI_YI_PAI_API = "com.tencent.qqnt.aio.adapter.api.IPaiYiPaiApi"
 
     /**
-     * 构造 QQ MarkFaceMessage（ChatActivityFacade.g0 同款字段）并转成内核 MarketFaceElement。
+     * 拍一拍：优先用双击消息的 msgId 取内核原始 MsgRecord 走官方双击路径。
+     * 返回 true 只代表调用已发出（QQ 拍一拍没有同步结果回调）。
      */
-    private fun buildMarketFaceElement(epId: String, eId: String, emoticon: Any, pkg: Any?): Any? {
-        val cl = hostClassLoader() ?: return null
-        val jobType = hostFieldInt(emoticon, "jobType") ?: 0
-        val encryptKey = hostFieldString(emoticon, "encryptKey").orEmpty()
-        val isSound = hostFieldBool(emoticon, "isSound") ?: false
-        val packageType = pkg?.let { hostFieldInt(it, "type") } ?: 0
-        val packageIsApng = (pkg?.let { hostFieldInt(it, "isAPNG") } ?: 0) == 2
-        return runCatching {
-            val mfClass = Class.forName("com.tencent.mobileqq.data.MarkFaceMessage", false, cl)
-            val mf = mfClass.getConstructor().newInstance()
-            fun set(name: String, value: Any?) {
-                runCatching {
-                    val field = mfClass.getField(name)
-                    when {
-                        field.type == Int::class.javaPrimitiveType ->
-                            field.setInt(mf, (value as? Number)?.toInt() ?: 0)
-                        field.type == Boolean::class.javaPrimitiveType ->
-                            field.setBoolean(mf, value as? Boolean ?: false)
-                        field.type == Long::class.javaPrimitiveType ->
-                            field.setLong(mf, (value as? Number)?.toLong() ?: 0L)
-                        else -> field.set(mf, value)
-                    }
-                }.onFailure { t ->
-                    Log.w(TAG, "stickerPack: set MarkFaceMessage.$name failed: ${t.message}")
-                }
-            }
-            set("dwTabID", epId.toIntOrNull() ?: 0)
-            set("sbufID", packSbufId(eId, jobType))
-            set("sbfKey", encryptKey.toByteArray(Charsets.UTF_8))
-            set("imageWidth", hostFieldInt(emoticon, "width") ?: 0)
-            set("imageHeight", hostFieldInt(emoticon, "height") ?: 0)
-            set("faceName", hostFieldString(emoticon, "name").orEmpty())
-            set("isAPNG", packageIsApng || (hostFieldBool(emoticon, "isAPNG") ?: false))
-            set("cSubType", if (packageType == 1 || packageType == 4) 3 else packageType)
-            set(
-                "mediaType",
-                when {
-                    isSound -> 1
-                    jobType == 1 -> 2
-                    jobType == 4 -> 3
-                    else -> 0
-                },
-            )
-            set("mobileparam", (hostFieldString(emoticon, "magicValue") ?: "").toByteArray())
-            set("voicePrintItems", runCatching {
-                val method = emoticon.javaClass.getMethod("parseSoundPrintString")
-                method.invoke(emoticon)
-            }.getOrNull())
-            // supportSize 是 JSON 字符串：能解析就填，不能解析留空（不影响静态表情渲染）
-            set("supportSize", runCatching {
-                val sizeStr = pkg?.let { hostFieldString(it, "supportSize") }.orEmpty()
-                if (sizeStr.isBlank()) {
-                    null
-                } else {
-                    val parser = Class.forName("com.tencent.qqnt.emotion.l.a", false, cl)
-                    parser.getMethod("e", String::class.java).invoke(null, sizeStr)
-                }
-            }.getOrNull())
-            val (api, apiClass) = qrouteApiClass(
-                "com.tencent.qqnt.emotion.adapter.api.IMarketFaceApi",
-            ) ?: run {
-                Log.w(TAG, "stickerPack: IMarketFaceApi unavailable")
-                return@runCatching null
-            }
-            val create = apiClass.methods.firstOrNull {
-                it.name == "createMarketFaceElement" && it.parameterCount == 1
-            } ?: run {
-                Log.w(TAG, "stickerPack: createMarketFaceElement not found")
-                return@runCatching null
-            }
-            create.invoke(api, mf)
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "stickerPack: build marketFace failed ep=$epId eId=$eId: " +
-                    "${t.javaClass.simpleName} ${t.message}",
-            )
-            null
+    fun sendNudge(chatId: String, msgId: Long, targetUinText: String): Boolean {
+        if (!isHost || chatId.isBlank()) return false
+        DiagLog.record(null, "nudge: call chat=$chatId msgId=$msgId targetUin=$targetUinText")
+        if (!ensureServices()) {
+            DiagLog.record(null, "nudge: ensureServices failed")
+            return false
         }
-    }
-
-    /**
-     * 发送包内表情：MarketFace 元素（对方显示贴纸）优先；失败回退为图片表情发送。
-     * 阻塞，IO 线程；返回是否成功。
-     */
-    fun sendStickerPackEmoji(chatId: String, epId: String, eId: String): Boolean {
-        if (!isHost || chatId.isBlank() || epId.isBlank() || eId.isBlank()) return false
-        if (!ensureServices()) return false
-        val cl = hostClassLoader() ?: return false
-        val started = perfUptime()
-        val pair = findEmoticonOfPack(epId, eId)
-        val emoticon = pair?.first
-        val pkg = pair?.second
-        // 1) MarketFace 贴纸发送
-        if (emoticon != null) {
-            val marketFaceElement = buildMarketFaceElement(epId, eId, emoticon, pkg)
-            if (marketFaceElement != null) {
-                val ok = runCatching {
-                    val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_MARKET_FACE)
-                    msgElementClass
-                        .getMethod("setMarketFaceElement", marketFaceElement.javaClass)
-                        .invoke(element, marketFaceElement)
-                    val (sent, code) = sendElementsResult(
-                        chatId,
-                        ArrayList<Any>().apply { add(element) },
-                    )
-                    Log.i(
-                        TAG,
-                        "stickerPack: send kind=marketFace chat=$chatId ep=$epId eId=$eId " +
-                            "ok=$sent code=$code ms=${perfUptime() - started}",
-                    )
-                    sent
-                }.getOrElse { t ->
-                    Log.w(
-                        TAG,
-                        "stickerPack: send marketFace failed ep=$epId eId=$eId: " +
-                            "${t.javaClass.simpleName} ${t.message}",
-                    )
-                    false
-                }
-                if (ok) return true
-            }
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId)
+        val api = qrouteApiClass(PAI_YI_PAI_API)
+        if (api == null) {
+            DiagLog.record(null, "nudge: IPaiYiPaiApi unavailable")
+            return false
         }
-        // 2) 回退：用真实可显示图片走 createPicElement(picSubType=1)
-        val width = emoticon?.let { hostFieldInt(it, "width") } ?: 0
-        val height = emoticon?.let { hostFieldInt(it, "height") } ?: 0
-        val path = findLocalPackEmojiPath(epId, eId)
-            ?: downloadPackEmojiByHttp(epId, eId, width, height)
-        val ok = path != null && sendCustomEmojiMessage(chatId, path)
-        Log.i(
-            TAG,
-            "stickerPack: send kind=pic chat=$chatId ep=$epId eId=$eId path=${path?.take(100)} " +
-                "ok=$ok ms=${perfUptime() - started}",
-        )
-        return ok
+        val (impl, apiClass) = api
+        // 1) 首选：内核 MsgRecord + sendDoubleClickReq(MsgRecord)。
+        val record = if (msgId != 0L) runCatching { fetchRawMsgRecord(chatId, msgId) }.getOrNull() else null
+        if (record != null) {
+            val senderUin = (invokeGetter(record, "getSenderUin") as? Number)?.toLong() ?: 0L
+            val result = runCatching {
+                val m = apiClass.methods.firstOrNull { method ->
+                    method.name == "sendDoubleClickReq" && method.parameterCount == 1 &&
+                        method.parameterTypes[0].isInstance(record)
+                } ?: return@runCatching "method-missing"
+                m.invoke(impl, record)
+                "ok"
+            }.getOrElse { err -> "err=${err.javaClass.simpleName}:${err.message}" }
+            DiagLog.record(
+                null,
+                "nudge: doubleClick msgId=$msgId sender=$senderUin -> $result",
+            )
+            if (result == "ok") return true
+        }
+        // 2) 兜底：单聊 sendNudgeWithoutLimit(peerUin)。
+        val directChat = meta == null || !meta.isGroup
+        val peerUin = targetUinText.toLongOrNull()?.takeIf { it > 0L }
+            ?: meta?.takeIf { !it.isGroup }?.peerUin?.takeIf { it > 0L }
+        if (directChat && peerUin != null) {
+            val result = runCatching {
+                val m = apiClass.methods.firstOrNull { method ->
+                    method.name == "sendNudgeWithoutLimit" && method.parameterCount == 1 &&
+                        method.parameterTypes[0] == String::class.java
+                } ?: return@runCatching "method-missing"
+                m.invoke(impl, peerUin.toString())
+                "ok"
+            }.getOrElse { err -> "err=${err.javaClass.simpleName}:${err.message}" }
+            DiagLog.record(
+                null,
+                "nudge: nudgeWithoutLimit peerUin=$peerUin msgId=$msgId record=${record != null} -> $result",
+            )
+            if (result == "ok") return true
+        }
+        DiagLog.record(null, "nudge: failed chat=$chatId msgId=$msgId record=${record != null}")
+        return false
     }
 
     /**
@@ -3468,6 +3255,8 @@ internal object QqBridge {
             // 失败/取消：清掉旧进度，避免下一次下载读到上次的残留值。
             if (elementId != 0L) richMediaProgressByElement.remove(elementId)
             if (msgId != 0L) richMediaProgressByMsgId.remove(msgId)
+            // 下载失败允许下一轮轮询重新发起（否则 pttDownloadRequested 永久占位，语音再也不会重试）。
+            if (msgId != 0L && elementId != 0L) pttDownloadRequested.remove("$msgId:$elementId")
         }
         if (errCode != 0L) return
         val path = rawPath ?: return
@@ -3636,7 +3425,10 @@ internal object QqBridge {
         val context = appContext() ?: return null
         val prefix = "${msgId}_${elementId}."
         return originImageCacheDir(context).listFiles()
-            ?.firstOrNull { it.isFile && it.length() > 0L && it.name.startsWith(prefix) }
+            ?.firstOrNull {
+                it.isFile && it.length() > 0L && it.name.startsWith(prefix) &&
+                    !it.name.endsWith(".part")
+            }
             ?.absolutePath
     }
 
@@ -3660,6 +3452,9 @@ internal object QqBridge {
             "${msgId}_${elementId}.${extForUrl(url)}",
         )
         if (target.isFile && target.length() > 0L) return target.absolutePath
+        // 先写 .part 临时文件，完整写完再重命名；避免并行下载时其他请求读到半成品当原图。
+        val part = java.io.File(target.parentFile, target.name + ".part")
+        runCatching { part.delete() }
         Log.i(
             TAG,
             "imageOriginal: http download msg=$msgId elem=$elementId url=${url.take(90)}",
@@ -3678,7 +3473,7 @@ internal object QqBridge {
             var aborted = false
             try {
                 connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
+                    part.outputStream().use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             if (cancelled()) {
@@ -3697,12 +3492,25 @@ internal object QqBridge {
             connection.disconnect()
             if (aborted || cancelled()) {
                 runCatching { target.delete() }
+                runCatching { part.delete() }
                 Log.i(TAG, "imageOriginal: http cancelled msg=$msgId elem=$elementId")
                 null
+            } else if (part.isFile && part.length() > 0L) {
+                runCatching { target.delete() }
+                val moved = runCatching { part.renameTo(target) }.getOrDefault(false)
+                if (moved && target.isFile && target.length() > 0L) {
+                    target.absolutePath
+                } else {
+                    runCatching { part.delete() }
+                    Log.w(TAG, "imageOriginal: http rename failed msg=$msgId elem=$elementId")
+                    null
+                }
             } else {
-                target.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+                runCatching { part.delete() }
+                null
             }
         }.onFailure { t ->
+            runCatching { part.delete() }
             if (cancelled()) {
                 runCatching { target.delete() }
                 Log.i(TAG, "imageOriginal: http cancelled msg=$msgId elem=$elementId")
@@ -3805,6 +3613,32 @@ internal object QqBridge {
         requestId: Long,
     ): String? = loadChatImageOriginalInternal(chatId, msgId, elementId, requestId)
 
+    /** 内核原图先到/请求取消时：断开并发的 HTTP 下载、join 线程、清理 .part 残留。 */
+    private fun cancelHttpWorker(
+        msgId: Long,
+        elementId: Long,
+        requestId: Long,
+        httpDone: java.util.concurrent.atomic.AtomicBoolean,
+        httpThread: Thread?,
+    ) {
+        if (httpThread == null || httpDone.get()) return
+        if (requestId != 0L) {
+            activeImageViewerConnections.remove(requestId)?.second?.let { conn ->
+                runCatching { conn.disconnect() }
+            }
+        }
+        runCatching { httpThread.join(1_500L) }
+        appContext()?.let { context ->
+            originImageCacheDir(context).listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".part") &&
+                    f.name.startsWith("${msgId}_${elementId}.")
+                ) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
     private fun loadChatImageOriginalInternal(
         chatId: String,
         msgId: Long,
@@ -3874,28 +3708,50 @@ internal object QqBridge {
             Log.i(TAG, "imageOriginal: cancelled before download chat=$chatId msg=$msgId elem=$elementId")
             return null
         }
-        // b) 内核原图下载（downloadType=1），等待 ≤2.5s
+        // b+c) 内核原图下载（downloadType=1）与 HTTP 兜底（originImageUrl）并行：
+        // 串行等内核 2.5s 再发 HTTP 会让查看器长时间停在模糊缩略图；CDN 直链通常 1~2s 内就回来。
+        val originUrl = (pic?.let { invokeGetter(it, "getOriginImageUrl") } as? String)
+            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+        val httpPath = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val httpDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val httpThread = if (originUrl != null && !cancelled()) {
+            Thread({
+                runCatching {
+                    httpPath.set(
+                        downloadOriginImageByUrl(chatId, msgId, elementId, originUrl, requestId, cancelled),
+                    )
+                }.onFailure { t ->
+                    Log.w(TAG, "imageOriginal: http worker error ${t.javaClass.simpleName} ${t.message}")
+                }
+                httpDone.set(true)
+            }, "modernqq-origin-http").apply { isDaemon = true }.also { it.start() }
+        } else {
+            null
+        }
         val requested = requestOriginalImageDownload(chatId, msgId, elementId)
         Log.i(
             TAG,
             "imageOriginal: kernel original download msg=$msgId elem=$elementId requested=$requested " +
-                "downloadType=1 thumbSize=0",
+                "downloadType=1 thumbSize=0 http=${originUrl != null}",
         )
+        var kernelPath: String? = null
         if (requested) {
             val deadline = perfUptime() + 2_500L
             var lastPoll = 0L
             while (perfUptime() < deadline) {
                 if (cancelled()) {
+                    cancelHttpWorker(msgId, elementId, requestId, httpDone, httpThread)
                     Log.i(TAG, "imageOriginal: cancelled chat=$chatId msg=$msgId elem=$elementId")
                     return null
                 }
-                downloadedOriginFor(msgId, elementId)?.let {
-                    logImageOriginal(chatId, msgId, elementId, it, 1)
-                    return it
-                }
-                originImageCacheFile(msgId, elementId)?.let {
-                    logImageOriginal(chatId, msgId, elementId, it, 1)
-                    return it
+                downloadedOriginFor(msgId, elementId)?.let { kernelPath = it; break }
+                originImageCacheFile(msgId, elementId)?.let { kernelPath = it; break }
+                if (httpDone.get()) {
+                    httpPath.get()?.let { p ->
+                        logImageOriginal(chatId, msgId, elementId, p, 2)
+                        return p
+                    }
+                    // HTTP 失败或被取消：继续等内核到 deadline。
                 }
                 // 内核可能把下载结果写回 PicElement.sourcePath（1s 重查一次，避免频繁 IPC）
                 if (perfUptime() - lastPoll >= 1_000L) {
@@ -3907,23 +3763,37 @@ internal object QqBridge {
                     val refreshedSource = (pic?.let { invokeGetter(it, "getSourcePath") } as? String)
                         ?.takeIf { pathUsable(it) }
                     if (refreshedSource != null && java.io.File(refreshedSource).length() > 0L) {
-                        logImageOriginal(chatId, msgId, elementId, refreshedSource, 1)
-                        return refreshedSource
+                        kernelPath = refreshedSource
+                        break
                     }
                 }
                 Thread.sleep(150L)
             }
+        }
+        if (kernelPath != null) {
+            // 内核先完成：断开仍在进行的 HTTP 并发请求并清理 .part，避免重复流量与残留文件。
+            cancelHttpWorker(msgId, elementId, requestId, httpDone, httpThread)
+            logImageOriginal(chatId, msgId, elementId, kernelPath, 1)
+            return kernelPath
+        }
+        if (requested) {
             Log.w(
                 TAG,
                 "imageOriginal: kernel download timeout msg=$msgId elem=$elementId " +
                     "waited=${perfUptime() - started}ms",
             )
         }
-        // c) HTTP 兜底：PicElement.originImageUrl（退出/滑走时取消，不再后台下载）
-        val originUrl = (pic?.let { invokeGetter(it, "getOriginImageUrl") } as? String)
-            ?.takeIf { it.startsWith("http", ignoreCase = true) }
-        if (originUrl != null && !cancelled()) {
-            downloadOriginImageByUrl(chatId, msgId, elementId, originUrl, requestId, cancelled)?.let {
+        // HTTP 结果：完成后直接用；否则继续等（受取消控制，最坏等 HTTP 自身超时）。
+        if (httpThread != null) {
+            while (!httpDone.get()) {
+                if (cancelled()) {
+                    cancelHttpWorker(msgId, elementId, requestId, httpDone, httpThread)
+                    Log.i(TAG, "imageOriginal: cancelled chat=$chatId msg=$msgId elem=$elementId")
+                    return null
+                }
+                Thread.sleep(120L)
+            }
+            httpPath.get()?.let {
                 logImageOriginal(chatId, msgId, elementId, it, 2)
                 return it
             }
@@ -5911,6 +5781,14 @@ internal object QqBridge {
             // 只按 sortTime 排会把这些消息全部挤到列表末尾。这里改为时间优先、seq 兜底。
             val mapped = records.mapNotNull { record -> mapMsgRecord(chatId, record) }
                 .sortedWith(compareBy({ it.timeMillis }, { it.sortTime }))
+            if (mapped.size != records.size) {
+                // 记录被丢弃（mapMsgRecord 异常/空记录）：打日志便于定位「只展示 N 条」类问题。
+                Log.w(
+                    TAG,
+                    "loadMessages($chatId): records=${records.size} mapped=${mapped.size} " +
+                        "dropped=${records.size - mapped.size}",
+                )
+            }
             if (shouldCancel?.invoke() == true) return null
             var previousTime = 0L
             val messages = mapped.map { item ->
@@ -6148,7 +6026,9 @@ internal object QqBridge {
             val method = service.javaClass.methods.firstOrNull {
                 it.name == "getMsgsBySeqAndCount" && it.parameterCount == 5
             } ?: return null
-            method.invoke(service, contact, state.nextSeq, count, true, callback)
+            // 多要 1 条：游标 seq 本身通常也会被内核带回（会被 seq>=cursor 过滤掉），
+            // 否则每次只能拿到 count-1 条（实测下拉一次只多 39 条）。
+            method.invoke(service, contact, state.nextSeq, count + 1, true, callback)
             if (!awaitLatchWithCancel(latch, 2_500L, shouldCancel)) {
                 Log.i(TAG, "loadOlderMessages($chatId): cancelled")
                 return null
@@ -6187,9 +6067,9 @@ internal object QqBridge {
             state.nextSeq = older.map { it.message.seq }.filter { it > 0L }.minOrNull() ?: 0L
             Log.i(
                 TAG,
-                "loadOlderMessages($chatId): +${older.size}, cachedRecords=" +
+                "loadOlderMessages($chatId): raw=${records.size} +${older.size}, cachedRecords=" +
                     synchronized(state.rawRecords) { state.rawRecords.size } +
-                    ", nextSeq=${state.nextSeq}",
+                    ", nextSeq=${state.nextSeq}, dropped=${records.size - older.size}",
             )
             cachedOlderMessages(chatId, state)
         } catch (t: Throwable) {
@@ -6266,10 +6146,12 @@ internal object QqBridge {
             Log.i(TAG, "loadAllChatImages($chatId): cancelled after first page")
             return null
         }
-        val deadline = perfUptime() + 8_000L
+        // 历史扫描上限：原 8s / 80 页在几千条消息的群聊里会被静默截断，表现为
+        // 「查看器只能看到最近一部分图片」。放宽到 45s / 400 页，并在截断时明确打日志。
+        val deadline = perfUptime() + 45_000L
         var lastOlderSize = -1
         var steps = 0
-        while (steps < 80 && perfUptime() < deadline) {
+        while (steps < 400 && perfUptime() < deadline) {
             if (sessionCancelled()) {
                 Log.i(TAG, "loadAllChatImages($chatId): cancelled steps=$steps")
                 return null
@@ -6288,12 +6170,13 @@ internal object QqBridge {
             if (nextSeq <= 0L) break
             steps++
         }
+        val truncated = steps >= 400 || perfUptime() >= deadline
         val result = out.values.sortedWith(compareBy({ it.timestampMs }, { it.seq }))
         Log.i(
             TAG,
             "loadAllChatImages($chatId): total=${result.size} images=${result.count { it.type == ChatMessageType.IMAGE }} " +
                 "videos=${result.count { it.type == ChatMessageType.VIDEO }} steps=$steps olderSize=$lastOlderSize " +
-                "downloads=off",
+                "truncated=$truncated downloads=off",
         )
         return result
     }
@@ -8728,6 +8611,11 @@ internal object QqBridge {
             roots += java.io.File(ext, "Tencent/TIMfile_recv")
             roots += java.io.File(ext, "Tencent/QQ")
         }
+        runCatching { android.os.Environment.getExternalStorageDirectory() }.getOrNull()?.let { ext ->
+            roots += java.io.File(ext, "Tencent/QQfile_recv")
+            roots += java.io.File(ext, "Tencent/TIMfile_recv")
+            roots += java.io.File(ext, "Tencent/QQ")
+        }
         roots += java.io.File(context.cacheDir, "QQfile_recv")
         roots += java.io.File(context.filesDir, "QQfile_recv")
         roots += context.filesDir
@@ -9353,6 +9241,22 @@ internal object QqBridge {
                 addRoot(java.io.File(dataDir, "Tencent/TIMfile_recv/.tmp"))
             }
         }
+        // QQ 文件下载临时文件常落在 /storage/emulated/0/Tencent/QQfile_recv（或 .tmp 子目录）。
+        runCatching {
+            val filesDir = context.getExternalFilesDir(null)
+            if (filesDir != null) {
+                addRoot(java.io.File(filesDir.parentFile, "Tencent/QQfile_recv"))
+                addRoot(java.io.File(filesDir.parentFile, "Tencent/QQfile_recv/.tmp"))
+                addRoot(java.io.File(filesDir.parentFile, "Tencent/TIMfile_recv"))
+            }
+        }
+        runCatching {
+            val ext = android.os.Environment.getExternalStorageDirectory()
+            addRoot(java.io.File(ext, "Tencent/QQfile_recv"))
+            addRoot(java.io.File(ext, "Tencent/QQfile_recv/.tmp"))
+            addRoot(java.io.File(ext, "Tencent/TIMfile_recv"))
+            addRoot(java.io.File(ext, "Tencent/TIMfile_recv/.tmp"))
+        }
         val recentThreshold = System.currentTimeMillis() - 10 * 60 * 1000L
         val needles = listOf(fileName, fileUuid).filter { it.isNotBlank() }
         var bestMatch: java.io.File? = null
@@ -9390,21 +9294,96 @@ internal object QqBridge {
     }
 
     /** 宿主 QQ Application（mqq.app.MobileQQ.sMobileQQ）：扫私有目录/创建播放器用。 */
-    private fun timApplicationContext(): Context? {
-        val cl = hostClassLoader() ?: return null
-        return runCatching {
-            Class.forName("mqq.app.MobileQQ", false, cl).getField("sMobileQQ").get(null)
-        }.getOrNull() as? Context
-    }
+    private fun timApplicationContext(): Context? = hostApplication() ?: hostContext()
 
-    /** 已下载文件本地路径（缓存 → 重取消息 FileElement.filePath）；未完成返回 null。 */
+    /** 已下载文件本地路径（缓存 → 重取消息 FileElement.filePath → 扫本地下载目录）；未完成返回 null。 */
     fun downloadedFilePath(chatId: String, msgId: Long, elementId: Long): String? {
         if (!isHost || elementId == 0L) return null
         downloadedMediaByElement[elementId]?.takeIf { pathUsable(it) }?.let { return it }
-        val path = fileElementState(chatId, msgId, elementId)?.filePath?.takeIf { pathUsable(it) }
+        val state = fileElementState(chatId, msgId, elementId) ?: return null
+        state.filePath?.takeIf { pathUsable(it) }?.let { path ->
+            downloadedMediaByElement[elementId] = path
+            return path
+        }
+        // QQ 原生预览页 / 文件管理器下载完成后，FileElement.filePath 与 richmedia 回调都不一定回填，
+        // 但文件已落在 Tencent/QQfile_recv 等目录；按「文件名 + 大小」扫一遍（节流 2s）。
+        // 否则气泡会一直显示未下载、点击反复重新下载，退出会话才偶尔刷新。
+        val key = "$chatId:$msgId:$elementId"
+        val now = android.os.SystemClock.uptimeMillis()
+        val lastScan = fileCompletedScanAt[key] ?: 0L
+        if (now - lastScan < 2_000L) return null
+        fileCompletedScanAt[key] = now
+        if (state.fileName.isBlank()) return null
+        val scanned = runCatching { findCachedFile(state.fileName, state.fileSize) }.getOrNull()
             ?: return null
-        downloadedMediaByElement[elementId] = path
-        return path
+        downloadedMediaByElement[elementId] = scanned
+        Log.i(
+            TAG,
+            "fileDownload: scanned completed msg=$msgId elem=$elementId path=${scanned.take(120)}",
+        )
+        return scanned
+    }
+
+    /**
+     * 点击文件消息统一入口（阻塞，IO 线程调用）：
+     * 1=已用系统应用打开本地文件；2=已打开 QQ 原生预览页（兜底）；3=已发起内核文件下载（UI 轮询进度并播放完成动画）；0=失败。
+     */
+    fun openChatFile(chatId: String, msgId: Long, elementId: Long, knownPath: String?): Int {
+        if (!isHost) return 0
+        val local = knownPath?.takeIf { pathUsable(it) }
+            ?: runCatching { downloadedFilePath(chatId, msgId, elementId) }.getOrNull()
+        if (local != null) {
+            if (openLocalFile(local)) {
+                Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId local path=${local.take(120)}")
+                DiagLog.record(null, "fileOpen: msg=$msgId elem=$elementId mode=1 local path=${local.take(120)}")
+                return 1
+            }
+            Log.w(TAG, "fileOpen: msg=$msgId elem=$elementId local open failed, fallback download")
+        }
+        // 未下载：先发给 QQ 文件管理器在内核里下载（气泡展示进度条 + 完成动画，完成后由聊天页
+        // 延迟打开）。文件下载不能走 RichMediaElementGetReq（对文件只会回 2006045），
+        // 必须走 RichMediaServiceImpl.downloadFileForFileInfo。
+        val requested = runCatching {
+            requestFileDownloadForFileInfo(chatId, msgId, elementId)
+        }.getOrDefault(false) || runCatching {
+            requestRichMediaElementDownload(chatId, msgId, elementId)
+        }.getOrDefault(false)
+        if (requested) {
+            Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId download requested ok=true")
+            DiagLog.record(null, "fileOpen: msg=$msgId elem=$elementId mode=3 download requested ok=true")
+            return 3
+        }
+        // 下载请求发不出去（例如拿不到 FileElement 信息）才退回 QQ 原生预览页。
+        if (openNativeFilePreview(chatId, msgId, elementId)) {
+            Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId native preview")
+            DiagLog.record(null, "fileOpen: msg=$msgId elem=$elementId mode=2 native preview")
+            return 2
+        }
+        Log.w(TAG, "fileOpen: msg=$msgId elem=$elementId download + preview both failed")
+        DiagLog.record(null, "fileOpen: msg=$msgId elem=$elementId mode=0 failed")
+        return 0
+    }
+
+    /**
+     * 文件下载完成后打开：优先用系统应用打开本地文件（PDF/文档/图片等）；
+     * 系统打不开（zip 没有关联应用、无权限等）时退回 QQ 原生在线预览页。
+     */
+    fun openDownloadedFile(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+        path: String?,
+    ): Boolean {
+        if (!isHost) return false
+        if (pathUsable(path) && openLocalFile(path!!)) {
+            Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId open local ok=true")
+            DiagLog.record(null, "fileOpen: msg=$msgId elem=$elementId open=local ok=true")
+            return true
+        }
+        val preview = runCatching { openNativeFilePreview(chatId, msgId, elementId) }.getOrDefault(false)
+        Log.i(TAG, "fileOpen: msg=$msgId elem=$elementId open local failed, fallback preview=$preview")
+        DiagLog.record(null, "fileOpen: msg=$msgId elem=$elementId open=preview ok=$preview")
+        return preview
     }
 
     /** 进度日志仅在变化时打一次（防 UI 轮询刷屏）。 */
@@ -9417,6 +9396,7 @@ internal object QqBridge {
         val key = "$chatId:$msgId:$elementId"
         if (fileProgressLogged.put(key, progress) != progress) {
             Log.i(TAG, "fileDownload: progress msg=$msgId elem=$elementId progress=$progress")
+            DiagLog.record(null, "fileDownload: progress msg=$msgId elem=$elementId progress=$progress")
         }
     }
 
@@ -10677,6 +10657,106 @@ internal object QqBridge {
         return null
     }
 
+    /** 按 elementId 在消息里找 PTT 的 MsgElement（elementId=0 时取第一个语音元素）。 */
+    private fun pttElementFromRecord(record: Any?, elementId: Long): Any? {
+        val elements = record?.let { invokeGetter(it, "getElements") } as? List<*> ?: return null
+        for (element in elements) {
+            element ?: continue
+            if (invokeGetter(element, "getPttElement") == null) continue
+            val eid = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+            if (elementId != 0L && eid != elementId) continue
+            return element
+        }
+        return null
+    }
+
+    private fun pttTextOf(element: Any?): String? {
+        val ptt = element?.let { invokeGetter(it, "getPttElement") } ?: return null
+        return (invokeGetter(ptt, "getText") as? String)?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 已发送语音消息转文字（UI 点击「转文字」/长按转文字）：
+     * 调内核 `translatePtt2Text(msgId, contact, msgElement, IOperateCallback)`，成功后轮询
+     * `getMsgsByMsgId` 读回 `PttElement.text`。已有文本直接返回。阻塞，IO 线程调用。
+     * 返回 null 表示不支持/失败/超时。
+     */
+    fun translateVoiceToText(chatId: String, msgId: Long, elementId: Long): String? {
+        if (!isHost || chatId.isBlank() || msgId == 0L) return null
+        if (!ensureServices()) return null
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId) ?: return null
+        val contact = contacts[chatId] ?: ensureKernelContact(chatId, meta) ?: return null
+        val service = waitForService(timeoutMs = 1_500L) { msgService } ?: return null
+        val cl = hostClassLoader() ?: return null
+        var record = fetchRawMsgRecord(chatId, msgId)
+        pttElementFromRecord(record, elementId)?.let { el ->
+            pttTextOf(el)?.let { cached ->
+                DiagLog.record(null, "voice2text: cached msg=$msgId elem=$elementId len=${cached.length}")
+                return cached
+            }
+        }
+        val element = pttElementFromRecord(record, elementId) ?: run {
+            Log.w(TAG, "voice2text: ptt element not found chat=$chatId msg=$msgId elem=$elementId")
+            DiagLog.record(null, "voice2text: ptt element not found chat=$chatId msg=$msgId elem=$elementId")
+            return null
+        }
+        val translateMethod = service.javaClass.methods.firstOrNull {
+            it.name == "translatePtt2Text" && it.parameterCount == 4
+        } ?: run {
+            Log.w(TAG, "voice2text: translatePtt2Text unavailable on ${service.javaClass.simpleName}")
+            DiagLog.record(null, "voice2text: method unavailable service=${service.javaClass.simpleName}")
+            return null
+        }
+        val callbackClass = Class.forName(
+            "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback",
+            false,
+            cl,
+        )
+        val latch = CountDownLatch(1)
+        var code = -1
+        var msg = ""
+        val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
+            if (method.name == "onResult" && args != null) {
+                code = (args.getOrNull(0) as? Number)?.toInt() ?: -1
+                msg = args.getOrNull(1) as? String ?: ""
+                latch.countDown()
+            }
+            defaultValueFor(method.returnType)
+        }
+        runCatching {
+            translateMethod.invoke(service, msgId, contact, element, callback)
+        }.onFailure { t ->
+            val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+            Log.w(TAG, "voice2text: translate invoke failed: ${cause.javaClass.simpleName} ${cause.message}")
+            DiagLog.record(
+                null,
+                "voice2text: invoke failed msg=$msgId elem=$elementId " +
+                    "${cause.javaClass.simpleName} ${cause.message}",
+            )
+        }
+        latch.await(10, TimeUnit.SECONDS)
+        Log.i(TAG, "voice2text: translate msg=$msgId elem=$elementId code=$code msg=${msg.take(80)}")
+        DiagLog.record(null, "voice2text: callback msg=$msgId elem=$elementId code=$code msg=${msg.take(80)}")
+        if (code != 0) return null
+        // 结果是异步写回消息记录的：轮询 PttElement.text 最多 8 秒。
+        for (attempt in 0 until 20) {
+            record = fetchRawMsgRecord(chatId, msgId)
+            pttElementFromRecord(record, elementId)?.let { el ->
+                pttTextOf(el)?.let { result ->
+                    DiagLog.record(
+                        null,
+                        "voice2text: ok msg=$msgId elem=$elementId attempt=$attempt len=${result.length}",
+                    )
+                    return result
+                }
+            }
+            Thread.sleep(400L)
+        }
+        Log.w(TAG, "voice2text: empty text after wait msg=$msgId elem=$elementId")
+        DiagLog.record(null, "voice2text: empty after wait msg=$msgId elem=$elementId")
+        return null
+    }
+
     /**
      * 调 QQ 内核 `translatePtt2Text(msgId, contact, msgElement, IOperateCallback)` 把已发语音转文字，
      * 轮询 `getMsgsByMsgId` 等内核回填 `PttElement.text`。返回 (msgId, 文本)；不支持/失败/超时返回 null。
@@ -11369,11 +11449,61 @@ internal object QqBridge {
             val placeholderContents = setOf(
                 "[图片]", "[视频]", "[文件]", "[语音]", "[表情]", "[红包]", "[消息]", "[系统消息]",
             )
+            // 图文混排（多元素消息）：describeElementsWithParts 会把 primary.type 记成 TEXT，
+            // content 是「正文 + [图片]/[表情]」的摘要串。这种消息如果当纯文本重发，图片就丢了
+            // （用户实测 +1 只发出一条 "[图片]" 文本），必须走转发把原元素整体复读。
+            val hasMediaPart = source.parts.any { it.kind != ChatPartKind.TEXT }
+            val hasInlinePlaceholder = source.content.contains("[图片]") ||
+                source.content.contains("[视频]") ||
+                source.content.contains("[表情]")
             val canRepeatAsText = source.type == ChatMessageType.TEXT &&
+                !hasMediaPart &&
                 source.content.isNotBlank() &&
-                source.content !in placeholderContents
+                source.content !in placeholderContents &&
+                !hasInlinePlaceholder
             if (canRepeatAsText) {
-                var ok = sendTextMessage(chatId, source.content)
+                // 引用（回复）消息：+1 出来的消息也要引用同一条原消息（与上游 Material3TIM 对齐）。
+                // 引用可能只有 seq（本地/转发消息缺 msgId），按 seq 补拉拿到真实 msgId/sender/预览。
+                var replyMsgId = if (source.hasReply) source.replyToMsgId else 0L
+                var replySenderUid = source.replyToSenderUid
+                var replySourceText = source.replyToContent
+                if (source.hasReply && replyMsgId == 0L && source.replyToSeq > 0L) {
+                    val target = runCatching { fetchMessageBySeq(chatId, source.replyToSeq) }.getOrNull()
+                    if (target != null) {
+                        replyMsgId = target.chatRecordMsgId
+                        replySenderUid = target.senderUid
+                        replySourceText = target.content
+                        Log.i(
+                            TAG,
+                            "plusOne: resolved reply by seq chat=$chatId seq=${source.replyToSeq} " +
+                                "msgId=$replyMsgId",
+                        )
+                    }
+                }
+                var ok = if (replyMsgId != 0L) {
+                    sendTextMessageWithReply(
+                        chatId = chatId,
+                        text = source.content,
+                        replyToMsgId = replyMsgId,
+                        replySenderUid = replySenderUid,
+                        replySourceText = replySourceText,
+                    ).also { sent ->
+                        if (sent) {
+                            Log.i(
+                                TAG,
+                                "plusOne: repeat text with reply ok chat=$chatId msg=$msgId replyTo=$replyMsgId",
+                            )
+                        } else {
+                            Log.w(
+                                TAG,
+                                "plusOne: reply send failed, fallback plain text " +
+                                    "chat=$chatId msg=$msgId replyTo=$replyMsgId",
+                            )
+                        }
+                    }.let { sent -> sent || sendTextMessage(chatId, source.content) }
+                } else {
+                    sendTextMessage(chatId, source.content)
+                }
                 if (ok) {
                     Log.i(TAG, "plusOne: repeat text ok chat=$chatId msg=$msgId len=${source.content.length}")
                 } else {
@@ -11382,6 +11512,15 @@ internal object QqBridge {
                     ok = forwardMessages(chatId, listOf(msgId), listOf(chatId))
                     Log.i(TAG, "plusOne: text fallback via forward chat=$chatId msg=$msgId ok=$ok")
                 }
+                ok
+            } else if (hasMediaPart || hasInlinePlaceholder) {
+                // 图文/多元素消息：转发原消息到当前会话，保留图片/表情原文，不再把摘要串当文本发。
+                val ok = forwardMessages(chatId, listOf(msgId), listOf(chatId))
+                Log.i(
+                    TAG,
+                    "plusOne: repeat multipart via forward chat=$chatId msg=$msgId type=${source.type} " +
+                        "parts=${source.parts.map { it.kind }.joinToString(",")} ok=$ok",
+                )
                 ok
             } else if (source.type == ChatMessageType.VOICE) {
                 // 语音有本地文件时直接重发一条同样的语音；转发链路对 PTT 只会产出
@@ -11430,11 +11569,65 @@ internal object QqBridge {
     // 好友列表 / 联系人详情
     // ---------------------------------------------------------------------
 
+    /**
+     * 汉字转拼音首字母用的 ICU 音译器（Han → Latin）。
+     * 用反射持有（不直接引用 android.icu 类型），避免 Android 10 以下类校验失败；
+     * 部分 ROM 缺 ICU 数据时回退 GBK 一级汉字边界表。
+     */
+    private val pinyinTransliterator: Any? by lazy {
+        runCatching {
+            val cls = Class.forName("android.icu.text.Transliterator")
+            cls.getMethod("getInstance", String::class.java)
+                .invoke(null, "Han-Latin; Latin-ASCII")
+        }.onFailure {
+            Log.w(TAG, "pinyin transliterator init failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun transliteratePinyin(ch: Char): String {
+        val transliterator = pinyinTransliterator ?: return ""
+        return runCatching {
+            transliterator.javaClass.getMethod("transliterate", String::class.java)
+                .invoke(transliterator, ch.toString()) as? String
+        }.getOrNull().orEmpty()
+    }
+
+    /**
+     * GB2312 一级汉字（啊..座）按拼音首字母分组的 GBK 起始编码：
+     * A 啊 B0A1、B 芭 B0C5 … Z 匝 D4D1，末字 座 D7F9 为 Z 组结束。
+     * 与 [GBK_PINYIN_LETTERS] 一一对应（无 I/U/V 开头的汉字）。
+     */
+    private val GBK_PINYIN_STARTS = intArrayOf(
+        0xB0A1, 0xB0C5, 0xB2C1, 0xB4EE, 0xB6EA, 0xB7A2, 0xB8C1, 0xB9FE,
+        0xBBF7, 0xBFA6, 0xC0AC, 0xC2E8, 0xC4C3, 0xC5B6, 0xC5BE, 0xC6DA,
+        0xC8BB, 0xC8F6, 0xCBFA, 0xCDDA, 0xCEF4, 0xD1B9, 0xD4D1,
+    )
+    private const val GBK_PINYIN_LETTERS = "ABCDEFGHJKLMNOPQRSTWXYZ"
+    private const val GBK_PINYIN_END = 0xD7F9
+
+    /** 取一个字符的 A-Z 归类：ASCII 字母直接返回，汉字按拼音首字母（多音字取默认读音）。 */
+    private fun pinyinInitialOf(ch: Char): Char? {
+        if (ch in 'A'..'Z') return ch
+        if (ch in 'a'..'z') return ch.uppercaseChar()
+        if (ch.code < 0x3400) return null
+        val latin = transliteratePinyin(ch)
+        latin.firstOrNull { it in 'A'..'Z' }?.let { return it }
+        latin.firstOrNull { it in 'a'..'z' }?.let { return it.uppercaseChar() }
+        val bytes = runCatching { ch.toString().toByteArray(charset("GBK")) }.getOrNull()
+            ?: return null
+        if (bytes.size != 2) return null
+        val code = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
+        if (code < GBK_PINYIN_STARTS[0] || code > GBK_PINYIN_END) return null
+        var index = 0
+        for (i in GBK_PINYIN_STARTS.indices) {
+            if (code >= GBK_PINYIN_STARTS[i]) index = i else break
+        }
+        return GBK_PINYIN_LETTERS[index]
+    }
+
     private fun letterFor(name: String): Char {
         val first = name.trim().firstOrNull() ?: return '#'
-        return if (first in 'A'..'Z') first
-        else if (first in 'a'..'z') first.uppercaseChar()
-        else '#'
+        return pinyinInitialOf(first) ?: '#'
     }
 
     private fun seedFor(uin: Long, fallback: Int): Int =
@@ -12048,6 +12241,7 @@ internal object QqBridge {
             isRead = true,
             sendState = sendState,
             voiceSeconds = described.voiceSeconds,
+            voiceText = described.voiceText,
             callVideo = described.callVideo,
             superEmojiLottiePath = described.superEmojiLottiePath,
             superEmojiImagePath = described.superEmojiImagePath,
@@ -12105,8 +12299,40 @@ internal object QqBridge {
             replyToName = "",
             hasReply = replyInfo != null,
         )
+        // 媒体路径兜底：内核/缓存给的路径可能指向已清理掉的文件；无效路径会让图片气泡
+        //（尤其无背景的表情图）渲染成一块空白。统一在映射阶段校验存在性，无效置空走占位/文案兜底。
+        val sanitized = if (
+            (message.imagePath != null && !pathUsable(message.imagePath)) ||
+            message.parts.any { it.kind == ChatPartKind.IMAGE && !pathUsable(it.imagePath) }
+        ) {
+            message.copy(
+                imagePath = message.imagePath?.takeIf { pathUsable(it) },
+                parts = message.parts.map { part ->
+                    if (part.kind == ChatPartKind.IMAGE && !pathUsable(part.imagePath)) {
+                        part.copy(imagePath = null)
+                    } else {
+                        part
+                    }
+                },
+            )
+        } else {
+            message
+        }
+        // 理论上 describeElements 总会给兜底文案；万一出现空内容 TEXT（空白气泡），补一个可读占位。
+        val safeMessage = if (
+            sanitized.type == ChatMessageType.TEXT &&
+            sanitized.content.isBlank() &&
+            sanitized.markdown.isBlank() &&
+            sanitized.parts.isEmpty()
+        ) {
+            Log.w(TAG, "mapMsgRecord: blank TEXT msg=$msgId chat=$chatId -> fallback [消息]")
+            sanitized.copy(content = "[消息]")
+        } else {
+            sanitized
+        }
+        rememberMessageSnapshot(chatId, safeMessage)
         MappedMessage(
-            message = message,
+            message = safeMessage,
             sortTime = recordSeq.takeIf { it != 0L } ?: msgId,
             timeMillis = timeMillis,
         )
@@ -12119,6 +12345,7 @@ internal object QqBridge {
         val type: ChatMessageType,
         val content: String,
         val voiceSeconds: Int = 0,
+        val voiceText: String = "",
         val fileSize: String = "",
         val imagePath: String? = null,
         val imageWidth: Int = 0,
@@ -14416,24 +14643,30 @@ internal object QqBridge {
                         ?.takeIf { it.isNotBlank() }
                     val pttName = (ptt?.let { invokeGetter(it, "getFileName") } as? String)
                         ?.takeIf { it.isNotBlank() }
-                    val path = pttPath?.takeIf { pathUsable(it) }
+                    // 只接受真实存在的本地文件。QQ 的 PttElement.filePath 在未下载时也可能是
+                    // 一个非空但文件并不存在的占位路径；以前最后 `?: pttPath` 兜底会导致
+                    // mediaPath 看似存在、实际点播放直接报「语音不可用」，而且因为 mediaPath
+                    // 非空不会再触发 requestPttDownload，语音也就永远播不了。
+                    val mappedLocal = pttPath?.takeIf { pathUsable(it) }
                         ?: listOfNotNull(pttMd5, pttUuid, pttName)
                             .firstNotNullOfOrNull { key ->
                                 sentVoiceLocalPaths[key]?.takeIf { pathUsable(it) }
                             }
                         ?: downloadedMediaByElement[pttElementId]?.takeIf { pathUsable(it) }
-                        ?: pttPath
                     Log.i(
                         TAG,
                         "voice map: elem=$pttElementId pttPath=${pttPath?.take(80)} " +
-                            "md5=$pttMd5 uuid=$pttUuid name=$pttName mapped=${path?.take(80)} " +
+                            "pttUsable=${pttPath?.let { pathUsable(it) }} " +
+                            "md5=$pttMd5 uuid=$pttUuid name=$pttName mapped=${mappedLocal?.take(80)} " +
                             "knownKeys=${sentVoiceLocalPaths.size}",
                     )
                     return ElementInfo(
                         type = ChatMessageType.VOICE,
                         content = "",
                         voiceSeconds = seconds,
-                        mediaPath = path,
+                        voiceText = (ptt?.let { invokeGetter(it, "getText") } as? String)
+                            ?.trim().orEmpty(),
+                        mediaPath = mappedLocal,
                         elementId = pttElementId,
                     )
                 }
@@ -14443,8 +14676,9 @@ internal object QqBridge {
                     val size = (file?.let { invokeGetter(it, "getFileSize") } as? Number)?.toLong() ?: 0L
                     val fileElementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
                     // FileElement.filePath 只有下载后才有；未下载时用 richmedia 下载完成回调写入的路径。
+                    // 与语音同理：QQ 偶尔返回不存在的占位路径，必须 pathUsable 才算已下载。
                     val path = (file?.let { invokeGetter(it, "getFilePath") } as? String)
-                        ?.takeIf { it.isNotBlank() }
+                        ?.takeIf { pathUsable(it) }
                         ?: downloadedMediaByElement[fileElementId]?.takeIf { pathUsable(it) }
                     val progress = (file?.let { invokeGetter(it, "getProgress") } as? Number)
                         ?.toInt() ?: -1
@@ -17532,6 +17766,7 @@ internal object QqBridge {
         label: String,
     ): VideoUrlAttempt? {
         val target = resolveKernelMethod(service, "getVideoPlayUrlV2", 6) ?: return null
+        val latchStart = perfUptime()
         return runCatching {
             val callbackClass = Class.forName(
                 "com.tencent.qqnt.kernel.nativeinterface.IVideoPlayUrlCallback", false, cl,
@@ -17568,12 +17803,13 @@ internal object QqBridge {
                 defaultValueFor(m.returnType)
             }
             target.second.invoke(target.first, contact, msgId, elementId, codec, req, callback)
-            latch.await(8, TimeUnit.SECONDS)
+            latch.await(3, TimeUnit.SECONDS)
             Log.i(
                 TAG,
                 "videoPlayUrl ctx=$label contactPeer=${invokeGetter(contact, "getPeerUid")} " +
                     "chatType=${invokeGetter(contact, "getChatType")} api=v2 " +
-                    "code=$code url=${url?.take(80)}",
+                    "codec=${(codec as? Enum<*>)?.name} code=$code url=${url?.take(80)} " +
+                    "ms=${perfUptime() - (latchStart)}",
             )
             VideoUrlAttempt(code, url, "v2")
         }.getOrElse { t ->
@@ -17593,6 +17829,7 @@ internal object QqBridge {
         msgId: Long,
         elementId: Long,
         label: String,
+        abort: () -> Boolean = { false },
     ): VideoUrlAttempt? {
         val target = resolveKernelMethod(service, "getVideoPlayUrl", 6) ?: return null
         return runCatching {
@@ -17616,7 +17853,9 @@ internal object QqBridge {
             }
             var last = VideoUrlAttempt(-1, null, "old")
             outer@ for (way in ways) {
+                if (abort()) break@outer
                 for ((first, second) in listOf(msgId to elementId, elementId to msgId)) {
+                    if (abort()) break@outer
                     val latch = CountDownLatch(1)
                     var code = -1
                     var url: String? = null
@@ -17629,7 +17868,7 @@ internal object QqBridge {
                         defaultValueFor(m.returnType)
                     }
                     target.second.invoke(target.first, contact, first, second, codec, way, callback)
-                    latch.await(6, TimeUnit.SECONDS)
+                    latch.await(2, TimeUnit.SECONDS)
                     last = VideoUrlAttempt(code, url, "old")
                     Log.i(
                         TAG,
@@ -17655,6 +17894,14 @@ internal object QqBridge {
      */
     fun videoPlayUrl(chatId: String, msgId: Long, elementId: Long): String? {
         if (!isHost) return null
+        val key = "$chatId:$msgId:$elementId"
+        videoPlayUrlCache[key]?.let { (url, at) ->
+            if (perfUptime() - at < VIDEO_PLAY_URL_TTL_MS) {
+                Log.i(TAG, "videoPlayUrl cache hit chat=$chatId msg=$msgId elem=$elementId")
+                return url
+            }
+            videoPlayUrlCache.remove(key)
+        }
         if (!ensureServices()) return null
         val rootContact = contacts[chatId] ?: return null
         val cl = hostClassLoader() ?: return null
@@ -17672,13 +17919,17 @@ internal object QqBridge {
         if (candidates.none { it.second === rootContact || it.second == rootContact }) {
             candidates.add("root" to rootContact)
         }
-        // 1) V2 API（QQ 原生通道）
+        // V2 与旧 API 并行请求，谁先返回可用地址就用谁（旧实现先等 V2 8 秒再逐个试旧 API，
+        // 最长会卡四五十秒，用户感受就是「点开视频要等很久」）。
+        val started = perfUptime()
         for ((label, contact) in candidates) {
-            val attempt = videoPlayUrlV2Attempt(service, cl, contact, msgId, elementId, label)
-            if (attempt != null && !attempt.url.isNullOrBlank()) {
+            val attempt = resolveVideoPlayUrlParallel(service, cl, contact, msgId, elementId, label)
+            if (!attempt.url.isNullOrBlank()) {
+                videoPlayUrlCache[key] = attempt.url to perfUptime()
                 Log.i(
                     TAG,
-                    "videoPlayUrl ok ctx=$label api=v2 code=${attempt.code} url=${attempt.url.take(120)}",
+                    "videoPlayUrl ok ctx=$label api=${attempt.via} code=${attempt.code} " +
+                        "url=${attempt.url.take(120)} ms=${perfUptime() - started}",
                 )
                 return attempt.url
             }
@@ -17693,19 +17944,78 @@ internal object QqBridge {
             }.getOrDefault(emptyList())
             Log.w(TAG, "videoPlayUrl V2 not found; service=${service.javaClass.simpleName} methods=$methods")
         }
-        // 2) 旧 API 回退（同样用内层 contact 优先）
-        for ((label, contact) in candidates) {
-            val attempt = videoPlayUrlLegacyAttempt(service, cl, contact, msgId, elementId, label)
-            if (attempt != null && !attempt.url.isNullOrBlank()) {
-                Log.i(
-                    TAG,
-                    "videoPlayUrl ok ctx=$label api=old code=${attempt.code} url=${attempt.url.take(120)}",
-                )
-                return attempt.url
+        Log.w(
+            TAG,
+            "videoPlayUrl failed chat=$chatId msg=$msgId elem=$elementId " +
+                "ctx=${ctx != null} ms=${perfUptime() - started}",
+        )
+        return null
+    }
+
+    /** 同时发起 V2 与旧 API，最多等 3.5 秒，谁先拿到地址谁赢。 */
+    private fun resolveVideoPlayUrlParallel(
+        service: Any,
+        cl: ClassLoader,
+        contact: Any,
+        msgId: Long,
+        elementId: Long,
+        label: String,
+    ): VideoUrlAttempt {
+        val winner = java.util.concurrent.atomic.AtomicReference<VideoUrlAttempt?>(null)
+        val latch = CountDownLatch(1)
+        fun publish(attempt: VideoUrlAttempt?) {
+            if (attempt != null && !attempt.url.isNullOrBlank() &&
+                winner.compareAndSet(null, attempt)
+            ) {
+                latch.countDown()
             }
         }
-        Log.w(TAG, "videoPlayUrl failed chat=$chatId msg=$msgId elem=$elementId ctx=${ctx != null}")
-        return null
+        runCatching {
+            videoPlayUrlExecutor.execute {
+                publish(videoPlayUrlV2Attempt(service, cl, contact, msgId, elementId, label))
+            }
+        }
+        runCatching {
+            videoPlayUrlExecutor.execute {
+                publish(
+                    videoPlayUrlLegacyAttempt(
+                        service, cl, contact, msgId, elementId, label,
+                        abort = { winner.get() != null },
+                    ),
+                )
+            }
+        }
+        latch.await(3500L, TimeUnit.MILLISECONDS)
+        return winner.get() ?: VideoUrlAttempt(-1, null, "timeout")
+    }
+
+    /**
+     * 后台预取视频地址：消息加载时把最近 2 条未下载视频的播放地址提前解析好并缓存，
+     * 用户点开视频页时 `videoPlayUrl` 命中缓存，无需再等网络。
+     */
+    private fun prefetchVideoUrls(chatId: String, messages: List<ChatMessage>) {
+        if (isMappingSideEffectsSuppressed()) return
+        val now = perfUptime()
+        val pending = messages.asReversed().asSequence()
+            .filter { msg ->
+                msg.type == ChatMessageType.VIDEO && msg.msgId != 0L && msg.elementId != 0L &&
+                    !pathUsable(msg.videoPath)
+            }
+            .take(2)
+            .toList()
+        for (msg in pending) {
+            val key = "$chatId:${msg.msgId}:${msg.elementId}"
+            val cached = videoPlayUrlCache[key]
+            if (cached != null && now - cached.second < VIDEO_PLAY_URL_TTL_MS) continue
+            val lastAt = videoPlayUrlPrefetchAt[key]
+            if (lastAt != null && now - lastAt < 3 * 60_000L) continue
+            videoPlayUrlPrefetchAt[key] = now
+            runCatching {
+                videoPlayUrlExecutor.execute {
+                    runCatching { videoPlayUrl(chatId, msg.msgId, msg.elementId) }
+                }
+            }
+        }
     }
 
     /**
@@ -18318,6 +18628,15 @@ internal object QqBridge {
             return true
         }
         val label = "setChatMuted($chatId, muted=$muted)"
+        if (meta.chatType == 16) {
+            // 频道会话：内核没有通用免打扰接口，用本地覆盖值持久化并刷新会话/通知判定。
+            val ok = setGuildMutedLocal(meta.peerUid, muted)
+            notifyMuteCache.remove(chatId)
+            chatInfoCache.remove(chatId)
+            refreshChatsSoon()
+            Log.i(TAG, "chatSetting: $label ok=$ok (guild local override peerUid=${meta.peerUid})")
+            return ok
+        }
         val code: Int
         if (meta.isGroup) {
             val groupCode = meta.groupCode
@@ -31195,11 +31514,33 @@ internal class QqMessageSource : MessageSource {
     override fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean =
         QqBridge.startFileDownload(chatId, msgId, elementId)
 
+    override fun openChatFile(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+        knownPath: String?,
+    ): Int = QqBridge.openChatFile(chatId, msgId, elementId, knownPath)
+
     override fun fileDownloadProgress(chatId: String, msgId: Long, elementId: Long): Int =
         QqBridge.fileDownloadProgress(chatId, msgId, elementId)
 
     override fun downloadedFilePath(chatId: String, msgId: Long, elementId: Long): String? =
         QqBridge.downloadedFilePath(chatId, msgId, elementId)
+
+    override fun openDownloadedFile(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+        path: String?,
+    ): Boolean = QqBridge.openDownloadedFile(chatId, msgId, elementId, path)
+
+    override fun openNativeFilePreview(
+        chatId: String,
+        msgId: Long,
+        elementId: Long,
+    ): Boolean = QqBridge.openNativeFilePreview(chatId, msgId, elementId)
+
+    override fun recordDiag(event: String) = DiagLog.record(null, event)
 
     override fun forwardMessages(
         srcChatId: String,

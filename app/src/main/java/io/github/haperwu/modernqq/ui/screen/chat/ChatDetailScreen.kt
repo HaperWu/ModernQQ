@@ -843,7 +843,16 @@ private fun ChatDetailContent(
     var pendingImageDrafts by remember(chat.id) { mutableStateOf<List<PickedImageDraft>>(emptyList()) }
 
     fun appendLocalMessage(message: ChatMessage) {
-        localMessages = localMessages + message
+        // 乐观气泡一出现就要带头像：否则 isMe 消息 senderAvatarPath 为空，界面会先闪
+        // 一下「主题色 + 首字」的默认头像，等真实消息回显才变成真头像。
+        val withAvatar = if (message.isMe && message.senderAvatarPath.isNullOrBlank()) {
+            val path = io.github.haperwu.modernqq.data.repository.LiveProfile.peek()?.avatarPath
+                ?: ChatRepository.profile.avatarPath
+            if (path.isNullOrBlank()) message else message.copy(senderAvatarPath = path)
+        } else {
+            message
+        }
+        localMessages = localMessages + withAvatar
     }
 
     /** 把某条乐观消息标记为发送失败（保留气泡，在 +1 位置显示感叹号）。 */
@@ -1545,6 +1554,40 @@ private fun ChatDetailContent(
         }
     }
 
+    // 双击消息头像 → 拍一拍（宿主模式下走 QQ 官方 IPaiYiPaiApi.sendDoubleClickReq；独立 App 不提供）。
+    val onAvatarDoubleClick: (ChatMessage) -> Unit = { message ->
+        if (QqBridge.isHost && message.type != ChatMessageType.SYSTEM &&
+            (message.senderUid.isNotBlank() || message.senderUin.isNotBlank())
+        ) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        QqBridge.sendNudge(chat.id, message.chatRecordMsgId, message.senderUin)
+                    }.getOrDefault(false)
+                }
+                if (!ok) {
+                    DiagLog.record(
+                        null,
+                        "nudge: ui failed chat=${chat.id} msgId=${message.chatRecordMsgId} " +
+                            "uin=${message.senderUin} type=${message.type}",
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.chat_poke_failed,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        } else {
+            // 双击已经进入回调但被前置条件拦下：记录下来，避免出现「双击无事发生且没有日志」。
+            DiagLog.record(
+                null,
+                "nudge: ui skipped host=${QqBridge.isHost} type=${message.type} " +
+                    "uin=${message.senderUin} uid=${message.senderUid}",
+            )
+        }
+    }
+
     // 长按菜单 - 删除消息
     val onDeleteMessage: (ChatMessage) -> Unit = { message ->
         val msgId = message.chatRecordMsgId
@@ -1634,85 +1677,209 @@ private fun ChatDetailContent(
     // 文件下载进度：同一时间只跟踪一个下载中的文件（按 msgId 匹配 FILE 气泡显示进度条）。
     var downloadingFileMsgId by remember { mutableStateOf(0L) }
     var fileDownloadProgress by remember { mutableIntStateOf(-1) }
+    var fileDownloadRunning by remember { mutableStateOf(false) }
 
-    // 点击文件消息：已下载 → 系统打开；未下载 → 启动内核下载并轮询进度，下载完成后打开。
+    // 点击文件消息：已下载 → 系统打开；未下载 → 立即在气泡上显示下载动画（不确定态进度条），
+    // 优先打开 QQ 原生预览页（返回后继续在后台确认是否下载完成），只有原生预览拉不起来时
+    // 才回退内核 richmedia 下载并显示真实进度。
     val onFileClick: (ChatMessage) -> Unit = { message ->
-        scope.launch {
+        val msgId = message.chatRecordMsgId
+        val elementId = message.elementId
+        if (msgId == 0L) {
             val path = message.mediaPath
-            val downloaded = !path.isNullOrBlank() && File(path).isFile
-            if (downloaded) {
-                val ok = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.openLocalFile(path) ?: false
-                }
-                if (!ok) {
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.chat_file_open_failed),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            } else {
-                val msgId = message.chatRecordMsgId
-                val elementId = message.elementId
-                // 同一时间只允许一个文件在下载（进度条只有一份状态）；重复点击直接忽略。
-                if (downloadingFileMsgId != 0L || msgId == 0L) return@launch
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.chat_file_downloading),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-                val started = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.startFileDownload(chat.id, msgId, elementId)
-                        ?: false
-                }
-                if (!started) {
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.chat_file_download_failed),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                    return@launch
-                }
-                downloadingFileMsgId = msgId
-                // 进度未知时 bridge 返回 -1 → UI 显示不确定态进度条（不要固定 0%）。
-                fileDownloadProgress = -1
-                // 轮询下载进度：最多 180s，每 300ms 一次；拿到本地路径后打开。
-                val deadline = System.currentTimeMillis() + 180_000L
-                var opened = false
-                while (System.currentTimeMillis() < deadline) {
-                    delay(300)
-                    val snapshot = withContext(Dispatchers.IO) {
-                        val progress = AppDataSources.messageSource
-                            ?.fileDownloadProgress(chat.id, msgId, elementId) ?: -1
-                        val downloadedPath = AppDataSources.messageSource
-                            ?.downloadedFilePath(chat.id, msgId, elementId)
-                        progress to downloadedPath
+            if (!path.isNullOrBlank() && File(path).isFile) {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.openLocalFile(path) ?: false
                     }
-                    val (progress, downloadedPath) = snapshot
-                    // -1 表示进度未知 → 气泡显示不确定态进度条（null）。
-                    fileDownloadProgress = progress
-                    if (!downloadedPath.isNullOrBlank()) {
-                        opened = withContext(Dispatchers.IO) {
-                            AppDataSources.messageSource?.openLocalFile(downloadedPath) ?: false
+                    if (!ok) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_file_open_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        } else {
+            scope.launch {
+                // 同一时间只允许一个文件处于下载流程；重复点击直接忽略。
+                if (fileDownloadRunning) return@launch
+                if (downloadingFileMsgId == 0L) {
+                    downloadingFileMsgId = msgId
+                    fileDownloadProgress = -1
+                }
+                val mode = withContext(Dispatchers.IO) {
+                    AppDataSources.messageSource?.openChatFile(
+                        chat.id,
+                        msgId,
+                        elementId,
+                        message.mediaPath,
+                    ) ?: 0
+                }
+                when (mode) {
+                    1 -> {
+                        // 本地打开成功：清除动画并刷新消息，让气泡图标立刻变成「已下载」。
+                        if (downloadingFileMsgId == msgId) {
+                            downloadingFileMsgId = 0L
+                            fileDownloadProgress = -1
                         }
-                        break
+                        val reloaded = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource?.loadMessages(chat.id)
+                        }
+                        if (reloaded != null) baseMessages = reloaded
+                    }
+                    2 -> {
+                        // 已进 QQ 原生预览页：气泡保持下载动画，后台低频查一次本地文件，
+                        // 下载完成后清除动画并刷新气泡状态。
+                        var detected = false
+                        var attempts = 0
+                        while (attempts < 20 && !detected) {
+                            delay(1200)
+                            val path = withContext(Dispatchers.IO) {
+                                AppDataSources.messageSource
+                                    ?.downloadedFilePath(chat.id, msgId, elementId)
+                            }
+                            detected = !path.isNullOrBlank()
+                            attempts += 1
+                        }
+                        AppDataSources.messageSource?.recordDiag(
+                            "fileClick: msg=$msgId mode=2 detected=$detected attempts=$attempts",
+                        )
+                        if (downloadingFileMsgId == msgId) {
+                            downloadingFileMsgId = 0L
+                            fileDownloadProgress = -1
+                        }
+                        val reloaded = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource?.loadMessages(chat.id)
+                        }
+                        if (reloaded != null) baseMessages = reloaded
+                    }
+                    3 -> {
+                        // 已发起内核文件下载：气泡显示进度条，下载完成后先播完动画再打开。
+                        fileDownloadRunning = true
+                        var completedPath: String? = null
+                        var fallbackPreview = false
+                        try {
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(R.string.chat_file_downloading),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                            downloadingFileMsgId = msgId
+                            // 进度未知时 bridge 返回 -1 → UI 显示不确定态进度条（不要固定 0%）。
+                            fileDownloadProgress = -1
+                            val startedAt = System.currentTimeMillis()
+                            var sawProgress = false
+                            // 轮询下载进度：最多 180s，每 300ms 一次。
+                            val deadline = startedAt + 180_000L
+                            while (System.currentTimeMillis() < deadline) {
+                                delay(300)
+                                val snapshot = withContext(Dispatchers.IO) {
+                                    val progress = AppDataSources.messageSource
+                                        ?.fileDownloadProgress(chat.id, msgId, elementId) ?: -1
+                                    val downloadedPath = AppDataSources.messageSource
+                                        ?.downloadedFilePath(chat.id, msgId, elementId)
+                                    progress to downloadedPath
+                                }
+                                val (progress, downloadedPath) = snapshot
+                                // -1 表示进度未知 → 气泡显示不确定态进度条（null）。
+                                fileDownloadProgress = progress
+                                if (progress >= 0) sawProgress = true
+                                if (!downloadedPath.isNullOrBlank()) {
+                                    completedPath = downloadedPath
+                                    break
+                                }
+                                // 内核文件下载 12 秒还没有任何进度/完成：回退 QQ 原生预览页，
+                                // 避免气泡一直转不确定态进度条。
+                                if (!sawProgress &&
+                                    System.currentTimeMillis() - startedAt > 12_000L
+                                ) {
+                                    fallbackPreview = true
+                                    break
+                                }
+                            }
+                            AppDataSources.messageSource?.recordDiag(
+                                "fileClick: msg=$msgId mode=3 completed=${completedPath != null} fallback=$fallbackPreview",
+                            )
+                            // 先清下载状态并刷新消息（回填 mediaPath，气泡右侧图标变为已完成），
+                            // 让气泡完整播放「补满进度条 → 弹出对勾」完成动画（约 1.2s）。
+                            if (downloadingFileMsgId == msgId) {
+                                downloadingFileMsgId = 0L
+                                fileDownloadProgress = -1
+                            }
+                            val reloaded = withContext(Dispatchers.IO) {
+                                AppDataSources.messageSource?.loadMessages(chat.id)
+                            }
+                            if (reloaded != null) baseMessages = reloaded
+                            if (fallbackPreview) {
+                                val opened = withContext(Dispatchers.IO) {
+                                    AppDataSources.messageSource
+                                        ?.openNativeFilePreview(chat.id, msgId, elementId) ?: false
+                                }
+                                AppDataSources.messageSource?.recordDiag(
+                                    "fileClick: msg=$msgId fallback preview opened=$opened",
+                                )
+                                if (!opened) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        context.getString(R.string.chat_file_open_failed),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            } else if (completedPath != null) {
+                                // 等完成动画播完再打开；否则查看器会立刻盖住聊天页，
+                                // 用户永远看不到下载完成动画（返回时进度条已经消失）。
+                                delay(1250)
+                                val opened = withContext(Dispatchers.IO) {
+                                    AppDataSources.messageSource?.openDownloadedFile(
+                                        chat.id,
+                                        msgId,
+                                        elementId,
+                                        completedPath,
+                                    ) ?: false
+                                }
+                                AppDataSources.messageSource?.recordDiag(
+                                    "fileClick: msg=$msgId open after animation ok=$opened",
+                                )
+                                if (!opened) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        context.getString(R.string.chat_file_open_failed),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    context.getString(R.string.chat_file_download_failed),
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        } finally {
+                            fileDownloadRunning = false
+                            // 异常退出也要清掉进度条状态，避免气泡卡在下载中。
+                            if (downloadingFileMsgId == msgId) {
+                                downloadingFileMsgId = 0L
+                                fileDownloadProgress = -1
+                            }
+                        }
+                    }
+                    else -> {
+                        AppDataSources.messageSource?.recordDiag(
+                            "fileClick: msg=$msgId mode=0 open failed",
+                        )
+                        if (downloadingFileMsgId == msgId) {
+                            downloadingFileMsgId = 0L
+                            fileDownloadProgress = -1
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_file_open_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
-                if (!opened) {
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.chat_file_download_failed),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                downloadingFileMsgId = 0L
-                fileDownloadProgress = -1
-                // 下载后 mediaPath/downloadProgress 可能回填，稍等刷新一次气泡状态（300→200ms）。
-                delay(200)
-                val reloaded = withContext(Dispatchers.IO) {
-                    AppDataSources.messageSource?.loadMessages(chat.id)
-                }
-                if (reloaded != null) baseMessages = reloaded
             }
         }
     }
@@ -2038,6 +2205,7 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = previousSelf?.senderSeed ?: selfProfile.avatarSeed,
+                senderAvatarPath = selfAvatarPath,
                 isMe = true,
                 type = ChatMessageType.IMAGE,
                 content = text.ifBlank { "[图片]" },
@@ -2103,6 +2271,8 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = ChatRepository.profile.avatarSeed,
+                senderAvatarPath = io.github.haperwu.modernqq.data.repository.LiveProfile.peek()?.avatarPath
+                    ?: ChatRepository.profile.avatarPath,
                 isMe = true,
                 type = ChatMessageType.TEXT,
                 content = text,
@@ -2269,6 +2439,7 @@ private fun ChatDetailContent(
             LocalChatDataLineKind provides chat.dataLineKind,
             // 通话记录气泡点击回拨：直接复用顶部那套 startTimCall（失败会 Toast）。
             LocalCallRedial provides startTimCall,
+            LocalChatAvatarDoubleClick provides onAvatarDoubleClick,
             io.github.haperwu.modernqq.ui.component.markdown.LocalMarkdownInlineCmd provides onInlineCmd,
         ) {
         when (LocalUiMode.current) {

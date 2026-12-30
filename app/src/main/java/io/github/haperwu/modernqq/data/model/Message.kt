@@ -126,6 +126,8 @@ data class ChatMessage(
     val sendState: ChatSendState = ChatSendState.SENT,
     /** 语音时长（秒） */
     val voiceSeconds: Int = 0,
+    /** 语音转文字结果（PttElement.text，空串表示尚未转写） */
+    val voiceText: String = "",
     /** 文件大小文本，如 "2.4 MB" */
     val fileSize: String = "",
     /** 群聊中是否显示发送者昵称（连续同人消息可省略） */

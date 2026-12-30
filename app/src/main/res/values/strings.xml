@@ -209,6 +209,9 @@
     <string name="chat_more_actions">更多功能</string>
     <string name="chat_image_message">[图片]</string>
     <string name="chat_voice_message">%d″</string>
+    <string name="chat_voice_to_text">转文字</string>
+    <string name="chat_voice_transcribing">转文字中…</string>
+    <string name="chat_voice_transcribe_failed">转文字失败</string>
     <string name="chat_voice_speaker">扬声器播放</string>
     <string name="chat_voice_earpiece">听筒播放</string>
     <string name="chat_red_packet">红包</string>
@@ -479,6 +482,7 @@
     <string name="chat_system_raw_title">系统消息原文</string>
     <string name="chat_system_raw_hint">点击查看原文</string>
     <string name="chat_system_raw_close">关闭</string>
+    <string name="chat_poke_failed">拍一拍失败</string>
     <string name="chat_contact_card_subtitle">个人名片</string>
     <string name="chat_contact_card_open_failed">打不开这个名片的资料页</string>
     <!-- ========== 群文件页 ========== -->

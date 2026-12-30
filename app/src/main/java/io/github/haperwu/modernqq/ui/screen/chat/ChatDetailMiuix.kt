@@ -55,6 +55,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.activity.compose.BackHandler
@@ -98,6 +100,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Videocam
@@ -193,6 +196,7 @@ import io.github.haperwu.modernqq.ui.component.SystemFaceAnimation
 import io.github.haperwu.modernqq.ui.component.DataLineAvatar
 import io.github.haperwu.modernqq.ui.component.ime.ChatImeController
 import io.github.haperwu.modernqq.ui.component.ime.rememberKeyboardHeightDp
+import io.github.haperwu.modernqq.ui.component.FileDownloadProgressBar
 import io.github.haperwu.modernqq.ui.component.MiuixProgressBar
 import io.github.haperwu.modernqq.ui.component.DraggableMiuixProgressBar
 import io.github.haperwu.modernqq.ui.component.VoicePlaybackController
@@ -1262,6 +1266,7 @@ private fun MiuixSelectionCheckbox(
 }
 
 /** 头像只出现在分组最后一条；其余消息保留同宽占位，保证同组气泡左/右对齐。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatAvatarSlotMiuix(
     message: ChatMessage,
@@ -1274,13 +1279,21 @@ private fun ChatAvatarSlotMiuix(
         // 分组末尾的气泡下方还有时间 / 已读行，头像下移让底边对齐气泡底边。
         val hasMeta = message.isMe || message.timeLabel.isNotEmpty()
         // 系统消息/无发送者 uid 的消息不响应点击。
-        val avatarClickable = message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()
+        val avatarClickable = message.type != ChatMessageType.SYSTEM && (message.senderUid.isNotBlank() || message.senderUin.isNotBlank())
         val dataLineKind = LocalChatDataLineKind.current
+        val onAvatarDoubleClick = LocalChatAvatarDoubleClick.current
         val avatarModifier = sidePadding
             .padding(bottom = if (hasMeta) ChatAvatarMetaLift else 0.dp)
             .then(
                 if (avatarClickable) {
-                    Modifier.clickable { onAvatarClick(message) }
+                    Modifier.combinedClickable(
+                        onClick = { onAvatarClick(message) },
+                        onDoubleClick = if (onAvatarDoubleClick != null) {
+                            { onAvatarDoubleClick(message) }
+                        } else {
+                            null
+                        },
+                    )
                 } else {
                     Modifier
                 },
@@ -1995,6 +2008,8 @@ private fun FileBubbleMiuix(
     val iconTint = if (message.isMe) colorScheme.onPrimary else colorScheme.onSecondaryContainer
     // 已下载（本地文件存在）→ 打开图标；未下载/文件缺失 → 下载图标。
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
+    // 下载完成动画阶段：0 常态 / 1 进度条补满（隐藏图标） / 2 显示对勾。
+    var downloadPhase by remember(message.id) { mutableIntStateOf(0) }
     Row(
         modifier = Modifier
             .clip(ChatMiuixBubbleShape)
@@ -2034,35 +2049,50 @@ private fun FileBubbleMiuix(
                     maxLines = 1,
                 )
             }
-            if (downloading) {
-                Spacer(Modifier.height(6.dp))
-                MiuixProgressBar(
-                    progress = if (downloadProgress >= 0) {
-                        downloadProgress / 100f
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
-                    color = content,
-                    trackColor = content.copy(alpha = 0.24f),
-                )
-            }
-        }
-        // 下载中隐藏右侧状态图标（进度条已表达状态）。
-        if (!downloading) {
-            Spacer(Modifier.width(10.dp))
-            Icon(
-                imageVector = if (downloaded) {
-                    Icons.AutoMirrored.Filled.OpenInNew
-                } else {
-                    MiuixIcons.Download
-                },
-                contentDescription = null,
-                tint = content.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp),
+            // 下载中显示进度条；下载结束后先补满，再弹出对勾，最后淡出收起。
+            FileDownloadProgressBar(
+                downloading = downloading,
+                progress = downloadProgress,
+                color = content,
+                trackColor = content.copy(alpha = 0.24f),
+                wavy = false,
+                modifier = Modifier.padding(top = 6.dp),
+                onPhaseChange = { downloadPhase = it },
             )
+        }
+        // 下载中隐藏右侧状态图标；结束动画时弹出对勾（阶段 2），结束后恢复为打开/下载图标。
+        if (!downloading && downloadPhase != 1) {
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = downloadPhase == 2 && downloaded,
+                    enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.4f),
+                    exit = fadeOut(tween(120)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = content.copy(alpha = 0.95f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = downloadPhase == 0,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(100)),
+                ) {
+                    Icon(
+                        imageVector = if (downloaded) {
+                            Icons.AutoMirrored.Filled.OpenInNew
+                        } else {
+                            MiuixIcons.Download
+                        },
+                        contentDescription = null,
+                        tint = content.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -2191,7 +2221,8 @@ private fun VoiceBubbleMiuix(
     var speakerEnabled by remember { mutableStateOf(voiceSource?.isSpeakerEnabled() == true) }
     // 常驻进度条：未播放 0%，播放中实时进度，暂停后停在暂停位置。
     val progress = VoicePlaybackController.progressFor(message.id)
-    Row(
+    val transcribe = rememberVoiceTranscriptState(message)
+    Column(
         modifier = Modifier
             .clip(ChatMiuixBubbleShape)
             .clickable {
@@ -2206,52 +2237,91 @@ private fun VoiceBubbleMiuix(
             .background(container)
             .widthIn(min = 160.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (voiceSource != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (voiceSource != null) {
+                Icon(
+                    imageVector = if (speakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Call,
+                    contentDescription = stringResource(
+                        if (speakerEnabled) R.string.chat_voice_speaker else R.string.chat_voice_earpiece,
+                    ),
+                    tint = content,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val next = !speakerEnabled
+                            val ok = runCatching { voiceSource.setSpeakerEnabled(next) }
+                                .getOrDefault(false)
+                            if (ok) speakerEnabled = next
+                        },
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Icon(
-                imageVector = if (speakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Call,
-                contentDescription = stringResource(
-                    if (speakerEnabled) R.string.chat_voice_speaker else R.string.chat_voice_earpiece,
-                ),
+                imageVector = if (playing) MiuixIcons.Pause else MiuixIcons.Play,
+                contentDescription = stringResource(R.string.chat_voice),
                 tint = content,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            // 中间常驻进度条：可拖动 seek（命中高度 24dp，Miuix 标准 4dp 直线）。
+            DraggableMiuixProgressBar(
+                progress = progress,
+                onSeekFinished = { fraction -> VoicePlaybackController.seekTo(message, fraction) },
                 modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        val next = !speakerEnabled
-                        val ok = runCatching { voiceSource.setSpeakerEnabled(next) }
-                            .getOrDefault(false)
-                        if (ok) speakerEnabled = next
-                    },
+                    .weight(1f)
+                    .height(24.dp),
+                color = content,
+                trackColor = content.copy(alpha = 0.24f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.chat_voice_message, message.voiceSeconds),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = content,
+                maxLines = 1,
             )
             Spacer(Modifier.width(6.dp))
+            // 「文」：语音转文字（宿主内调内核 translatePtt2Text）。
+            Text(
+                text = stringResource(R.string.chat_voice_to_text),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = content.copy(alpha = 0.78f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { transcribe.start() }
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+            )
         }
-        Icon(
-            imageVector = if (playing) MiuixIcons.Pause else MiuixIcons.Play,
-            contentDescription = stringResource(R.string.chat_voice),
-            tint = content,
-            modifier = Modifier.size(24.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        // 中间常驻进度条：可拖动 seek（命中高度 24dp，Miuix 标准 4dp 直线）。
-        DraggableMiuixProgressBar(
-            progress = progress,
-            onSeekFinished = { fraction -> VoicePlaybackController.seekTo(message, fraction) },
-            modifier = Modifier
-                .weight(1f)
-                .height(24.dp),
-            color = content,
-            trackColor = content.copy(alpha = 0.24f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = stringResource(R.string.chat_voice_message, message.voiceSeconds),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = content,
-            maxLines = 1,
-        )
+        when {
+            transcribe.loading -> Text(
+                text = stringResource(R.string.chat_voice_transcribing),
+                fontSize = 12.sp,
+                color = content.copy(alpha = 0.72f),
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            transcribe.error -> Text(
+                text = stringResource(R.string.chat_voice_transcribe_failed),
+                fontSize = 12.sp,
+                color = content.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { transcribe.start() },
+            )
+            transcribe.text.isNotBlank() -> Text(
+                text = transcribe.text,
+                fontSize = 13.sp,
+                color = content,
+                modifier = Modifier
+                    .widthIn(max = 240.dp)
+                    .padding(top = 4.dp),
+            )
+        }
     }
 }
 
