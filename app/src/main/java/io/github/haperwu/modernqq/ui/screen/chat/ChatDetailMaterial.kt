@@ -189,6 +189,7 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.linkcard.LinkCardCandidate
 import io.github.haperwu.modernqq.data.model.GroupMemberRole
 import io.github.haperwu.modernqq.data.model.groupRoleOf
 import io.github.haperwu.modernqq.data.model.RobotButtonItem
@@ -246,6 +247,10 @@ internal fun ChatDetailMaterial(
     replyTarget: ChatMessage? = null,
     onReplyRequest: (ChatMessage) -> Unit = {},
     onClearReply: () -> Unit = {},
+    linkCardCandidate: LinkCardCandidate? = null,
+    linkCardSending: Boolean = false,
+    onSendLinkCard: () -> Unit = {},
+    onDismissLinkCard: () -> Unit = {},
     onDeleteMessage: (ChatMessage) -> Unit = {},
     onRecallMessage: (ChatMessage) -> Unit = {},
     recallReedits: Map<String, String> = emptyMap(),
@@ -765,6 +770,12 @@ internal fun ChatDetailMaterial(
             AnimatedReplyBar(target = replyTarget) { target ->
                 ReplyComposerBarMaterial(target = target, onClear = onClearReply)
             }
+            AnimatedLinkCardBar(
+                candidate = linkCardCandidate,
+                sending = linkCardSending,
+                onSend = onSendLinkCard,
+                onDismiss = onDismissLinkCard,
+            )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3107,7 +3118,7 @@ private fun ContactCardBubbleMaterial(
                         ),
                     )
                     message.arkJumpUrl.isNotBlank() ->
-                        openArkCard(context, message.arkJumpUrl)
+                        openArkCard(context, message.arkJumpUrl, candidateUrls = message.arkCandidateUrls)
                     else -> android.widget.Toast
                         .makeText(context, failedText, android.widget.Toast.LENGTH_SHORT)
                         .show()
@@ -3199,7 +3210,7 @@ private fun ArkCardBubbleMaterial(
     }
     val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
     val jumpUrl = message.arkJumpUrl
-    val clickable = message.arkGroupNotice || jumpUrl.isNotBlank()
+    val clickable = message.arkGroupNotice || jumpUrl.isNotBlank() || message.arkCandidateUrls.isNotEmpty()
     Surface(
         modifier = Modifier
             .widthIn(max = 280.dp)
@@ -3214,7 +3225,7 @@ private fun ArkCardBubbleMaterial(
                         ) {
                             // 微信互通小程序（lua）：交给完整版 QQ 打开（本机装了 QQ 时用它的 runtime 拉起）。
                         } else {
-                            openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua")
+                            openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua", candidateUrls = message.arkCandidateUrls)
                         }
                     }
                 } else {

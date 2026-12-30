@@ -575,6 +575,9 @@ interface HostPageSource {
     /** 打开宿主「频道」主界面（联系人页快捷入口）。 */
     fun openNativeGuildHome(): Boolean = false
 
+    /** 打开 QQ 空间（我的 → QQ 空间入口）。@return true = 已拉起。 */
+    fun openNativeQzone(): Boolean = false
+
     /** 我加入的频道列表；null = 宿主拿不到。 */
     fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? = null
 }

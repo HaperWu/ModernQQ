@@ -222,6 +222,8 @@ data class ChatMessage(
     val arkPreviewPath: String? = null,
     /** ARK 卡片：点击跳转 URL / schema（可能为空） */
     val arkJumpUrl: String = "",
+    /** ARK 卡片：卡片 JSON 中提取的候选 http(s) 链接（卡片跳转外部应用用） */
+    val arkCandidateUrls: List<String> = emptyList(),
     /** ARK 卡片：原始 prompt（如「[QQ小程序]哔哩哔哩」），可作页脚 */
     val arkPrompt: String = "",
     /** ARK 卡片：是否「群公告」卡片（UI 点击时应打开 Route.ChatNotice(chatId)，而不是外部链接） */

@@ -71,6 +71,10 @@ import io.github.haperwu.modernqq.ui.navigation3.rememberNavigator
 import io.github.haperwu.modernqq.ui.screen.about.AboutScreen
 import io.github.haperwu.modernqq.ui.screen.settings.NotificationAtAllExceptionsScreen
 import io.github.haperwu.modernqq.ui.screen.settings.NotificationOptionsScreen
+import io.github.haperwu.modernqq.ui.screen.settings.CardJumpOptionsScreen
+import io.github.haperwu.modernqq.ui.screen.settings.LinkCardOptionsScreen
+import io.github.haperwu.modernqq.ui.screen.settings.CustomStickerDisplayScreen
+import io.github.haperwu.modernqq.ui.screen.settings.ExternalStickerOptionsScreen
 import io.github.haperwu.modernqq.ui.screen.samples.SamplesScreen
 import io.github.haperwu.modernqq.ui.screen.chat.ChatDetailScreen
 import io.github.haperwu.modernqq.ui.screen.forward.ForwardScreen
@@ -277,6 +281,10 @@ fun ModernQQRoot(
                         entry<Route.Main>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
                         entry<Route.Settings>(swipeDismiss = swipeDismiss) { SettingPager(navigator) }
                         entry<Route.NotificationOptions>(swipeDismiss = swipeDismiss) { NotificationOptionsScreen() }
+                        entry<Route.CardJumpOptions>(swipeDismiss = swipeDismiss) { CardJumpOptionsScreen() }
+                        entry<Route.LinkCardOptions>(swipeDismiss = swipeDismiss) { LinkCardOptionsScreen() }
+                        entry<Route.ExternalStickerOptions>(swipeDismiss = swipeDismiss) { ExternalStickerOptionsScreen() }
+                        entry<Route.CustomStickerDisplay>(swipeDismiss = swipeDismiss) { CustomStickerDisplayScreen() }
                         entry<Route.NotificationAtAllExceptions>(swipeDismiss = swipeDismiss) { NotificationAtAllExceptionsScreen() }
                         entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
                         entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }

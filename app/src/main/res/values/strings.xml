@@ -163,10 +163,22 @@
     <string name="settings_group_about">其他</string>
     <string name="settings_coming_soon">更多设置项（QQ 功能桥接、消息同步等）将在后续版本加入。</string>
 
+    <string name="settings_card_app_jump">卡片消息跳转应用</string>
+    <string name="settings_card_app_jump_summary">点击 B 站、小红书等分享卡片时，优先用指定包名的 App 打开（可配置包名）</string>
+    <string name="card_jump_title">卡片跳转应用</string>
+    <string name="card_jump_enable">启用卡片跳转外部应用</string>
+    <string name="card_jump_enable_summary">点击 ARK 分享卡片时，从卡片内容提取链接并优先尝试用下方指定的 App 打开，失败时按原方式打开</string>
+    <string name="card_jump_packages">目标应用包名</string>
+    <string name="card_jump_packages_summary">每行或逗号分隔，按顺序尝试；第三方 B 站客户端请把它的包名放在最前面。示例：com.example.bilibili, com.xingin.xhs</string>
+    <string name="card_jump_packages_hint">tv.danmaku.bili, com.bilibili.app.in, com.xingin.xhs</string>
+    <string name="card_jump_saved">已保存</string>
     <string name="settings_anti_recall">防撤回</string>
     <string name="settings_anti_recall_summary">拦截撤回事件，在 ModernQQ 内保留被撤回的消息（标注「已撤回」；仅内存保留，重启后失效）</string>
     <string name="settings_flash_pic">闪照以普通图片查看</string>
     <string name="settings_flash_pic_summary">闪照按普通图片处理，可直接查看与保存</string>
+    <string name="profile_qzone">QQ 空间</string>
+    <string name="profile_qzone_open_failed">无法打开 QQ 空间</string>
+
     <!-- ========== 关于页 ========== -->
     <string name="about_app_name">ModernQQ</string>
     <string name="about_version">版本</string>
@@ -590,4 +602,41 @@
     <string name="chat_image_edit_dialog_send">确定（%d）</string>
     <string name="chat_image_edit_unavailable">无法打开 QQ 图片编辑器，已直接发送原图</string>
     <string name="chat_image_edit_launch_failed">无法打开 QQ 图片编辑器</string>
+    <!-- 链接转小程序卡片 -->
+    <string name="link_card_bar_title">发送「%1$s」小程序卡片</string>
+    <string name="link_card_sending">正在生成卡片…</string>
+    <string name="link_card_sent">已发送 %1$s 卡片</string>
+    <string name="link_card_send_failed">卡片发送失败，请重试</string>
+    <string name="settings_link_cards">链接转卡片</string>
+    <string name="settings_link_cards_summary">识别输入框里的链接，点击横条发送小程序卡片（内置哔哩哔哩，可自定义模板）</string>
+    <string name="link_card_tpl_title">链接转卡片</string>
+    <string name="link_card_tpl_summary">在聊天输入框粘贴或输入链接后，输入栏上方会弹出可点击横条，点击即发送对应的小程序卡片。页面路径与字段模板支持 {1}/{name} 正则分组、{0} 整段匹配、{url} 展开后的最终链接。</string>
+    <string name="link_card_tpl_empty">暂无模板，点下方按钮添加</string>
+    <string name="link_card_tpl_add">添加模板</string>
+    <string name="link_card_tpl_new_title">新建模板</string>
+    <string name="link_card_tpl_edit_title">编辑模板</string>
+    <string name="link_card_tpl_name">名称</string>
+    <string name="link_card_tpl_name_hint">显示在横条上的名称，如 哔哩哔哩</string>
+    <string name="link_card_tpl_url_regex">链接正则</string>
+    <string name="link_card_tpl_url_regex_hint">匹配链接的正则表达式，点击发送时会对短链展开后的最终链接再匹配一次</string>
+    <string name="link_card_tpl_app_id">小程序 AppID</string>
+    <string name="link_card_tpl_app_id_hint">目标 QQ 小程序的 appid</string>
+    <string name="link_card_tpl_page_path">小程序页面路径</string>
+    <string name="link_card_tpl_page_path_hint">如 /pages/video/video?bvid={bvid}</string>
+    <string name="link_card_tpl_fields_title">可选字段</string>
+    <string name="link_card_tpl_fields_summary">留空时自动抓取网页的标题、描述与封面图</string>
+    <string name="link_card_tpl_title_field">标题模板</string>
+    <string name="link_card_tpl_desc_field">描述模板</string>
+    <string name="link_card_tpl_pic_field">封面图 URL 模板</string>
+    <string name="link_card_tpl_icon_field">图标 URL</string>
+    <string name="link_card_tpl_web_field">网页链接模板</string>
+    <string name="link_card_tpl_save">保存</string>
+    <string name="link_card_tpl_cancel">取消</string>
+    <string name="link_card_tpl_delete">删除</string>
+    <string name="link_card_tpl_delete_confirm">删除模板「%1$s」？</string>
+    <string name="link_card_tpl_enabled">启用</string>
+    <string name="link_card_tpl_required">名称、链接正则、AppID、页面路径不能为空</string>
+    <string name="link_card_tpl_bad_regex">链接正则格式错误</string>
+    <string name="link_card_tpl_builtin_hint">内置哔哩哔哩模板可直接使用，也可修改或停用</string>
+    <string name="link_card_tpl_restore">恢复内置模板</string>
 </resources>

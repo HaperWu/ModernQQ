@@ -6797,6 +6797,9 @@ internal object QqBridge {
     /** 个人名片（推荐联系人）的真机原始 JSON，按 uin 缓存：本地造不出宿主认可的字段，收到过就复用。 */
     private val nativeContactCardArk = java.util.concurrent.ConcurrentHashMap<Long, String>()
 
+    /** 诊断：最多采样 3 条原生小程序卡片（Ark）的原始 bytesData，用来和发送端 payload 对照。 */
+    private val miniArkSampleCount = java.util.concurrent.atomic.AtomicInteger(0)
+
 
     /** 由 QqUiHook 的 CreateGroupProfileShareRsp.onResult hook 回调写入。 */
     fun onNativeGroupCardArk(resourceId: String, json: String) {
@@ -7005,10 +7008,263 @@ internal object QqBridge {
             .newInstance(json, null, 0)
         val (element, msgElementClass) = newMsgElement(cl, ELEMENT_TYPE_ARK)
         msgElementClass.getMethod("setArkElement", arkClass).invoke(element, ark)
-        sendElements(chatId, arrayListOf(element))
+        val (ok, code) = sendElementsResult(chatId, arrayListOf(element))
+        DiagLog.record(null, "miniAppCard: sendResult code=$code")
+        ok
     } catch (t: Throwable) {
         Log.e(TAG, "sendCardArk failed: ${t.javaClass.simpleName} ${t.message}", t)
         false
+    }
+
+    // ---------------------------------------------------------------------
+    // 链接 → QQ 小程序分享卡片
+    //
+    // QQ 不允许凭空自造 Ark 卡片：卡片 JSON 里必须有服务端签名的 config.token。
+    // QQ 自己转发小程序的链路是：
+    //   StAdaptShareInfoReq → MiniAppCmdUtil.getShareInfo(req, callback)
+    //   → SSO LightAppSvc.mini_app_share.AdaptShareInfo
+    //   → 回调拿到带 token 的 jsonData → 作为 Ark 元素发送。
+    // 这里构造请求复用同一条链路，签名由 QQ 完成。
+    // ---------------------------------------------------------------------
+
+    private const val MINI_APP_SHARE_REQ = "NS_MINI_SHARE.MiniProgramShare\$StAdaptShareInfoReq"
+    private const val MINI_APP_CMD_UTIL = "com.tencent.mobileqq.mini.reuse.MiniAppCmdUtil"
+    private const val MINI_APP_CMD_INTERFACE = "com.tencent.mobileqq.mini.reuse.MiniAppCmdInterface"
+
+    private fun setPbString(target: Any, field: String, value: String) {
+        runCatching {
+            val f = target.javaClass.getField(field).get(target) ?: return
+            f.javaClass.getMethod("set", String::class.java).invoke(f, value)
+        }
+    }
+
+    private fun setPbInt(target: Any, field: String, value: Int) {
+        runCatching {
+            val f = target.javaClass.getField(field).get(target) ?: return
+            val intSetter = runCatching {
+                f.javaClass.getMethod("set", Int::class.javaPrimitiveType)
+            }.getOrNull()
+            if (intSetter != null) {
+                intSetter.invoke(f, value)
+            } else {
+                f.javaClass.getMethod("set", Long::class.javaPrimitiveType).invoke(f, value.toLong())
+            }
+        }
+    }
+
+    private fun setPbBool(target: Any, field: String, value: Boolean) {
+        runCatching {
+            val f = target.javaClass.getField(field).get(target) ?: return
+            f.javaClass.getMethod("set", Boolean::class.javaPrimitiveType).invoke(f, value)
+        }
+    }
+
+    /** 取 JSON 字段的字符串值；字段缺失或为 JSON null 时返回空串（避免 Android optString 把 null 变成 "null"）。 */
+    private fun miniJsonStr(obj: org.json.JSONObject, key: String): String {
+        val value = obj.opt(key) ?: return ""
+        if (value == org.json.JSONObject.NULL) return ""
+        return value.toString().trim()
+    }
+
+    /** 把 JSONObject / JSON 字符串转成 JSONObject，其余返回 null。 */
+    private fun miniJsonObj(value: Any?): org.json.JSONObject? = when {
+        value == null || value == org.json.JSONObject.NULL -> null
+        value is org.json.JSONObject -> value
+        value is String && value.trim().startsWith("{") ->
+            runCatching { org.json.JSONObject(value) }.getOrNull()
+        else -> null
+    }
+
+    /**
+     * AdaptShareInfo 下发的 jsonData 用的是新字段名（appName / appView / metaData），
+     * 直接塞给 ArkElement 会被 QQ 判为「消息格式异常，解析失败」。这里对照 QQ 自己的
+     * `MiniProgramShareUtils.adapterArkJson` + `buildShareBundle` + `ArkAppMessage.toAppXml`
+     * 补全成 ArkElement 需要的结构：
+     *   app / view / ver / prompt / bizsrc / meta(JSON 对象) / config(JSON 对象)
+     */
+    private fun adapterArkJson(data: org.json.JSONObject) {
+        runCatching {
+            if (miniJsonStr(data, "app").isBlank()) {
+                val appName = miniJsonStr(data, "appName")
+                if (appName.isNotBlank()) data.put("app", appName)
+            }
+            if (miniJsonStr(data, "view").isBlank()) {
+                val appView = miniJsonStr(data, "appView")
+                val fallback = miniJsonStr(data, "appName").ifBlank { miniJsonStr(data, "app") }
+                val view = appView.ifBlank { fallback }
+                if (view.isNotBlank()) data.put("view", view)
+            }
+            // meta：来源可能是 metaData（对象或 JSON 字符串），ArkElement 的 bytesData 里 meta 是对象。
+            val metaObj = miniJsonObj(data.opt("meta")) ?: miniJsonObj(data.opt("metaData"))
+            if (metaObj != null) data.put("meta", metaObj)
+            // config：来源可能是对象或字符串；缺省时补 QQ 默认卡片配置。
+            val configObj = miniJsonObj(data.opt("config"))
+            if (configObj != null) {
+                data.put("config", configObj)
+            } else {
+                data.put(
+                    "config",
+                    org.json.JSONObject().apply {
+                        put("type", "normal")
+                        put("width", 253)
+                        put("height", 272)
+                        put("forward", 1)
+                        put("autoSize", 0)
+                        put("autosize", 0)
+                        put("ctime", System.currentTimeMillis() / 1000L)
+                    },
+                )
+            }
+            if (miniJsonStr(data, "ver").isBlank()) data.put("ver", "0.0.0.1")
+            if (miniJsonStr(data, "prompt").isBlank()) {
+                val suffix = miniJsonStr(data, "title").ifBlank { miniJsonStr(data, "app") }
+                data.put("prompt", if (suffix.isBlank()) "[QQ小程序]" else "[QQ小程序]$suffix")
+            }
+            // bizsrc：AdaptShareInfo 的 jsonData 不含该字段，原生 buildShareBundle 取到的也是空串；
+            // 之前误填成 appView（view_8C8E…）会让对端把卡片当未知业务来源丢弃。
+            val bizsrc = miniJsonStr(data, "bizsrc")
+            if (bizsrc.isBlank()) {
+                data.put("bizsrc", "")
+            } else if (bizsrc.startsWith("view_") || bizsrc == miniJsonStr(data, "app")) {
+                data.put("bizsrc", "")
+            }
+            // 顶层字段补齐：对照 ArkAppMessage.toAppXml 输出的完整结构。
+            // 真机原生卡片顶层都带这些字段（可为空），缺字段时 QQ 会走另一套渲染/校验路径，
+            // 本机可能还能画出来，但服务端/对端会直接丢弃不显示（名片功能已踩过同样的坑）。
+            if (data.opt("appID") == null) data.put("appID", "")
+            if (data.opt("desc") == null) data.put("desc", "")
+            if (data.opt("from") == null) data.put("from", 0)
+            if (data.opt("sourceName") == null) data.put("sourceName", "")
+            if (data.opt("actionData") == null) data.put("actionData", "")
+            if (data.opt("actionData_A") == null) data.put("actionData_A", "")
+            if (data.opt("sourceUrl") == null) data.put("sourceUrl", "")
+            if (data.opt("text") == null) data.put("text", "")
+            if (data.opt("extraApps") == null) data.put("extraApps", org.json.JSONArray())
+            if (data.opt("sourceAd") == null) data.put("sourceAd", "")
+            if (data.opt("extra") == null) data.put("extra", "")
+        }.onFailure {
+            DiagLog.record(null, "miniAppCard: adapt error ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
+    /**
+     * 生成并发送一条 QQ 小程序分享卡片。返回 true 表示已交给内核发出（消息出现由调用方刷新）。
+     *
+     * @param jumpUrl 小程序页面路径（如 `/pages/video/video?bvid=BV…`），不是网页 URL；
+     * @param webUrl  网页兜底链接（点击卡片打开小程序失败时的回退地址）。
+     */
+    fun sendMiniAppCard(
+        chatId: String,
+        appId: String,
+        title: String,
+        desc: String,
+        picUrl: String,
+        iconUrl: String,
+        jumpUrl: String,
+        webUrl: String,
+    ): Boolean {
+        if (!isHost || chatId.isBlank() || appId.isBlank() || jumpUrl.isBlank()) return false
+        val cl = hostClassLoader() ?: return false
+        return try {
+            val reqClass = Class.forName(MINI_APP_SHARE_REQ, false, cl)
+            val req = reqClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+            setPbString(req, "appid", appId)
+            setPbString(req, "title", title)
+            setPbString(req, "desc", desc)
+            setPbString(req, "picUrl", picUrl)
+            setPbString(req, "iconUrl", iconUrl)
+            setPbString(req, "jumpUrl", jumpUrl)
+            setPbString(req, "webURL", webUrl)
+            setPbInt(req, "time", (System.currentTimeMillis() / 1000L).toInt())
+            // 参数默认值对齐 QQ 分享小程序的常用值；服务端仅强校验 appid/path。
+            setPbInt(req, "scene", 1036)
+            setPbInt(req, "templetType", 1)
+            setPbInt(req, "businessType", 0)
+            setPbInt(req, "verType", 3)
+            setPbInt(req, "shareType", 0)
+            setPbInt(req, "origin", 0)
+            setPbInt(req, "withShareTicket", 0)
+            setPbBool(req, "isHorizontal", false)
+
+            val iface = Class.forName(MINI_APP_CMD_INTERFACE, false, cl)
+            val utilClass = Class.forName(MINI_APP_CMD_UTIL, false, cl)
+            val util = utilClass.getMethod("getInstance").invoke(null)
+            val getShareInfo = utilClass.methods.firstOrNull {
+                it.name == "getShareInfo" && it.parameterCount == 2
+            } ?: run {
+                DiagLog.record(null, "miniAppCard: getShareInfo missing")
+                Log.w(TAG, "sendMiniAppCard: getShareInfo method missing")
+                return false
+            }
+            val latch = CountDownLatch(1)
+            val jsonRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val errRef = java.util.concurrent.atomic.AtomicReference<String>("")
+            val callback = Proxy.newProxyInstance(cl, arrayOf(iface)) { _, method, args ->
+                if (method.name == "onCmdListener" && args != null && args.size >= 2) {
+                    val success = args[0] as? Boolean ?: false
+                    val data = args[1]
+                    if (success && data is org.json.JSONObject) {
+                        // onGetShareInfo 回调会给 jsonData 额外挂一个 needShareCallBack 字段，
+                        // 它不是卡片 JSON 的一部分，发送前去掉。
+                        runCatching { data.remove("needShareCallBack") }
+                        DiagLog.record(
+                            null,
+                            "miniAppCard: raw keys=${data.keys().asSequence().joinToString(",")} " +
+                                "app=${miniJsonStr(data, "app")} appName=${miniJsonStr(data, "appName")} " +
+                                "view=${miniJsonStr(data, "view")} appView=${miniJsonStr(data, "appView")} " +
+                                "metaType=${data.opt("meta")?.javaClass?.simpleName} " +
+                                "metaDataType=${data.opt("metaData")?.javaClass?.simpleName} " +
+                                "configType=${data.opt("config")?.javaClass?.simpleName}",
+                        )
+                        adapterArkJson(data)
+                        DiagLog.record(
+                            null,
+                            "miniAppCard: adapted app=${miniJsonStr(data, "app")} " +
+                                "view=${miniJsonStr(data, "view")} ver=${miniJsonStr(data, "ver")} " +
+                                "bizsrc=${miniJsonStr(data, "bizsrc")} appID=${miniJsonStr(data, "appID")} " +
+                                "keys=${data.keys().asSequence().joinToString(",")}",
+                        )
+                        // 完整 payload 落日志：对端不可见时用它和原生发出的卡片 JSON 逐字段比对。
+                        DiagLog.record(null, "miniAppCard: payload ${data.toString().take(4000)}")
+                        jsonRef.set(data.toString())
+                    } else {
+                        errRef.set(data?.toString()?.take(200).orEmpty())
+                    }
+                    latch.countDown()
+                }
+                defaultValueFor(method.returnType)
+            }
+            getShareInfo.invoke(util, req, callback)
+            val done = latch.await(12, TimeUnit.SECONDS)
+            val json = jsonRef.get()
+            if (!done || json.isNullOrBlank()) {
+                DiagLog.record(
+                    null,
+                    "miniAppCard: sign failed appId=$appId done=$done err=${errRef.get()}",
+                )
+                Log.w(TAG, "sendMiniAppCard: sign failed appId=$appId done=$done err=${errRef.get()}")
+                return false
+            }
+            DiagLog.record(null, "miniAppCard: signed appId=$appId len=${json.length}")
+            val sent = sendCardArk(chatId, cl, json)
+            DiagLog.record(
+                null,
+                "miniAppCard: send chat=$chatId appId=$appId path=$jumpUrl sent=$sent",
+            )
+            sent
+        } catch (t: Throwable) {
+            val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+            Log.e(
+                TAG,
+                "sendMiniAppCard failed: ${cause.javaClass.simpleName} ${cause.message}",
+                cause,
+            )
+            DiagLog.record(
+                null,
+                "miniAppCard: error ${cause.javaClass.simpleName} ${cause.message}",
+            )
+            false
+        }
     }
 
     /** 已发起视频通话、等接通后自动开启屏幕共享的对方 uin。 */
@@ -8269,7 +8525,13 @@ internal object QqBridge {
             return false
         }
         val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return false
-        // 1) QQ JumpActivity（内部按 scheme/宿主分发：小程序/链接/加群/资料卡等）
+        // 1) QQ 原生 JumpAction（与原生点击卡片一致）：QRoute IJumpApi.doJumpAction →
+        //    bp.b + bl.a()。mqqapi:// 与 QQ 自家链接（空间/资料卡/群等）优先走这里。
+        if (tryJumpAction(cl, activity, context, url)) {
+            Log.i(TAG, "openArkUrl: JumpAction url=${url.take(120)}")
+            return true
+        }
+        // 2) QQ JumpActivity（内部按 scheme/宿主分发：小程序/链接/加群/资料卡等）
         val jumpClass = runCatching {
             Class.forName("com.tencent.mobileqq.activity.JumpActivity", false, cl)
         }.getOrNull()
@@ -8291,11 +8553,6 @@ internal object QqBridge {
                 Log.i(TAG, "openArkUrl: JumpActivity url=${url.take(120)}")
                 return true
             }
-        }
-        // 2) QRoute IJumpApi.doJumpAction / bp.b + bl.a()（QQ JumpAction 分发）
-        if (tryJumpAction(cl, activity, context, url)) {
-            Log.i(TAG, "openArkUrl: JumpAction url=${url.take(120)}")
-            return true
         }
         // 3) 系统 ACTION_VIEW（http/https 链接）
         return runCatching {
@@ -12279,6 +12536,7 @@ internal object QqBridge {
             arkPreviewUrl = described.arkPreviewUrl,
             arkPreviewPath = described.arkPreviewPath,
             arkJumpUrl = described.arkJumpUrl,
+            arkCandidateUrls = described.arkCandidateUrls,
             arkPrompt = described.arkPrompt,
             arkGroupNotice = described.arkGroupNotice,
             redPacketBillNo = described.redPacketBillNo,
@@ -12368,6 +12626,8 @@ internal object QqBridge {
         val arkPreviewUrl: String = "",
         val arkPreviewPath: String? = null,
         val arkJumpUrl: String = "",
+        /** ARK 卡片 JSON 中收集到的候选 http(s) 链接（卡片跳转外部应用用，按优先级排序）。 */
+        val arkCandidateUrls: List<String> = emptyList(),
         val arkPrompt: String = "",
         val redPacketBillNo: String = "",
         val redPacketAuthkey: String = "",
@@ -12710,6 +12970,74 @@ internal object QqBridge {
         return decoded
     }
 
+    /**
+     * 从 ARK 卡片原始 JSON 中收集候选 http(s) 链接：
+     * 优先 jumpUrl/qqdocurl/url 等跳转字段，再扫整个 JSON 字符串；过滤图片链接，保序去重。
+     * B 站/小红书等分享卡片常把真实目标链接藏在 qqdocurl 或详情的 JSON 字符串里。
+     */
+    private fun arkExtractCandidateUrls(rawData: String, jumpUrl: String): List<String> {
+        val out = LinkedHashSet<String>()
+        fun addUrl(raw: String?) {
+            var u = raw?.trim().orEmpty()
+            if (u.isEmpty()) return
+            u = u.replace("\\/", "/")
+            if (u.startsWith("//")) u = "https:$u"
+            if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) {
+                if (!u.contains('.') || u.contains(' ')) return
+                u = "https://$u"
+            }
+            u = u.trimEnd('"', '\'', ',', ';', ')', ']', '}', ' ', '\n', '\r', '\\')
+            if (u.length < 8) return
+            if (Regex("\\.(png|jpe?g|gif|webp|bmp|ico|svg)(\\?.*)?$", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(u)
+            ) return
+            out.add(u)
+        }
+        if (jumpUrl.isNotBlank()) addUrl(jumpUrl)
+        if (rawData.isBlank() || out.size >= 16) return out.take(16)
+        val priorityKeys = listOf(
+            "jumpUrl", "jump_url", "jumpurl", "qqdocurl", "actionUrl", "webUrl", "link",
+            "openUrl", "h5Url", "contentUrl", "targetUrl", "readUrl", "detailUrl", "url",
+        )
+        val root = runCatching { org.json.JSONObject(rawData) }.getOrNull()
+        if (root != null) {
+            fun walk(value: Any?, depth: Int) {
+                if (value == null || depth > 6 || out.size >= 16) return
+                when (value) {
+                    is org.json.JSONObject -> {
+                        for (key in priorityKeys) {
+                            if (out.size >= 16) return
+                            when (val v = arkField(value, key)) {
+                                is String -> addUrl(v)
+                                is org.json.JSONObject, is org.json.JSONArray -> walk(v, depth + 1)
+                            }
+                        }
+                        val keys = value.keys()
+                        while (keys.hasNext() && out.size < 16) {
+                            val k = keys.next()
+                            walk(runCatching { value.opt(k) }.getOrNull(), depth + 1)
+                        }
+                    }
+                    is org.json.JSONArray -> {
+                        for (i in 0 until minOf(value.length(), 16)) {
+                            if (out.size >= 16) return
+                            walk(runCatching { value.opt(i) }.getOrNull(), depth + 1)
+                        }
+                    }
+                    is String -> if (value.contains("http", ignoreCase = true)) addUrl(value)
+                }
+            }
+            walk(root, 0)
+        }
+        val normalized = rawData.replace("\\/", "/")
+        if (out.size < 16) {
+            Regex("""https?://[^\s"'<>\\]+""").findAll(normalized).forEach { m ->
+                if (out.size < 16) addUrl(m.value)
+            }
+        }
+        return out.toList().take(16)
+    }
+
     private fun describeArkElement(ark: Any, msgId: Long, elementId: Long): ElementInfo? {
         val rawData = when (val bytes = invokeGetter(ark, "getBytesData")) {
             is String -> bytes
@@ -12738,6 +13066,10 @@ internal object QqBridge {
         if (rawData.isBlank()) {
             Log.w(TAG, "ark element: empty bytesData msg=$msgId elem=$elementId")
             return null
+        }
+        // 诊断采样：本机加载到原生小程序卡片时，把原始 bytesData 写日志，便于与发送端 payload 对照。
+        if (rawData.contains("com.tencent.miniapp_01") && miniArkSampleCount.getAndIncrement() < 3) {
+            DiagLog.record(null, "miniArkSample: ${rawData.take(4000)}")
         }
         val root = runCatching { org.json.JSONObject(rawData) }.getOrNull() ?: run {
             Log.w(TAG, "ark element: bytesData not JSON msg=$msgId data=${rawData.take(500)}")
@@ -12949,6 +13281,7 @@ internal object QqBridge {
             arkPreviewUrl = previewUrl,
             arkPreviewPath = previewPath,
             arkJumpUrl = jumpUrl,
+            arkCandidateUrls = arkExtractCandidateUrls(rawData, jumpUrl),
             arkPrompt = promptDisplay,
             arkGroupNotice = groupNoticeCard,
         )
@@ -21488,6 +21821,59 @@ internal object QqBridge {
         if (launched) return true
         Log.i(TAG, "openNativeGuildHome: api route unavailable, fallback to guild conversation")
         return openNativeGuild("580418224080898225")
+    }
+
+    /**
+     * 打开 QQ 空间（我的 → QQ 空间入口）。
+     *
+     * 优先直接拉起 QQ 空间插件里的好友动态页（`QZoneFriendFeedXActivity`，manifest 里是
+     * `com.tencent.mobileqq/com.qzone.reborn.feedx.activity.QZoneFriendFeedXActivity`）；
+     * 失败时交给 QQ JumpActivity 的 `mqqapi://qzone/activefeed` 路由；
+     * 最后退回 QQ 内置浏览器打开 H5 空间（复用登录态）。
+     * @return true = 至少发起了一种打开方式。
+     */
+    fun openNativeQzone(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val launchers = listOf<Pair<String, () -> Boolean>>(
+            "QZoneFriendFeedXActivity" to {
+                val intent = android.content.Intent().apply {
+                    setClassName(
+                        context.packageName,
+                        "com.qzone.reborn.feedx.activity.QZoneFriendFeedXActivity",
+                    )
+                }
+                if (activity != null) {
+                    activity.startActivity(intent)
+                } else {
+                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }
+                true
+            },
+            "mqqapi://qzone/activefeed" to {
+                openArkUrlOnMain("mqqapi://qzone/activefeed")
+            },
+            "qzone-h5" to {
+                openInTimBrowserOnMain("https://h5.qzone.qq.com/mqzone/index")
+            },
+        )
+        for ((label, launch) in launchers) {
+            val ok = runCatching { launch() }.getOrElse { t ->
+                Log.w(
+                    TAG,
+                    "openNativeQzone: $label failed ${t.javaClass.simpleName} ${t.message}",
+                )
+                false
+            }
+            if (ok) {
+                Log.i(TAG, "openNativeQzone: launched via=$label")
+                return true
+            }
+        }
+        return false
     }
 
     /** 打开宿主「我的关联QQ账号」页。 */
@@ -31054,6 +31440,8 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeService(icon: String): Boolean = QqBridge.openNativeService(icon)
 
     override fun openNativeGuildHome(): Boolean = QqBridge.openNativeGuildHome()
+
+    override fun openNativeQzone(): Boolean = QqBridge.openNativeQzone()
 
     override fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? =
         QqBridge.loadJoinedGuilds()

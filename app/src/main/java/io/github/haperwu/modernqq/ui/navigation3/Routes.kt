@@ -235,6 +235,16 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object NotificationAtAllExceptions : Route
 
+    /** 卡片消息跳转外部应用设置页（开关 + 目标包名）。 */
+    @Parcelize
+    @Serializable
+    data object CardJumpOptions : Route
+
+    /** 链接转小程序卡片：模板管理（内置哔哩哔哩模板 + 自定义模板）。 */
+    @Parcelize
+    @Serializable
+    data object LinkCardOptions : Route
+
     @Parcelize
     @Serializable
     data object ColorPalette : Route

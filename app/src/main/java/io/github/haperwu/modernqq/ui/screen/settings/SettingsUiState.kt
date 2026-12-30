@@ -90,4 +90,12 @@ data class SettingsScreenActions(
     val onSetNotificationClearHistory: (Boolean) -> Unit,
     val onSetNotificationSuppressAtAll: (Boolean) -> Unit,
     val onOpenNotificationAtAllExceptions: () -> Unit,
+    val onOpenCardJumpOptions: () -> Unit,
+    val onOpenExternalStickers: () -> Unit = {},
+    val onOpenLinkCards: () -> Unit = {},
+    val onSetEnableExternalStickers: (Boolean) -> Unit = {},
+    val onSetEnableCardAppJump: (Boolean) -> Unit = {},
+    val onSetCardJumpPackages: (String) -> Unit = {},
+    val onSetAntiRecall: (Boolean) -> Unit = {},
+    val onSetFlashPic: (Boolean) -> Unit = {},
 )

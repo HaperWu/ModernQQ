@@ -34,6 +34,7 @@ fun SettingPager(navigator: Navigator) {
         onSetNotificationClearHistory = { enabled -> viewModel.setNotificationClearHistory(enabled) },
         onSetNotificationSuppressAtAll = { enabled -> viewModel.setNotificationSuppressAtAll(enabled) },
         onOpenNotificationAtAllExceptions = { navigator.push(Route.NotificationAtAllExceptions) },
+        onOpenCardJumpOptions = { navigator.push(Route.CardJumpOptions) },
     )
 
     when (LocalUiMode.current) {

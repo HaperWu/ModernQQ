@@ -29,6 +29,7 @@ import android.net.Uri
 import io.github.haperwu.modernqq.ui.util.ExternalLink
 import io.github.haperwu.modernqq.xposed.DiagLog
 import io.github.haperwu.modernqq.xposed.QqBridge
+import io.github.haperwu.modernqq.ui.util.CardAppJump
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -71,6 +72,9 @@ import io.github.haperwu.modernqq.data.model.ChatMessageType
 import io.github.haperwu.modernqq.data.model.ChatSendState
 import io.github.haperwu.modernqq.data.model.ChatPartKind
 import io.github.haperwu.modernqq.data.repository.ChatRepository
+import io.github.haperwu.modernqq.data.linkcard.LinkCardEngine
+import io.github.haperwu.modernqq.data.linkcard.LinkCardSendResult
+import io.github.haperwu.modernqq.data.linkcard.LinkCardTemplates
 import io.github.haperwu.modernqq.data.repository.LiveChats
 import io.github.haperwu.modernqq.data.repository.SettingsRepositoryImpl
 import io.github.haperwu.modernqq.data.repository.MessageRepository
@@ -2164,6 +2168,79 @@ private fun ChatDetailContent(
             ).show()
         }
     }
+    // 链接 → 小程序卡片：输入框里出现模板链接时，输入栏上方弹出可点击横条；
+    // 点击后联网解析内容并交给 QQ 小程序分享接口签名后发出。
+    val linkCardTemplates = remember { LinkCardTemplates.load() }
+    val linkCardCandidate = remember(composer.text, linkCardTemplates) {
+        LinkCardTemplates.detect(composer.text, linkCardTemplates)
+    }
+    var linkCardDismissedUrl by remember { mutableStateOf<String?>(null) }
+    var linkCardSending by remember { mutableStateOf(false) }
+    // 链接被删掉或换成别的链接后，之前的「关闭」状态自动失效。
+    LaunchedEffect(linkCardCandidate?.rawUrl) {
+        if (linkCardCandidate?.rawUrl == null ||
+            linkCardCandidate.rawUrl != linkCardDismissedUrl
+        ) {
+            linkCardDismissedUrl = null
+        }
+    }
+    val visibleLinkCardCandidate =
+        linkCardCandidate?.takeIf { it.rawUrl != linkCardDismissedUrl }
+    val onSendLinkCard: () -> Unit = {
+        val candidate = visibleLinkCardCandidate
+        if (candidate != null && !linkCardSending) {
+            linkCardSending = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { LinkCardEngine.resolveAndSend(chat.id, candidate) }
+                        .getOrElse { error ->
+                            io.github.haperwu.modernqq.xposed.DiagLog.record(
+                                null,
+                                "linkCard: engine error ${error.javaClass.simpleName} ${error.message}",
+                            )
+                            LinkCardSendResult.Failure("error")
+                        }
+                }
+                linkCardSending = false
+                when (result) {
+                    is LinkCardSendResult.Success -> {
+                        // 发送成功后把输入框里的这一条链接移走，保留同条消息里的其它文字。
+                        val text = composer.text
+                        val index = text.indexOf(candidate.matchedText)
+                        if (index >= 0) {
+                            val remaining = (
+                                text.substring(0, index) +
+                                    text.substring(index + candidate.matchedText.length)
+                                ).trim()
+                            composer.onTextChange(remaining)
+                            if (remaining.isBlank()) composer.clearAtTargets()
+                        }
+                        linkCardDismissedUrl = null
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.link_card_sent, result.templateName),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                        delay(300)
+                        val reloaded = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource?.loadMessages(chat.id)
+                        }
+                        if (reloaded != null) baseMessages = reloaded
+                    }
+                    is LinkCardSendResult.Failure -> {
+                        android.widget.Toast.makeText(
+                            context,
+                            R.string.link_card_send_failed,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+    val onDismissLinkCard: () -> Unit = {
+        linkCardDismissedUrl = linkCardCandidate?.rawUrl
+    }
     val onSend: (String) -> Unit = send@{ raw ->
         // 图片 + 文字复合消息：待发送图片优先，输入框文字作为同一个 MsgRecord 的 TextElement。
         val pendingImages = composer.pendingImages
@@ -2464,6 +2541,10 @@ private fun ChatDetailContent(
             replyTarget = replyTarget,
             onReplyRequest = { replyTarget = it },
             onClearReply = { replyTarget = null },
+            linkCardCandidate = visibleLinkCardCandidate,
+            linkCardSending = linkCardSending,
+            onSendLinkCard = onSendLinkCard,
+            onDismissLinkCard = onDismissLinkCard,
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
@@ -2532,6 +2613,10 @@ private fun ChatDetailContent(
             replyTarget = replyTarget,
             onReplyRequest = { replyTarget = it },
             onClearReply = { replyTarget = null },
+            linkCardCandidate = visibleLinkCardCandidate,
+            linkCardSending = linkCardSending,
+            onSendLinkCard = onSendLinkCard,
+            onDismissLinkCard = onDismissLinkCard,
             onReplyQuoteClick = onReplyQuoteClick,
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
@@ -2974,12 +3059,33 @@ private const val MediaLogTag = "ModernQQ"
  * - mqqapi:// 等 QQ 私有 scheme：交给 QQ 自己的 JumpActivity / JumpAction 分发
  *   （[MessageSource.openArkUrl]），系统浏览器打不开，失败只打日志。
  */
-internal fun openArkCard(context: Context, url: String, forceExternal: Boolean = false) {
+internal fun openArkCard(
+    context: Context,
+    url: String,
+    forceExternal: Boolean = false,
+    candidateUrls: List<String> = emptyList(),
+) {
+    // 1) 用户开启了「卡片消息跳转应用」：优先用配置的包名打开卡片里的候选链接。
+    //    找不到能处理的应用（或短链解析失败）时回调 fallback，按原来的方式继续打开。
+    val fallback: () -> Unit = { openArkCardFallback(context, url, forceExternal) }
+    if (CardAppJump.tryOpenConfigured(context, candidateUrls + url, fallback)) return
+    fallback()
+}
+
+internal fun openArkCardFallback(
+    context: Context,
+    url: String,
+    forceExternal: Boolean = false,
+) {
     if (url.isBlank()) return
     val uri = runCatching { Uri.parse(url) }.getOrNull()
     val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
     if (isHttp) {
+        // QQ 自家链接（空间 / 资料卡 / 群 / 文档等）：先交给 QQ 原生 JumpAction，
+        // 和原生聊天里点卡片一致（比如分享到空间的卡片会直接进 QQ 空间）；
+        // 失败或非 QQ 链接再走原来的 Custom Tabs / QQ 浏览器。
+        if (isQqNativeHost(uri) && AppDataSources.messageSource?.openArkUrl(url) == true) return
         if (ExternalLink.open(context, url, forceExternal)) return
         // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpActivity 再试一次（部分链接只有 QQ 能路由）。
         AppDataSources.messageSource?.openArkUrl(url)
@@ -2990,6 +3096,13 @@ internal fun openArkCard(context: Context, url: String, forceExternal: Boolean =
     if (!handled) {
         Log.w(MediaLogTag, "openArkCard: host dispatch failed url=${url.take(120)}")
     }
+}
+
+/** 是否是 QQ 自家域名（*.qq.com）：这类链接优先交给 QQ 原生 JumpAction 路由（空间/资料卡/群等）。 */
+private fun isQqNativeHost(uri: Uri?): Boolean {
+    val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
+    if (host.isEmpty()) return false
+    return host == "qq.com" || host.endsWith(".qq.com")
 }
 
 /**
