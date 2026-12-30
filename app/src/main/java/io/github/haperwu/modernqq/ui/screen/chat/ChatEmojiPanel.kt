@@ -1,5 +1,6 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.GifBox
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,11 +81,14 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.AnimatedOrStaticImage
 import io.github.haperwu.modernqq.ui.component.SuperEmojiAnimation
 import io.github.haperwu.modernqq.data.model.CustomEmoji
+import io.github.haperwu.modernqq.data.sticker.StickerDisplayPrefs
+import io.github.haperwu.modernqq.data.sticker.StickerDisplaySettings
 import io.github.haperwu.modernqq.data.model.SuperEmojiItem
 import io.github.haperwu.modernqq.data.model.SystemFaceItem
 import io.github.haperwu.modernqq.data.model.StickerPack
 import io.github.haperwu.modernqq.data.repository.EmojiRepository
 import io.github.haperwu.modernqq.data.source.AppDataSources
+import io.github.haperwu.modernqq.xposed.StickerPacks
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.TabRow
@@ -94,6 +99,7 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -117,7 +123,7 @@ internal val ChatEmojiPanelHeight = 320.dp
 
 /** 表情包底部入口索引（「最近」已按需求移除，只保留收藏 / 全部表情包）。 */
 private const val STICKER_TAB_FAVORITES = 0
-private const val STICKER_TAB_ALL = 1
+private const val STICKER_TAB_CUSTOM = 1
 
 /** 表情包按名称搜索（两种 UI 模式共用）。 */
 internal fun searchStickerPacks(
@@ -142,7 +148,8 @@ internal class EmojiPanelData(
 
 @Composable
 internal fun rememberEmojiPanelData(): EmojiPanelData {
-    val source = remember { AppDataSources.emojiSource }
+    // 不用 remember 锁死首次值：万一面板先于数据源注册组合，注册后也能自动开始加载。
+    val source = AppDataSources.emojiSource
     var favorites by remember { mutableStateOf<List<CustomEmoji>>(emptyList()) }
     var packs by remember { mutableStateOf<List<StickerPack>>(EmojiRepository.stickerPacks) }
     var superEmojis by remember { mutableStateOf<List<SuperEmojiItem>>(emptyList()) }
@@ -150,41 +157,94 @@ internal fun rememberEmojiPanelData(): EmojiPanelData {
     var favoritesLoading by remember { mutableStateOf(false) }
     var packsLoading by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
-    // 首次：读缓存（不触发 QQ 同步）。
+    // 首次：读缓存（不触发 QQ 同步）。四个数据源相互独立，任一项慢/失败都不影响其他项；
+    // 每项在任何异常下都必须把 loading 复位，否则面板会永远停在「加载中」。
     LaunchedEffect(source) {
         if (source == null) return@LaunchedEffect
         favoritesLoading = true
         packsLoading = true
-        withContext(Dispatchers.IO) {
-            source.loadFavoriteEmojis()
-        }?.let { favorites = it }
-        withContext(Dispatchers.IO) {
-            source.loadStickerPacks()
-        }?.let { packs = it }
-        withContext(Dispatchers.IO) {
-            runCatching { source.loadSuperEmojis() }.getOrNull()
-        }?.let { superEmojis = it }
-        withContext(Dispatchers.IO) {
-            runCatching { source.loadSystemFaces() }.getOrNull()
-        }?.let { systemFaces = it }
-        favoritesLoading = false
-        packsLoading = false
+        launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching { source.loadFavoriteEmojis() }.getOrNull()
+                }
+                if (loaded != null) favorites = loaded
+                // 缺失图片由 QqBridge 在后台线程下载；这里只轮询缓存结果，绝不阻塞其他区域。
+                // 后台下载完一张后需要重新 load 才能拿到新路径（3 线程并发，最多等 ~36s）。
+                if (loaded != null && loaded.any { it.imagePath == null }) {
+                    var tries = 0
+                    while (tries < 30 && favorites.any { it.imagePath == null }) {
+                        tries += 1
+                        delay(1_200L)
+                        val next = withContext(Dispatchers.IO) {
+                            runCatching { source.loadFavoriteEmojis() }.getOrNull()
+                        }
+                        if (next != null) favorites = next
+                    }
+                }
+            } finally {
+                favoritesLoading = false
+            }
+        }
+        launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching { source.loadStickerPacks() }.getOrNull()
+                }
+                if (loaded != null) packs = loaded
+            } finally {
+                packsLoading = false
+            }
+        }
+        launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { source.loadSuperEmojis() }.getOrNull()
+            }
+            if (loaded != null) superEmojis = loaded
+        }
+        launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { source.loadSystemFaces() }.getOrNull()
+            }
+            if (loaded != null) systemFaces = loaded
+        }
     }
     // 面板打开 / 切到收藏/全部表情包：refresh 计数 +1 → IO 拉最新（失败保留旧数据）。
     LaunchedEffect(refreshTick, source) {
         if (refreshTick == 0 || source == null) return@LaunchedEffect
         favoritesLoading = true
         packsLoading = true
-        val latestFavorites = withContext(Dispatchers.IO) {
-            runCatching { source.refreshFavoriteEmojis() }.getOrNull()
+        launch {
+            try {
+                val latestFavorites = withContext(Dispatchers.IO) {
+                    runCatching { source.refreshFavoriteEmojis() }.getOrNull()
+                }
+                if (latestFavorites != null) favorites = latestFavorites
+                if (latestFavorites != null && latestFavorites.any { it.imagePath == null }) {
+                    var tries = 0
+                    while (tries < 30 && favorites.any { it.imagePath == null }) {
+                        tries += 1
+                        delay(1_200L)
+                        val next = withContext(Dispatchers.IO) {
+                            runCatching { source.loadFavoriteEmojis() }.getOrNull()
+                        }
+                        if (next != null) favorites = next
+                    }
+                }
+            } finally {
+                favoritesLoading = false
+            }
         }
-        if (latestFavorites != null) favorites = latestFavorites
-        val latestPacks = withContext(Dispatchers.IO) {
-            runCatching { source.loadStickerPacks() }.getOrNull()
+        launch {
+            try {
+                val latestPacks = withContext(Dispatchers.IO) {
+                    runCatching { source.loadStickerPacks() }.getOrNull()
+                }
+                if (latestPacks != null) packs = latestPacks
+            } finally {
+                packsLoading = false
+            }
         }
-        if (latestPacks != null) packs = latestPacks
-        favoritesLoading = false
-        packsLoading = false
     }
     return EmojiPanelData(
         favorites = favorites,
@@ -207,13 +267,35 @@ private data class StickerPackEmojisState(
     val failed: Boolean,
 )
 
-/** 包内表情加载状态：packId 变化或 retryTick 变化时 IO 调 bridge（bridge 有 5 分钟缓存）。 */
+/**
+ * 表情包显示偏好：面板打开期间也会跟随设置页变化（每 400ms 轻量读取一次），
+ * 不再需要关掉表情面板重开才生效。
+ */
 @Composable
-private fun rememberStickerPackEmojis(packId: String?, retryTick: Int): StickerPackEmojisState {
+private fun rememberStickerDisplaySettings(): StickerDisplaySettings {
+    var settings by remember { mutableStateOf(StickerDisplayPrefs.load()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(400)
+            val latest = StickerDisplayPrefs.load()
+            if (latest != settings) settings = latest
+        }
+    }
+    return settings
+}
+
+/** 包内表情加载状态：packId / retryTick / 排序开关变化时 IO 调 bridge（bridge 有 5 分钟缓存）。 */
+@Composable
+private fun rememberStickerPackEmojis(
+    packId: String?,
+    retryTick: Int,
+    sortByUsage: Boolean = true,
+    pinEmojis: Boolean = true,
+): StickerPackEmojisState {
     var state by remember(packId) {
         mutableStateOf(StickerPackEmojisState(null, packId != null, false))
     }
-    LaunchedEffect(packId, retryTick) {
+    LaunchedEffect(packId, retryTick, sortByUsage, pinEmojis) {
         if (packId == null) {
             state = StickerPackEmojisState(null, false, false)
             return@LaunchedEffect
@@ -242,6 +324,8 @@ private fun StickerPackDetailContent(
     onRetry: () -> Unit,
     onSendSticker: (packId: String, eId: String) -> Unit,
     modifier: Modifier = Modifier,
+    gridColumns: Int = 4,
+    onTogglePin: ((eId: String) -> Unit)? = null,
 ) {
     // 返回键：表情包详情内优先回到表情包列表（不关闭整个面板、不退出聊天页）。
     BackHandler { onBack() }
@@ -317,6 +401,10 @@ private fun StickerPackDetailContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
+                columns = gridColumns,
+                onPinToggle = onTogglePin?.let { callback ->
+                    { emoji: CustomEmoji -> callback(emoji.id) }
+                },
             )
         }
     }
@@ -547,6 +635,57 @@ private fun EmojiGridMaterial(
     }
 }
 
+/** 小黄脸图片：优先宿主导出的 PNG/APNG；取不到时回退 QQ 自己的表情 Drawable（新版动态小黄脸），最后再用文字兜底。 */
+@Composable
+private fun SystemFaceImage(item: SystemFaceItem, modifier: Modifier = Modifier) {
+    if (!item.imagePath.isNullOrBlank()) {
+        AnimatedOrStaticImage(
+            path = item.imagePath,
+            contentDescription = item.desc,
+            contentScale = ContentScale.Fit,
+            modifier = modifier,
+        )
+        return
+    }
+    var drawable by remember(item.serverId) { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
+    LaunchedEffect(item.serverId) {
+        if (item.serverId > 0) {
+            drawable = withContext(Dispatchers.IO) {
+                runCatching {
+                    AppDataSources.emojiSource?.loadSystemFaceAnimDrawable(item.serverId)
+                }.getOrNull()
+            }
+        }
+    }
+    val d = drawable
+    if (d != null) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                android.widget.ImageView(ctx).apply {
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                }
+            },
+            update = { view ->
+                if (view.drawable !== d) view.setImageDrawable(d)
+                (d as? android.graphics.drawable.Animatable)?.start()
+            },
+            onRelease = { view ->
+                (d as? android.graphics.drawable.Animatable)?.stop()
+                view.setImageDrawable(null)
+            },
+        )
+    } else {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Text(
+                text = item.desc.take(1).ifBlank { "🙂" },
+                fontSize = 14.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 /** 表情页「小黄脸」单元格：QQ 内置静态表情小图。 */
 @Composable
 private fun SystemFaceCellMaterial(item: SystemFaceItem, onClick: () -> Unit) {
@@ -558,12 +697,7 @@ private fun SystemFaceCellMaterial(item: SystemFaceItem, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedOrStaticImage(
-            path = item.imagePath,
-            contentDescription = item.desc,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(32.dp),
-        )
+        SystemFaceImage(item = item, modifier = Modifier.size(32.dp))
     }
 }
 
@@ -633,13 +767,43 @@ private fun StickerTabMaterial(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    // 底部入口：收藏 / 全部表情包（「最近」已按需求移除），默认「全部表情包」。
+    val customRoot = remember { StickerPacks.rootPath() }
+    // 底部入口：收藏 / 自定义表情包。
     var bottomTab by rememberSaveable { mutableStateOf(STICKER_TAB_FAVORITES) }
     // 包详情：rememberSaveable 记录当前打开的 packId/包名；切底部 tab / 面板重建时重置。
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPackName by rememberSaveable { mutableStateOf("") }
     var packRetryTick by remember { mutableIntStateOf(0) }
-    val packDetailState = rememberStickerPackEmojis(selectedPackId, packRetryTick)
+    val scope = rememberCoroutineScope()
+    val displaySettings = rememberStickerDisplaySettings()
+    val onTogglePin: ((String) -> Unit)? = if (displaySettings.pinEmojis) {
+        { eId ->
+            val pid = selectedPackId
+            if (pid != null) {
+                scope.launch {
+                    val pinned = withContext(Dispatchers.IO) {
+                        runCatching { StickerPacks.togglePinned(pid, eId) }.getOrNull()
+                    }
+                    if (pinned != null) {
+                        Toast.makeText(
+                            context,
+                            if (pinned) R.string.emoji_pinned_toast else R.string.emoji_unpinned_toast,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    packRetryTick += 1
+                }
+            }
+        }
+    } else {
+        null
+    }
+    val packDetailState = rememberStickerPackEmojis(
+        selectedPackId,
+        packRetryTick,
+        sortByUsage = displaySettings.sortByUsage,
+        pinEmojis = displaySettings.pinEmojis,
+    )
     LaunchedEffect(Unit) { selectedPackId = null }
     // 切到收藏/全部表情包 tab 时重新刷新（打开面板时父级已触发一次）并退出包详情。
     LaunchedEffect(bottomTab) {
@@ -656,6 +820,8 @@ private fun StickerTabMaterial(
                 onRetry = { packRetryTick += 1 },
                 onSendSticker = onSendStickerPackEmoji,
                 modifier = Modifier.weight(1f),
+                gridColumns = displaySettings.gridColumns,
+                onTogglePin = onTogglePin,
             )
         } else if (bottomTab == STICKER_TAB_FAVORITES) {
             // 收藏：用户自己「添加到表情」收集的单张表情图片；点击直接以表情形态发送。
@@ -668,6 +834,7 @@ private fun StickerTabMaterial(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
+                columns = displaySettings.gridColumns,
             )
         } else {
             StickerSearchFieldMaterial(
@@ -691,7 +858,11 @@ private fun StickerTabMaterial(
                     }
                 } else if (packs.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        StickerEmptyText()
+                        if (query.isNotBlank()) {
+                            StickerEmptyText()
+                        } else {
+                            StickerEmptyText(text = stringResource(R.string.emoji_custom_empty, customRoot))
+                        }
                     }
                 } else {
                     items(count = packs.size, key = { index -> packs[index].id }) { index ->
@@ -725,11 +896,16 @@ private fun FavoriteEmojiGrid(
     loading: Boolean = false,
     onMoveToTop: ((CustomEmoji) -> Unit)? = null,
     onDelete: ((CustomEmoji) -> Unit)? = null,
+    onPinToggle: ((CustomEmoji) -> Unit)? = null,
 ) {
-    // 仅收藏 tab 传入管理回调：长按弹出「移动到首位 / 删除」菜单（包详情不传 → 无菜单）。
+    // 收藏 tab 传 moveToTop/delete：长按弹出「移动到首位 / 删除」菜单；
+    // 自定义表情包详情只传 onPinToggle：长按弹出「置顶 / 取消置顶」菜单。
     val moveToTopAction = onMoveToTop
     val deleteAction = onDelete
+    val pinAction = onPinToggle
     val canManage = moveToTopAction != null && deleteAction != null
+    val canPin = pinAction != null
+    val showMenu = canManage || canPin
     var menuTarget by remember { mutableStateOf<CustomEmoji?>(null) }
     val haptic = LocalHapticFeedback.current
     // 滚动中暂停动图：收藏网格可能同时存在多张 GIF，滚动时解码/绘制会叠加卡顿。
@@ -758,6 +934,26 @@ private fun FavoriteEmojiGrid(
         items(count = items.size, key = { index -> items[index].id }) { index ->
             val emoji = items[index]
             val imagePath = emoji.imagePath
+            // 兜底校验：路径存在但文件损坏/无法解码时不要渲染空白格，回落到文字占位。
+            var imageUsable by remember(imagePath) { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(imagePath) {
+                imageUsable = if (imagePath.isNullOrBlank()) {
+                    false
+                } else {
+                    withContext(Dispatchers.IO) {
+                        val file = java.io.File(imagePath)
+                        if (!file.isFile || file.length() <= 0L) {
+                            false
+                        } else {
+                            runCatching {
+                                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeFile(imagePath, opts)
+                                opts.outWidth > 0 && opts.outHeight > 0
+                            }.getOrDefault(false)
+                        }
+                    }
+                }
+            }
             // 1x1 morph 锚点：GlassTransformPopup 从手指长按点展开、预测性返回跟手收缩回该点。
             val cellAnchor = rememberGlassPopupAnchor()
             // 长按点（相对表情格左上角）：1dp 透明锚点 Box 放在这里，作为 morph 展开/收缩的中心。
@@ -770,8 +966,8 @@ private fun FavoriteEmojiGrid(
                         detectTapGestures(
                             onTap = { onEmojiClick(emoji) },
                             onLongPress = { offset ->
-                                // 仅收藏 tab（canManage）长按弹菜单；长按不触发发送。
-                                if (canManage) {
+                                // 收藏管理 / 表情置顶长按弹菜单；长按不触发发送。
+                                if (showMenu) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     // 锚点 = 表情格 + 手指长按点（GlassPopup 在手指旁侧展开）。
                                     pressInCell = offset
@@ -784,7 +980,7 @@ private fun FavoriteEmojiGrid(
             ) {
                 // 1dp 透明锚点：放在手指长按位置（窗口矩形≈1x1），菜单从该点展开/收缩；
                 // cornerRadius 与展开面板一致（24dp，start==end）→ 不会出现负圆角。
-                if (canManage) {
+                if (showMenu) {
                     Box(
                         modifier = Modifier
                             // 单元格 Box 的 contentAlignment 是 Center，锚点必须先归到左上角，
@@ -801,7 +997,7 @@ private fun FavoriteEmojiGrid(
                             ),
                     )
                 }
-                if (!imagePath.isNullOrBlank()) {
+                if (!imagePath.isNullOrBlank() && imageUsable == true) {
                     // 动图（GIF/APNG/动态 WebP）走 AnimatedOrStaticImage 循环播放；静态图自动回退。
                     AnimatedOrStaticImage(
                         path = imagePath,
@@ -821,31 +1017,72 @@ private fun FavoriteEmojiGrid(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (canManage && menuTarget?.id == emoji.id) {
+                if (emoji.pinned) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = stringResource(R.string.emoji_pin),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                }
+                if (menuTarget?.id == emoji.id) {
                     when (LocalUiMode.current) {
-                        UiMode.Material -> FavoriteEmojiMenuMaterial(
-                            onDismiss = { menuTarget = null },
-                            onMoveToTop = {
-                                menuTarget = null
-                                moveToTopAction.invoke(emoji)
-                            },
-                            onDelete = {
-                                menuTarget = null
-                                deleteAction.invoke(emoji)
-                            },
-                        )
-                        UiMode.Miuix -> FavoriteEmojiMenuMiuix(
-                            anchor = cellAnchor,
-                            onDismiss = { menuTarget = null },
-                            onMoveToTop = {
-                                menuTarget = null
-                                moveToTopAction.invoke(emoji)
-                            },
-                            onDelete = {
-                                menuTarget = null
-                                deleteAction.invoke(emoji)
-                            },
-                        )
+                        UiMode.Material -> if (canManage) {
+                            FavoriteEmojiMenuMaterial(
+                                onDismiss = { menuTarget = null },
+                                onMoveToTop = {
+                                    menuTarget = null
+                                    moveToTopAction.invoke(emoji)
+                                },
+                                onDelete = {
+                                    menuTarget = null
+                                    deleteAction.invoke(emoji)
+                                },
+                            )
+                        } else if (canPin) {
+                            StickerPinMenuMaterial(
+                                pinned = emoji.pinned,
+                                onDismiss = { menuTarget = null },
+                                onToggle = {
+                                    menuTarget = null
+                                    pinAction?.invoke(emoji)
+                                },
+                            )
+                        }
+                        UiMode.Miuix -> if (canManage) {
+                            FavoriteEmojiMenuMiuix(
+                                anchor = cellAnchor,
+                                onDismiss = { menuTarget = null },
+                                onMoveToTop = {
+                                    menuTarget = null
+                                    moveToTopAction.invoke(emoji)
+                                },
+                                onDelete = {
+                                    menuTarget = null
+                                    deleteAction.invoke(emoji)
+                                },
+                            )
+                        } else if (canPin) {
+                            StickerPinMenuMiuix(
+                                anchor = cellAnchor,
+                                pinned = emoji.pinned,
+                                onDismiss = { menuTarget = null },
+                                onToggle = {
+                                    menuTarget = null
+                                    pinAction?.invoke(emoji)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -928,6 +1165,66 @@ private fun FavoriteEmojiMenuMiuix(
     )
     // 本 composable 只在 menuTarget 命中时进入组合：先等一帧让 1dp 锚点 Box 移动到本次长按点，
     // 再交给页面级宿主用 GlassTransformPopup 从手指点展开（预测性返回跟手收缩回手指点）。
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        glassMenu?.show(
+            owner = menuOwner,
+            anchor = anchor,
+            entries = entries,
+            backdrop = pageBackdrop,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+private fun StickerPinMenuMaterial(
+    pinned: Boolean,
+    onDismiss: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    OffsetAnchoredExpressiveMenu(
+        expanded = true,
+        onDismissRequest = onDismiss,
+    ) {
+        SelectableDropdownMenuItem(
+            text = {
+                Text(stringResource(if (pinned) R.string.emoji_unpin else R.string.emoji_pin))
+            },
+            selected = false,
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.PushPin,
+                    contentDescription = null,
+                    modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                )
+            },
+            shapes = MenuDefaults.itemShape(index = 0, count = 1),
+            onClick = onToggle,
+        )
+    }
+}
+
+@Composable
+private fun StickerPinMenuMiuix(
+    anchor: GlassPopupAnchor,
+    pinned: Boolean,
+    onDismiss: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val glassMenu = LocalGlassMenu.current
+    val pageBackdrop = LocalPageBackdrop.current
+    val menuOwner = remember { Any() }
+    DisposableEffect(menuOwner) {
+        onDispose { glassMenu?.hideIfOwner(menuOwner) }
+    }
+    val entries = listOf(
+        GlassMenuEntry(
+            label = stringResource(if (pinned) R.string.emoji_unpin else R.string.emoji_pin),
+            icon = Icons.Filled.PushPin,
+            onClick = onToggle,
+        ),
+    )
     LaunchedEffect(Unit) {
         withFrameNanos { }
         glassMenu?.show(
@@ -1081,7 +1378,7 @@ private fun EmojiBottomRowMaterial(
     // 两段共用外轮廓、2dp 间隙，首/尾为外侧大圆角。
     val entries = listOf(
         STICKER_TAB_FAVORITES to R.string.emoji_favorites,
-        STICKER_TAB_ALL to R.string.emoji_all_packs,
+        STICKER_TAB_CUSTOM to R.string.emoji_custom_packs,
     )
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -1249,14 +1546,44 @@ private fun StickerTabMiuix(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val customRoot = remember { StickerPacks.rootPath() }
     var query by rememberSaveable { mutableStateOf("") }
-    // 底部 TabRow：0 = 收藏，1 = 全部表情包（默认）。「最近」已按需求移除。
+    // 底部 TabRow：0 = 收藏，1 = 自定义表情包。
     var bottomTab by rememberSaveable { mutableStateOf(STICKER_TAB_FAVORITES) }
     // 包详情：rememberSaveable 记录当前打开的 packId/包名；切底部 tab / 面板重建时重置。
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPackName by rememberSaveable { mutableStateOf("") }
     var packRetryTick by remember { mutableIntStateOf(0) }
-    val packDetailState = rememberStickerPackEmojis(selectedPackId, packRetryTick)
+    val scope = rememberCoroutineScope()
+    val displaySettings = rememberStickerDisplaySettings()
+    val onTogglePin: ((String) -> Unit)? = if (displaySettings.pinEmojis) {
+        { eId ->
+            val pid = selectedPackId
+            if (pid != null) {
+                scope.launch {
+                    val pinned = withContext(Dispatchers.IO) {
+                        runCatching { StickerPacks.togglePinned(pid, eId) }.getOrNull()
+                    }
+                    if (pinned != null) {
+                        Toast.makeText(
+                            context,
+                            if (pinned) R.string.emoji_pinned_toast else R.string.emoji_unpinned_toast,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    packRetryTick += 1
+                }
+            }
+        }
+    } else {
+        null
+    }
+    val packDetailState = rememberStickerPackEmojis(
+        selectedPackId,
+        packRetryTick,
+        sortByUsage = displaySettings.sortByUsage,
+        pinEmojis = displaySettings.pinEmojis,
+    )
     LaunchedEffect(Unit) { selectedPackId = null }
     LaunchedEffect(bottomTab) {
         selectedPackId = null
@@ -1266,7 +1593,7 @@ private fun StickerTabMiuix(
     val favoritesOnly = bottomTab == STICKER_TAB_FAVORITES
     val bottomLabels = listOf(
         stringResource(R.string.emoji_favorites),
-        stringResource(R.string.emoji_all_packs),
+        stringResource(R.string.emoji_custom_packs),
     )
     Column(modifier = modifier.fillMaxWidth()) {
         if (selectedPackId != null) {
@@ -1278,6 +1605,8 @@ private fun StickerTabMiuix(
                 onRetry = { packRetryTick += 1 },
                 onSendSticker = onSendStickerPackEmoji,
                 modifier = Modifier.weight(1f),
+                gridColumns = displaySettings.gridColumns,
+                onTogglePin = onTogglePin,
             )
         } else if (favoritesOnly) {
             // 收藏：用户自己「添加到表情」收集的单张表情图片；点击直接以表情形态发送。
@@ -1290,6 +1619,7 @@ private fun StickerTabMiuix(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
+                columns = displaySettings.gridColumns,
             )
         } else {
             TextField(
@@ -1335,7 +1665,11 @@ private fun StickerTabMiuix(
                             contentAlignment = Alignment.Center,
                         ) {
                             MiuixText(
-                                text = stringResource(R.string.chat_v2_sticker_empty),
+                                text = if (query.isNotBlank()) {
+                                    stringResource(R.string.chat_v2_sticker_empty)
+                                } else {
+                                    stringResource(R.string.emoji_custom_empty, customRoot)
+                                },
                                 fontSize = 14.sp,
                                 color = colorScheme.onSurfaceVariantSummary,
                             )
@@ -1495,12 +1829,7 @@ private fun SystemFaceCellMiuix(item: SystemFaceItem, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        AnimatedOrStaticImage(
-            path = item.imagePath,
-            contentDescription = item.desc,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(32.dp),
-        )
+        SystemFaceImage(item = item, modifier = Modifier.size(32.dp))
     }
 }
 

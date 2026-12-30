@@ -922,6 +922,12 @@ internal object QqBridge {
     fun install() {
         isHost = true
         installAtMs = perfUptime()
+        // 宿主进程启动时就把自定义表情包目录建好（位于 QQ 自己的 Android/data 目录，
+        // 无需存储权限）；失败不影响其他功能，打开表情面板还会再试一次。
+        Thread {
+            runCatching { StickerPacks.ensureDirs() }
+                .onFailure { Log.w(TAG, "customSticker: precreate dir failed ${it.message}") }
+        }.start()
     }
 
     /**
@@ -1200,6 +1206,49 @@ internal object QqBridge {
         }.getOrNull()
     }
 
+    /** 后台补齐收藏表情本地图片：同一 id 60 秒内不重复尝试，避免反复请求慢 CDN。 */
+    private val favEmojiBackfillAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val favEmojiBackfillQueued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    // 3 个并发线程：收藏图可能很多，单线程串行会在面板轮询窗口内根本下不完。
+    private val favEmojiBackfillExecutor = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
+        Thread(r, "modernqq-fav-emoji").apply { isDaemon = true }
+    }
+
+    private const val FAV_EMOJI_BACKFILL_INTERVAL_MS = 60_000L
+
+    /**
+     * 收藏表情图片本地缺失时放到后台线程下载，绝不阻塞列表读取。
+     * 之前每个缺失图片都在 loadFavoriteEmojis() 里串行 HTTP 下载（单次最长 8s），
+     * 收藏一多面板会一直停在「加载中」，看起来像永远加载不出来。
+     */
+    private fun scheduleFavEmojiBackfill(missing: List<Any>) {
+        val now = android.os.SystemClock.uptimeMillis()
+        for (data in missing) {
+            val id = favEmojiIdentity(data).first
+            if (id.isBlank()) continue
+            val last = favEmojiBackfillAt[id] ?: 0L
+            if (now - last < FAV_EMOJI_BACKFILL_INTERVAL_MS) continue
+            if (!favEmojiBackfillQueued.add(id)) continue
+            favEmojiBackfillAt[id] = now
+            runCatching {
+                favEmojiBackfillExecutor.execute {
+                    try {
+                        val path = downloadFavEmoji(data)
+                        Log.i(TAG, "emoji: backfill id=$id ok=${path != null}")
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "emoji: backfill id=$id failed: ${t.javaClass.simpleName} ${t.message}")
+                    } finally {
+                        favEmojiBackfillQueued.remove(id)
+                    }
+                }
+            }.onFailure {
+                favEmojiBackfillQueued.remove(id)
+                favEmojiBackfillAt.remove(id)
+                Log.w(TAG, "emoji: backfill schedule failed: ${it.javaClass.simpleName} ${it.message}")
+            }
+        }
+    }
+
     /** 阻塞加载 QQ 收藏表情（必须在后台线程调用）；失败返回 null。 */
     fun loadFavoriteEmojis(): List<CustomEmoji>? {
         val svc = favroamingService() ?: return null
@@ -1209,16 +1258,26 @@ internal object QqBridge {
         // QQ 的 getEmoticonDataList() 按添加时间正序返回（最早添加的在前）；
         // 收藏页按用户直觉改成「最后添加的排最前」。
         val started = perfUptime()
-        val result = dataList.asReversed().mapNotNull { data -> data?.let { toCustomEmoji(svc, it) } }
+        val missing = ArrayList<Any>()
+        val result = dataList.asReversed().mapNotNull { data ->
+            data ?: return@mapNotNull null
+            // 列表读取只认本地已有文件；缺图的交给后台下载，不在这里做同步网络请求。
+            val emoji = runCatching {
+                toCustomEmoji(svc, data, allowDownload = false)
+            }.getOrNull() ?: return@mapNotNull null
+            if (emoji.imagePath == null) missing.add(data)
+            emoji
+        }
+        if (missing.isNotEmpty()) scheduleFavEmojiBackfill(missing)
         Log.i(
             TAG,
             "emoji: favorites loaded count=${result.size} withPath=${result.count { it.imagePath != null }} " +
-                "raw=${dataList.size} ms=${perfUptime() - started}",
+                "missing=${missing.size} raw=${dataList.size} ms=${perfUptime() - started}",
         )
         return result
     }
 
-    private fun toCustomEmoji(service: Any, data: Any): CustomEmoji? {
+    private fun toCustomEmoji(service: Any, data: Any, allowDownload: Boolean = true): CustomEmoji? {
         fun field(name: String): Any? = runCatching {
             data.javaClass.getField(name).get(data)
         }.getOrNull()
@@ -1233,9 +1292,15 @@ internal object QqBridge {
         val desc = (field("modifyWord") as? String)?.trim()?.takeIf { it.isNotEmpty() }
             ?: (field("ocrWord") as? String)?.trim().orEmpty()
         val isMarkFace = field("isMarkFace") as? Boolean ?: false
-        val imagePath = resolveCustomEmojiPath(service, data)
+        val imagePath = resolveCustomEmojiPath(service, data, allowDownload)
         return CustomEmoji(id = id, imagePath = imagePath, desc = desc, isMarkFace = isMarkFace)
     }
+
+    private val favEmojiExts = listOf("gif", "png", "webp", "apng", "jpg", "jpeg", "bmp")
+
+    /** 收藏表情缓存文件名：resid/md5 可能带路径分隔符或特殊字符，统一清洗。 */
+    private fun favEmojiSafeId(id: String): String =
+        id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "fav" }
 
     /** 收藏表情本地缓存目录：cacheDir/fav_emoji（新 sync 下来但 QQ 尚未下载的图片由我们补齐）。 */
     private fun favEmojiCacheDir(): java.io.File? {
@@ -1243,14 +1308,43 @@ internal object QqBridge {
         return java.io.File(context.cacheDir, "fav_emoji").apply { mkdirs() }
     }
 
-    private fun favEmojiExt(url: String): String = when {
-        url.contains(".gif", ignoreCase = true) -> "gif"
-        url.contains(".png", ignoreCase = true) -> "png"
-        url.contains(".webp", ignoreCase = true) -> "webp"
-        url.contains(".apng", ignoreCase = true) -> "apng"
-        url.contains(".jpg", ignoreCase = true) || url.contains(".jpeg", ignoreCase = true) -> "jpg"
-        url.contains(".bmp", ignoreCase = true) -> "bmp"
-        else -> "gif"
+    /** 按文件头识别图片真实格式（不信任 URL / 后缀；CDN 可能返回 HTML 错误页或改后缀）。 */
+    private fun detectImageExt(file: java.io.File): String? = runCatching {
+        file.inputStream().use { input ->
+            val head = ByteArray(12)
+            val n = input.read(head)
+            if (n < 4) return@use null
+            when {
+                head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() &&
+                    head[2] == 'N'.code.toByte() && head[3] == 'G'.code.toByte() -> "png"
+                head[0] == 'G'.code.toByte() && head[1] == 'I'.code.toByte() &&
+                    head[2] == 'F'.code.toByte() -> "gif"
+                head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() -> "jpg"
+                n >= 12 && head[0] == 'R'.code.toByte() && head[1] == 'I'.code.toByte() &&
+                    head[2] == 'F'.code.toByte() && head[3] == 'F'.code.toByte() &&
+                    head[8] == 'W'.code.toByte() && head[9] == 'E'.code.toByte() &&
+                    head[10] == 'B'.code.toByte() && head[11] == 'P'.code.toByte() -> "webp"
+                head[0] == 'B'.code.toByte() && head[1] == 'M'.code.toByte() -> "bmp"
+                else -> null
+            }
+        }
+    }.getOrNull()
+
+    /**
+     * 能否作为收藏表情展示：文件魔数必须是图片，再用 BitmapFactory 只读边界确认能解出尺寸。
+     * 之前只看文件存在且 length>0，QQ 加密/截断/下错的 HTML 文件会被当成路径返回，
+     * 网格里解码失败就显示成空白格。
+     */
+    private fun isDecodableImageFile(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val file = java.io.File(path)
+        if (!file.isFile || file.length() <= 0L) return false
+        if (detectImageExt(file) == null) return false
+        return runCatching {
+            val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, opts)
+            opts.outWidth > 0 && opts.outHeight > 0
+        }.getOrDefault(false)
     }
 
     /** 从收藏数据里取稳定 id（resid / md5 / emoId）与下载 URL（CustomEmotionData.url）。 */
@@ -1279,9 +1373,16 @@ internal object QqBridge {
             return null
         }
         val dir = favEmojiCacheDir() ?: return null
-        val target = java.io.File(dir, "$id.${favEmojiExt(url)}")
-        if (target.isFile && target.length() > 0L) return target.absolutePath
-        Log.i(TAG, "emoji: downloadFav start id=$id url=${url.take(120)} target=${target.name}")
+        val safeId = favEmojiSafeId(id)
+        // 已有可解码缓存直接复用；存在但坏掉的文件删掉重下（避免一直返回坏路径变空白）。
+        for (ext in favEmojiExts) {
+            val cached = java.io.File(dir, "$safeId.$ext")
+            if (!cached.isFile || cached.length() <= 0L) continue
+            if (isDecodableImageFile(cached.absolutePath)) return cached.absolutePath
+            cached.delete()
+        }
+        val tmp = java.io.File(dir, "$safeId.download.tmp")
+        Log.i(TAG, "emoji: downloadFav start id=$id url=${url.take(120)}")
         return runCatching {
             val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             connection.connectTimeout = 3_000
@@ -1292,25 +1393,41 @@ internal object QqBridge {
                 "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
                     "Version/4.0 Chrome/126.0 Mobile Safari/537.36",
             )
-            val tmp = java.io.File(dir, "$id.${favEmojiExt(url)}.tmp")
-            connection.inputStream.use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output) }
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    Log.w(TAG, "emoji: downloadFav http=$code id=$id")
+                    return@runCatching null
+                }
+                connection.inputStream.use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+            } finally {
+                connection.disconnect()
             }
-            connection.disconnect()
-            if (tmp.isFile && tmp.length() > 0L) {
-                if (target.exists()) target.delete()
-                tmp.renameTo(target)
-            } else {
+            // 校验内容确实是可解码图片：CDN 可能返回错误页/截断内容，存下来只会变空白格。
+            val ext = detectImageExt(tmp)
+            if (ext == null || !isDecodableImageFile(tmp.absolutePath)) {
+                Log.w(TAG, "emoji: downloadFav not an image id=$id size=${tmp.length()}")
+                tmp.delete()
+                return@runCatching null
+            }
+            val target = java.io.File(dir, "$safeId.$ext")
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
-            val path = target.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+            val ok = target.isFile && target.length() > 0L &&
+                isDecodableImageFile(target.absolutePath)
             Log.i(
                 TAG,
-                "emoji: downloadFav done id=$id path=${path?.take(120)} " +
-                    "size=${if (path != null) target.length() else -1}",
+                "emoji: downloadFav done id=$id path=${target.absolutePath.take(120)} " +
+                    "size=${target.length()} ok=$ok",
             )
-            path
+            target.absolutePath.takeIf { ok }
         }.getOrElse { t ->
+            runCatching { tmp.delete() }
             Log.w(
                 TAG,
                 "emoji: downloadFav failed id=$id: ${t.javaClass.simpleName} ${t.message}",
@@ -1323,7 +1440,7 @@ internal object QqBridge {
      * 解析收藏表情的本地图片路径：只返回**存在**的文件；QQ 缓存路径都不存在时
      * 按 url 下载到 cacheDir/fav_emoji 后再返回（失败 null）。
      */
-    private fun resolveCustomEmojiPath(service: Any, data: Any): String? {
+    private fun resolveCustomEmojiPath(service: Any, data: Any, allowDownload: Boolean = true): String? {
         val candidates = LinkedHashSet<String>()
         runCatching {
             val path = service.javaClass
@@ -1339,13 +1456,33 @@ internal object QqBridge {
         }
         for (candidate in candidates) {
             val file = java.io.File(candidate)
-            if (file.exists() && file.length() > 0L) return candidate
+            if (file.isFile && file.length() > 0L) {
+                if (isDecodableImageFile(candidate)) return candidate
+                Log.i(TAG, "emoji: skip non-decodable local path ${file.name} size=${file.length()}")
+            }
             for (ext in listOf(".gif", ".png", ".jpg", ".jpeg", ".webp", ".apng", ".bmp")) {
                 val withExt = java.io.File(candidate + ext)
-                if (withExt.exists() && withExt.length() > 0L) return withExt.absolutePath
+                if (withExt.isFile && withExt.length() > 0L &&
+                    isDecodableImageFile(withExt.absolutePath)
+                ) return withExt.absolutePath
             }
         }
-        // QQ 还没下载（新同步的收藏表情）→ 按 url 下载补齐
+        // 检查后台补图下载到 cacheDir/fav_emoji 的文件（只返回可解码图片，坏缓存顺手删掉）。
+        val favId = favEmojiIdentity(data).first
+        if (favId.isNotBlank()) {
+            favEmojiCacheDir()?.let { dir ->
+                val safeId = favEmojiSafeId(favId)
+                for (ext in favEmojiExts) {
+                    val cached = java.io.File(dir, "$safeId.$ext")
+                    if (!cached.isFile || cached.length() <= 0L) continue
+                    if (isDecodableImageFile(cached.absolutePath)) return cached.absolutePath
+                    Log.i(TAG, "emoji: drop bad cache ${cached.name} size=${cached.length()}")
+                    cached.delete()
+                }
+            }
+        }
+        // QQ 还没下载（新同步的收藏表情）→ 按 url 下载补齐（仅发送重试等同步路径允许）。
+        if (!allowDownload) return null
         return downloadFavEmoji(data)
     }
 
@@ -13684,7 +13821,7 @@ internal object QqBridge {
     private fun systemFacePngPath(serverId: Int): String? {
         if (serverId <= 0) return null
         systemFacePathCache[serverId]?.let { return it }
-        val path = runCatching {
+        val primaryPng = runCatching {
             val cl = hostClassLoader() ?: return@runCatching null
             val context = hostContext() ?: return@runCatching null
             val dir = java.io.File(context.cacheDir, "m3tim_sysface").apply { mkdirs() }
@@ -13707,9 +13844,7 @@ internal object QqBridge {
                 ?: return@runCatching null
             val resId = resIds.getOrNull(localId) ?: return@runCatching null
             val timResources = runCatching {
-                val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-                val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) as? android.content.Context
-                mobileQQ?.resources
+                hostApplication()?.resources
             }.getOrNull() ?: runCatching {
                 val baseClass = Class.forName(
                     "com.tencent.qphone.base.util.BaseApplication",
@@ -13727,6 +13862,28 @@ internal object QqBridge {
             bitmap.recycle()
             file.absolutePath
         }.getOrNull()
+        // 兜底：新版小黄脸没有内置静态资源（STATIC_SYS_EMOTCATION_RESOURCE 取不到），
+        // 改从 QQSysAndEmojiResMgr 取 QQ 已下载的 APNG/PNG 全量资源路径。
+        val fallbackPng = if (primaryPng == null) {
+            runCatching {
+                val cl = hostClassLoader() ?: return@runCatching null
+                val mgrClass = Class.forName(
+                    "com.tencent.mobileqq.emoticon.QQSysAndEmojiResMgr",
+                    false,
+                    cl,
+                )
+                val mgr = mgrClass.getMethod("getInstance").invoke(null) ?: return@runCatching null
+                val p = mgrClass.getMethod(
+                    "getFullResPath",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                ).invoke(mgr, 2, serverId) as? String
+                p?.takeIf { it.isNotBlank() && java.io.File(it).isFile }
+            }.getOrNull()
+        } else {
+            null
+        }
+        val path = primaryPng ?: fallbackPng
         if (path != null) {
             systemFacePathCache[serverId] = path
         } else {
@@ -13851,7 +14008,8 @@ internal object QqBridge {
             Log.i(
                 TAG,
                 "sysFace: loadSystemFaces count=${list.size} " +
-                    "withImage=${list.count { it.imagePath != null }}",
+                    "withImage=${list.count { it.imagePath != null }} " +
+                    "missing=${list.filter { it.imagePath == null }.take(10).map { it.serverId }}",
             )
         }
     }
@@ -13950,7 +14108,14 @@ internal object QqBridge {
                     height = height,
                 )
             }
-        }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }?.also { list ->
+            Log.i(
+                TAG,
+                "superEmoji: load count=${list.size} withImage=${list.count { it.imagePath != null }} " +
+                    "withLottie=${list.count { it.lottiePath != null }} " +
+                    "sample=${list.take(2).joinToString { "${it.serverId}:${it.desc}:img=${it.imagePath != null}:lottie=${it.lottiePath != null}" }}",
+            )
+        }
     }
 
     /** 灰条完全无法识别时的兜底文案；界面据此判断「这条系统消息需要展开原文」。 */
@@ -14555,9 +14720,9 @@ internal object QqBridge {
         val width = (invokeGetter(mf, "getImageWidth") as? Number)?.toInt() ?: 0
         val height = (invokeGetter(mf, "getImageHeight") as? Number)?.toInt() ?: 0
         val staticPath = (invokeGetter(mf, "getStaticFacePath") as? String)
-            ?.takeIf { isImageContentFile(it) }
+            ?.takeIf { io.github.haperwu.modernqq.data.sticker.StickerFiles.isImageContent(it) }
         val dynamicPath = (invokeGetter(mf, "getDynamicFacePath") as? String)
-            ?.takeIf { isImageContentFile(it) }
+            ?.takeIf { io.github.haperwu.modernqq.data.sticker.StickerFiles.isImageContent(it) }
         var path = staticPath ?: dynamicPath
         var source = when {
             staticPath != null -> "static"
@@ -14569,7 +14734,7 @@ internal object QqBridge {
             // emojiId 是 sbufID 的 hex（正常表情包 jobType=0 时即 eId），大小写都试
             val ids = linkedSetOf(rawEmojiId, rawEmojiId.lowercase(), rawEmojiId.uppercase())
             for (id in ids) {
-                val local = findLocalPackEmojiPath(packStr, id)
+                val local = StickerPacks.findLocalEmojiPath(packStr, id)
                 if (local != null) {
                     path = local
                     source = "package"
@@ -14578,7 +14743,7 @@ internal object QqBridge {
             }
             if (path == null && !isMappingSideEffectsSuppressed()) {
                 for (id in ids) {
-                    val downloaded = downloadPackEmojiByHttp(packStr, id, width, height)
+                    val downloaded = StickerPacks.downloadEmojiByHttp(packStr, id, width, height)
                     if (downloaded != null) {
                         path = downloaded
                         source = "http"
@@ -15089,6 +15254,8 @@ internal object QqBridge {
                             elementId = faceElementId,
                             superEmojiLottiePath = lottiePath,
                             superEmojiImagePath = imagePath,
+                            superEmojiWidth = info?.width ?: 0,
+                            superEmojiHeight = info?.height ?: 0,
                             faceServerId = faceIndex,
                         )
                     }
@@ -15389,7 +15556,7 @@ internal object QqBridge {
 
     /** HTTP 下载图片到本地（聊天记录内图片内核不响应 richmedia 时兜底）。 */
     private fun downloadChatRecordImageUrl(url: String, target: java.io.File): Boolean {
-        if (target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)) return true
+        if (target.isFile && target.length() > 0L && io.github.haperwu.modernqq.data.sticker.StickerFiles.isImageContent(target.absolutePath)) return true
         return runCatching {
             val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             connection.connectTimeout = 3_000
@@ -15418,7 +15585,7 @@ internal object QqBridge {
             } else {
                 tmp.delete()
             }
-            val ok = target.isFile && target.length() > 0L && isImageContentFile(target.absolutePath)
+            val ok = target.isFile && target.length() > 0L && io.github.haperwu.modernqq.data.sticker.StickerFiles.isImageContent(target.absolutePath)
             Log.i(
                 TAG,
                 "chatRecordImage http url=${url.take(120)} status=$status bytes=$bytes " +
@@ -31589,13 +31756,13 @@ internal class QqEmojiSource : EmojiSource {
     override fun addMessageToFavorites(chatId: String, msgId: Long, elementId: Long): Boolean =
         QqBridge.addMessageToFavorites(chatId, msgId, elementId)
 
-    override fun loadStickerPacks(): List<StickerPack>? = QqBridge.loadStickerPacks()
+    override fun loadStickerPacks(): List<StickerPack>? = StickerPacks.loadPacks()
 
     override fun loadStickerPackEmojis(packId: String): List<CustomEmoji>? =
-        QqBridge.loadStickerPackEmojis(packId)
+        StickerPacks.loadPackEmojis(packId)
 
     override fun sendStickerPackEmoji(chatId: String, epId: String, eId: String): Boolean =
-        QqBridge.sendStickerPackEmoji(chatId, epId, eId)
+        StickerPacks.send(chatId, epId, eId)
 
     override fun moveFavoriteEmojiToTop(emojiId: String): Boolean =
         QqBridge.moveFavoriteEmojiToTop(emojiId)

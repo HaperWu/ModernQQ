@@ -1727,10 +1727,9 @@ private fun InlinePartsBubbleMaterial(
                             lottiePath = part.superEmojiLottiePath,
                             imagePath = part.superEmojiImagePath,
                             contentDescription = part.faceDescription,
-                            fallbackText = "🙂",
+                            fallbackText = part.faceDescription.ifBlank { "[表情]" },
                             modifier = Modifier.fillMaxSize(),
-                            clickToPlay = true,
-                            playToken = facePlayToken,
+                            animate = true,
                         )
                     }
                 }
@@ -1739,10 +1738,11 @@ private fun InlinePartsBubbleMaterial(
             if (content == null) {
                 null
             } else {
+                val faceSize = if (part.isSuperEmoji) 26.sp else 20.sp
                 "face_$index" to InlineTextContent(
                     Placeholder(
-                        width = 20.sp,
-                        height = 20.sp,
+                        width = faceSize,
+                        height = faceSize,
                         placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                     ),
                 ) { content() }
@@ -2172,7 +2172,7 @@ private fun SystemFaceBubbleMaterial(
     }
 }
 
-/** 超级表情：与混排完全一致的行内渲染（单独一个表情也同高）。 */
+/** 超级表情：独立大表情，无气泡背景，有 Lottie 时自动循环播放（同原生 QQ）。 */
 @Composable
 private fun SuperEmojiBubbleMaterial(
     message: ChatMessage,
@@ -2180,33 +2180,23 @@ private fun SuperEmojiBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
-    var facePlayToken by remember(message.id) { mutableIntStateOf(0) }
+    val widthDp = 150.dp
+    val heightDp = if (message.superEmojiWidth > 0 && message.superEmojiHeight > 0) {
+        (150f * message.superEmojiHeight / message.superEmojiWidth).dp.coerceIn(100.dp, 200.dp)
+    } else {
+        150.dp
+    }
     Box(
-        modifier = Modifier.clickable(
-            indication = null,
-            interactionSource = remember { MutableInteractionSource() },
-        ) { facePlayToken += 1 },
+        modifier = Modifier.size(width = widthDp, height = heightDp),
+        contentAlignment = Alignment.Center,
     ) {
-        val context = androidx.compose.ui.platform.LocalContext.current
-        InlinePartsBubbleMaterial(
-            message = message,
-            container = container,
-            content = content,
-            position = position,
-            uriHandler = remember(context) { openLinkHandler(context) },
-            facePlayToken = facePlayToken,
-            parts = listOf(
-                ChatPart(
-                    kind = ChatPartKind.IMAGE,
-                    imageWidth = 1,
-                    imageHeight = 1,
-                    emojiImage = true,
-                    isSuperEmoji = true,
-                    superEmojiLottiePath = message.superEmojiLottiePath,
-                    superEmojiImagePath = message.superEmojiImagePath,
-                    faceDescription = message.content,
-                ),
-            ),
+        SuperEmojiAnimation(
+            lottiePath = message.superEmojiLottiePath,
+            imagePath = message.superEmojiImagePath,
+            contentDescription = message.content,
+            fallbackText = message.content.ifBlank { "超级表情" },
+            modifier = Modifier.fillMaxSize(),
+            animate = true,
         )
     }
 }

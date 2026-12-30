@@ -245,6 +245,16 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object LinkCardOptions : Route
 
+    /** 自定义表情包设置页（开关、目录预建、显示与排序入口）。 */
+    @Parcelize
+    @Serializable
+    data object ExternalStickerOptions : Route
+
+    /** 自定义表情包「显示与排序」二级设置页（列数、使用次数排序、置顶表情）。 */
+    @Parcelize
+    @Serializable
+    data object CustomStickerDisplay : Route
+
     @Parcelize
     @Serializable
     data object ColorPalette : Route

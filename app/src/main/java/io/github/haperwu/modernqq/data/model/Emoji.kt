@@ -31,6 +31,10 @@ data class CustomEmoji(
     val desc: String = "",
     /** 是否商城表情（MarkFace）；自拍/图片收藏一般为 false。 */
     val isMarkFace: Boolean = false,
+    /** 自定义表情包内是否已置顶（仅包内表情会用到）。 */
+    val pinned: Boolean = false,
+    /** 自定义表情包内的使用次数（仅用于排序展示）。 */
+    val useCount: Int = 0,
 )
 
 /**

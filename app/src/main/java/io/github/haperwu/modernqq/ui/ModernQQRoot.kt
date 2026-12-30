@@ -420,6 +420,7 @@ fun ModernQQRoot(
                             "wallet" -> navigator.push(Route.Wallet)
                             "services" -> navigator.push(Route.Services)
                             "settings" -> navigator.push(Route.Settings)
+                            "stickers" -> navigator.push(Route.ExternalStickerOptions)
                             "theme" -> navigator.push(Route.ColorPalette)
                             "about" -> navigator.push(Route.About)
                         }

@@ -2062,8 +2062,38 @@ private fun ChatDetailContent(
     val onVoiceZoneChange: (VoiceHoldZone) -> Unit = { zone ->
         voiceZone = zone
     }
-    // 表情包详情发送：走 MarketFace 接口（bridge 失败时内部回退图片表情），Toast 反馈。
+    // 表情包详情发送：先本地回显一条表情图片消息（否则要等 reload 才出现，像没发出去），
+    // 再走宿主图片表情接口；成功后 reload 替换，失败标记感叹号。
     val onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { packId, eId ->
+        val path = runCatching {
+            io.github.haperwu.modernqq.xposed.StickerPacks.localFilePath(packId, eId)
+        }.getOrNull()
+        var localId: String? = null
+        if (!path.isNullOrBlank() && File(path).isFile) {
+            val size = decodeImageSize(File(path))
+            val id = "local_sticker_${System.currentTimeMillis()}"
+            localId = id
+            appendLocalMessage(
+                ChatMessage(
+                    id = id,
+                    chatId = chat.id,
+                    senderName = meName,
+                    senderSeed = ChatRepository.profile.avatarSeed,
+                    isMe = true,
+                    type = ChatMessageType.IMAGE,
+                    content = "[表情]",
+                    timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()),
+                    timestampMs = System.currentTimeMillis(),
+                    isRead = true,
+                    fileSize = "",
+                    imagePath = path,
+                    imageWidth = size.first,
+                    imageHeight = size.second,
+                    isEmojiImage = true,
+                    mediaPath = path,
+                ),
+            )
+        }
         scope.launch {
             val source = AppDataSources.emojiSource
             val ok = if (source == null) {
@@ -2074,6 +2104,21 @@ private fun ChatDetailContent(
                         source.sendStickerPackEmoji(chat.id, packId, eId)
                     }.getOrDefault(false)
                 }
+            }
+            if (ok && liveMessages) {
+                delay(600)
+                val reloaded = withContext(Dispatchers.IO) {
+                    AppDataSources.messageSource?.loadMessages(chat.id)
+                }
+                if (reloaded != null) {
+                    baseMessages = reloaded.adoptLocalMedia(localMessages)
+                    localMessages = emptyList()
+                }
+                withContext(Dispatchers.IO) {
+                    io.github.haperwu.modernqq.data.repository.LiveChats.refresh()
+                }
+            } else if (!ok && localId != null) {
+                markLocalSendFailed(localId)
             }
             android.widget.Toast.makeText(
                 context,
