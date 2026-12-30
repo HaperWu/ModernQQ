@@ -56,21 +56,96 @@ internal object QqUiHook {
     private val lastFocusEventAt = Collections.synchronizedMap(WeakHashMap<Activity, Long>())
     private const val DUPLICATE_EVENT_WINDOW_MS = 300L
 
-    /** 宿主是否已登录（拿不到运行时一律当未登录）。 */
-    private fun isHostLoggedIn(): Boolean = runCatching {
-        val cl = ModernQQModule.hostClassLoader ?: return@runCatching false
-        val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-        val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return@runCatching false
-        val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
-            ?: return@runCatching false
-        val uid = runCatching {
-            runtime.javaClass.getMethod("getCurrentUid").invoke(runtime) as? String
-        }.getOrNull()
-        val uin = runCatching {
-            runtime.javaClass.getMethod("getCurrentUin").invoke(runtime) as? String
-        }.getOrNull()
-        !uid.isNullOrBlank() || !uin.isNullOrBlank()
-    }.getOrDefault(false)
+    /** 宿主登录态检测结果；[detail] 写进诊断日志用于排查。 */
+    private data class LoginState(val loggedIn: Boolean, val detail: String)
+
+    /**
+     * 宿主是否已登录（拿不到运行时一律当未登录）。
+     *
+     * 不同 QQ 版本里 runtime 的账号读取方法名/可见性不一样（`getCurrentUid`、`getCurrentUin`、
+     * `getCurrentAccountUin`、`getAccount` 等，且可能定义在父类或非 public），
+     * 以前只按 `getCurrentUid`/`getCurrentUin` 两个名字硬查，某些版本会误判成未登录，
+     * 导致界面一直不挂载。这里按常见方法名逐个尝试并扫描父类/可见性，再兜底检查
+     * runtime 上名字带 uin/uid/account 的无参 getter，任一返回有效账号即视为已登录。
+     */
+    private fun hostLoginState(activity: Activity?): LoginState = runCatching {
+        // 统一走 QqBridge 的 runtime 探测（Activity / Application / MobileQQ 静态实例，
+        // 含类层级方法/字段扫描与多 classloader），避免不同 QQ 版本上 sMobileQQ 为 null 误判。
+        val runtime = QqBridge.resolveHostRuntime(activity)
+        if (runtime == null) {
+            return@runCatching LoginState(false, "runtime=null ${QqBridge.hostRuntimeFailure()}")
+        }
+        val source = QqBridge.hostRuntimeSource()
+
+        fun valid(value: Any?): String? {
+            val text = when (value) {
+                null -> return null
+                is String -> value
+                is Number -> value.toLong().toString()
+                else -> return null
+            }.trim()
+            return text.takeIf { it.isNotEmpty() && it != "0" && it != "-1" && it != "null" }
+        }
+
+        val found = LinkedHashMap<String, String>()
+        val names = listOf(
+            "getCurrentUid",
+            "getCurrentUin",
+            "getCurrentAccountUin",
+            "getAccount",
+            "getAccountUin",
+            "getUin",
+        )
+        for (name in names) {
+            valid(HostRuntimeProbe.invoke(runtime, name))?.let { found[name] = it }
+        }
+        if (found.isEmpty()) {
+            // 兜底：扫描 runtime 类层级里零参、名字带 uin/uid/account 的方法（含非 public）。
+            val scanned = mutableListOf<java.lang.reflect.Method>()
+            var cls: Class<*>? = runtime.javaClass
+            while (cls != null) {
+                if (!cls.name.startsWith("android.") && !cls.name.startsWith("java.")) {
+                    runCatching {
+                        scanned.addAll(
+                            cls.declaredMethods.filter { m ->
+                                m.parameterCount == 0 &&
+                                    (m.name.startsWith("get") || m.name.startsWith("peek")) &&
+                                    (m.name.contains("uin", true) || m.name.contains("uid", true) ||
+                                        m.name.contains("account", true))
+                            },
+                        )
+                    }
+                }
+                cls = cls.superclass
+            }
+            for (m in scanned) {
+                val value = runCatching {
+                    m.isAccessible = true
+                    m.invoke(runtime)
+                }.getOrNull()
+                val text = valid(value) ?: continue
+                // 过滤开关类 boolean/0/1 结果与过短的数字
+                if (text.length >= 5) {
+                    found[m.name] = text
+                    break
+                }
+            }
+        }
+        val detail = if (found.isEmpty()) {
+            "runtime=${runtime.javaClass.name} via $source, methods=" +
+                runCatching {
+                    runtime.javaClass.methods
+                        .filter { it.parameterCount == 0 && it.name.startsWith("get") &&
+                            (it.name.contains("uin", true) || it.name.contains("uid", true) ||
+                                it.name.contains("account", true)) }
+                        .joinToString(",") { it.name }
+                        .take(200)
+                }.getOrDefault("?")
+        } else {
+            found.entries.joinToString(",") { (k, v) -> "$k=${v.take(16)}" }
+        }
+        LoginState(found.isNotEmpty(), detail)
+    }.getOrDefault(LoginState(false, "exception"))
 
     fun install(module: ModernQQModule, classLoader: ClassLoader) {
         hookActivityResume(module)
@@ -100,6 +175,9 @@ internal object QqUiHook {
         hookHostLifecycle(module, classLoader, "com.tencent.mobileqq.activity.SplashActivity")
         installNotifyHooks(module, classLoader)
         Log.i(TAG, "QQ lifecycle hooks installed")
+        ModernQQModule.hostClassLoader?.let { cl ->
+            runCatching { DiagLog.record(null, "QQ lifecycle hooks installed (${cl.javaClass.simpleName})") }
+        }
     }
 
     /** 通知接管相关 hook（重复调用无副作用）。 */
@@ -757,6 +835,8 @@ internal object QqUiHook {
     ) {
         if (activity.javaClass.name != MAIN_ACTIVITY) return
         if (activity.isFinishing) return
+        // 尽早把真实宿主 Activity 交给 QqBridge（runtime 探测/建群等链路在 UI 挂载前也要用）。
+        runCatching { QqBridge.rememberHostActivity(activity) }
         if (event == "resume" || event == "focus") {
             val now = SystemClock.uptimeMillis()
             val map = if (event == "resume") lastResumeEventAt else lastFocusEventAt
@@ -777,8 +857,15 @@ internal object QqUiHook {
             }
         }
         // 用户主动切到 QQ 原生界面后不要再补挂（UiHost 内部也会挡，这里省一次反射）。
-        if (UiHost.isNativeUiMode()) return
-        if (!isHostLoggedIn()) {
+        if (UiHost.isNativeUiMode()) {
+            if (hostEvent) DiagLog.record(activity, "event=$event skipped: nativeUiMode")
+            return
+        }
+        val loginState = hostLoginState(activity)
+        if (!loginState.loggedIn) {
+            if (hostEvent) {
+                DiagLog.record(activity, "event=$event skipped: host not logged in (${loginState.detail})")
+            }
             scheduleLoginRetry(module, activity)
             return
         }
@@ -833,6 +920,7 @@ internal object QqUiHook {
                 if (loginRetryAttempts == LOGIN_RETRY_MAX_ATTEMPTS) {
                     loginRetryAttempts++
                     Log.w(TAG, "host still not logged in after $LOGIN_RETRY_MAX_ATTEMPTS retries; wait for next host event")
+                    DiagLog.record(null, "login retry exhausted after $LOGIN_RETRY_MAX_ATTEMPTS attempts")
                 }
                 return
             }

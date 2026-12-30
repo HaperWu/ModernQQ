@@ -25,6 +25,17 @@ const val KEY_NOTIFICATION_CLEAR_HISTORY = "notification_clear_history"
 const val KEY_NOTIFICATION_SUPPRESS_AT_ALL = "notification_suppress_at_all"
 /** 「不推送 @全体成员」的例外群聊 chatId（竖线分隔，默认空）。 */
 const val KEY_NOTIFICATION_AT_ALL_EXCEPTIONS = "notification_at_all_exceptions"
+/** 外部贴纸目录（TGStickersExported）开关（默认开）。 */
+const val KEY_ENABLE_EXTERNAL_STICKERS = "enable_external_stickers"
+/** 卡片消息点击后优先用指定包名 App 打开（默认关）。 */
+const val KEY_CARD_APP_JUMP = "enable_card_app_jump"
+/** 卡片跳转目标应用包名列表。 */
+const val KEY_CARD_JUMP_PACKAGES = "card_jump_packages"
+const val DEFAULT_CARD_JUMP_PACKAGES = "tv.danmaku.bili, com.bilibili.app.in, com.xingin.xhs"
+/** 防撤回（在 ModernQQ 内保留被撤回的原消息）开关（默认关）。 */
+const val KEY_ENABLE_ANTI_RECALL = "enable_anti_recall"
+/** 闪照以普通图片方式查看/保存开关（默认关）。 */
+const val KEY_ENABLE_FLASH_PIC = "enable_flash_pic"
 val NOTIFICATION_HISTORY_LIMITS = 1..10
 const val NOTIFICATION_HISTORY_LIMIT_MIN = 1
 const val NOTIFICATION_HISTORY_LIMIT_MAX = 10
@@ -194,6 +205,27 @@ class SettingsRepositoryImpl : SettingsRepository {
         set(value) = prefs.edit {
             putString(KEY_NOTIFICATION_AT_ALL_EXCEPTIONS, value.filter { it.isNotBlank() }.joinToString("|"))
         }
+
+    override var enableExternalStickers: Boolean
+        get() = prefs.getBoolean(KEY_ENABLE_EXTERNAL_STICKERS, true)
+        set(value) = prefs.edit { putBoolean(KEY_ENABLE_EXTERNAL_STICKERS, value) }
+
+    override var enableCardAppJump: Boolean
+        get() = prefs.getBoolean(KEY_CARD_APP_JUMP, false)
+        set(value) = prefs.edit { putBoolean(KEY_CARD_APP_JUMP, value) }
+
+    override var cardJumpPackages: String
+        get() = prefs.getString(KEY_CARD_JUMP_PACKAGES, DEFAULT_CARD_JUMP_PACKAGES)
+            ?: DEFAULT_CARD_JUMP_PACKAGES
+        set(value) = prefs.edit { putString(KEY_CARD_JUMP_PACKAGES, value) }
+
+    override var enableAntiRecall: Boolean
+        get() = prefs.getBoolean(KEY_ENABLE_ANTI_RECALL, false)
+        set(value) = prefs.edit { putBoolean(KEY_ENABLE_ANTI_RECALL, value) }
+
+    override var enableFlashPic: Boolean
+        get() = prefs.getBoolean(KEY_ENABLE_FLASH_PIC, false)
+        set(value) = prefs.edit { putBoolean(KEY_ENABLE_FLASH_PIC, value) }
 }
 
 /** 监听 UI 相关设置项的变化。 */

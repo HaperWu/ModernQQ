@@ -451,6 +451,7 @@ internal object QqCompat {
         if (now - last < MISS_LOG_INTERVAL_MS) return
         lastMissLogAt = now
         Log.w(TAG, "$P recentContacts miss: $reason")
+        DiagLog.record(null, "${P}recentContacts miss: $reason")
     }
 
 
@@ -530,10 +531,12 @@ internal object QqCompat {
     private fun logNote(key: String, message: String) {
         if (!loggedNotes.add(key)) return
         Log.i(TAG, message)
+        DiagLog.record(null, message)
     }
 
     private fun logMissingClass(name: String, why: String) {
         if (!loggedMissingClasses.add(name)) return
         Log.w(TAG, "$P class missing $name ($why)")
+        DiagLog.record(null, "${P}class missing $name ($why)")
     }
 }

@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import io.github.haperwu.modernqq.plugin.PluginHost
 
 /**
  * LSPosed 模块入口（libxposed API 102）。
@@ -194,6 +195,17 @@ class ModernQQModule : XposedModule() {
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         Log.i(TAG, "onPackageReady entry pkg=${param.packageName} first=${param.isFirstPackage}")
         if (param.packageName != TARGET_PACKAGE) return
+        // 热更新插件：必须在任何业务类（QqUiHook / QqBridge 等）被加载之前注入插件 dex。
+        // 插件不存在或注入失败时什么都不做，继续走 APK 内置实现。
+        runCatching {
+            val moduleLoader = ModernQQModule::class.java.classLoader
+            if (moduleLoader != null) {
+                PluginHost.install(
+                    dataDir = param.applicationInfo.dataDir,
+                    hostLoader = moduleLoader,
+                )
+            }
+        }.onFailure { Log.w(TAG, "plugin install exception: ${it.message}") }
         // QQ 的 :qzone / :msf / :qzone_plugin 等子进程也会走到这里；只有主进程有
         // SplashActivity。processName 为空时无法判断，按主进程处理（保持旧行为）。
         val processName = currentProcessName()

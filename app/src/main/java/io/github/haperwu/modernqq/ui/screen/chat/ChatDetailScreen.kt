@@ -27,6 +27,8 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import io.github.haperwu.modernqq.ui.util.ExternalLink
+import io.github.haperwu.modernqq.xposed.DiagLog
+import io.github.haperwu.modernqq.xposed.QqBridge
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult

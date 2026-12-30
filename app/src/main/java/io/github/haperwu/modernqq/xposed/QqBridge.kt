@@ -72,6 +72,7 @@ import io.github.haperwu.modernqq.data.source.VoicePlaybackSource
 import java.lang.reflect.Proxy
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -909,7 +910,27 @@ internal object QqBridge {
         installAtMs = perfUptime()
     }
 
-    private fun hostClassLoader(): ClassLoader? = ModernQQModule.hostClassLoader
+    /**
+     * 宿主 ClassLoader：优先使用真实 runtime 的 ClassLoader。
+     *
+     * 之前这里固定返回 [ModernQQModule.hostClassLoader]，但在部分 QQ 版本里模块拿到的
+     * hostClassLoader 与 `QQAppInterface` 所在的 ClassLoader 不是同一个实例；用它去
+     * `Class.forName("...IKernelRecentContactService")` / 加载回调接口，会拿到另一个副本，
+     * 反射传参时类型不匹配，表现为「资料能读、会话/消息全空」。
+     */
+    @Volatile
+    private var runtimeClassLoaderCache: ClassLoader? = null
+
+    internal fun hostClassLoader(): ClassLoader? {
+        runtimeClassLoaderCache?.let { return it }
+        val runtimeCl = runCatching { currentHostRuntime()?.javaClass?.classLoader }.getOrNull()
+        if (runtimeCl != null) {
+            runtimeClassLoaderCache = runtimeCl
+            return runtimeCl
+        }
+        // 还不存在 runtime 时才退回模块记录的宿主 ClassLoader（不缓存，等 runtime 出现后覆盖）。
+        return ModernQQModule.hostClassLoader
+    }
 
     @Volatile
     private var lastMsgSyncRequestAt = 0L
@@ -957,13 +978,62 @@ internal object QqBridge {
         Log.i(TAG, "session: UI attached, requested refresh (runtime=${appRuntime != null})")
     }
 
-    /** 当前宿主 AppRuntime（登出/重新登录后可能换成新实例）。 */
-    private fun currentHostRuntime(): Any? = runCatching {
-        val cl = hostClassLoader() ?: return@runCatching null
-        val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-        val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return@runCatching null
-        mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
+    /** 宿主 Application：优先当前/最近 Activity 的 application，其次 ActivityThread，最后从 MobileQQ 静态实例取。 */
+    private fun hostApplication(): android.app.Application? {
+        for (activity in listOfNotNull(hostActivity(), lastResumedActivity.get())) {
+            runCatching { activity.application }.getOrNull()?.let { return it }
+        }
+        runCatching {
+            Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null)
+                as? android.app.Application
+        }.getOrNull()?.let { return it }
+        return runCatching {
+            HostRuntimeProbe.findApplication(
+                HostRuntimeProbe.classLoaders(hostActivity(), lastResumedActivity.get()),
+            )
+        }.getOrNull()
+    }
+
+    @Volatile
+    private var lastHostRuntimeSource: String = "not probed"
+
+    @Volatile
+    private var lastHostRuntimeFailure: String = ""
+
+    /** 最近一次 runtime 探测来源（诊断用）。 */
+    internal fun hostRuntimeSource(): String = lastHostRuntimeSource
+
+    /** 最近一次 runtime 探测失败详情（诊断用）。 */
+    internal fun hostRuntimeFailure(): String = lastHostRuntimeFailure
+
+    /**
+     * 解析宿主 AppRuntime。不要只依赖 `mqq.app.MobileQQ.sMobileQQ`：新版 QQ 里该静态字段
+     * 在模块 classloader 下可能为 null，甚至 Application 类/方法名都变了。
+     * 统一交给 [HostRuntimeProbe] 从 Activity / Application / MobileQQ 静态实例按类层级探测。
+     */
+    internal fun resolveHostRuntime(activity: Activity? = null): Any? = runCatching {
+        val primary = activity
+            ?: hostActivity()
+            ?: lastResumedActivity.get()
+        val extras = mutableListOf<Pair<String, Any?>>()
+        val seenActivities = IdentityHashMap<Any, Boolean>()
+        if (primary != null) seenActivities[primary] = true
+        for (other in listOfNotNull(hostActivity(), lastResumedActivity.get(), activity)) {
+            if (seenActivities.put(other, true) != null) continue
+            extras.add("activity#${extras.size}" to other)
+        }
+        val app = runCatching { primary?.application }.getOrNull() ?: hostApplication()
+        if (app != null) extras.add("application" to app)
+        val loaders = HostRuntimeProbe.classLoaders(primary, app, *extras.map { it.second }.toTypedArray())
+        val result = HostRuntimeProbe.probe(primary, app, extras, loaders)
+        lastHostRuntimeSource = result.source
+        lastHostRuntimeFailure = if (result.runtime == null) result.failureDetail else ""
+        result.runtime?.javaClass?.classLoader?.let { runtimeClassLoaderCache = it }
+        result.runtime
     }.getOrNull()
+
+    /** 当前宿主 AppRuntime（登出/重新登录后可能换成新实例）。 */
+    private fun currentHostRuntime(): Any? = resolveHostRuntime()
 
     /**
      * 登录态切换（同进程登出再登录）时宿主 kernel/子服务/监听器会被重建。
@@ -1014,11 +1084,9 @@ internal object QqBridge {
         }
         val cached = kernelService ?: return
         val fresh = runCatching {
-            val cl = hostClassLoader() ?: return@runCatching null
+            val cl = runtime.javaClass.classLoader ?: hostClassLoader() ?: return@runCatching null
             val kernelClass = Class.forName("com.tencent.qqnt.kernel.api.IKernelService", false, cl)
-            runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, kernelClass, "")
+            HostRuntimeProbe.invoke(runtime, "getRuntimeService", kernelClass, "")
         }.getOrNull() ?: return
         if (fresh !== cached) {
             Log.i(TAG, "session: host kernel service replaced, reset session caches")
@@ -1027,10 +1095,25 @@ internal object QqBridge {
         }
     }
 
+    @Volatile
+    private var lastKernelDiagAt = 0L
+
+    private fun kernelDiag(message: String, error: Throwable? = null) {
+        val now = perfUptime()
+        if (now - lastKernelDiagAt < 5_000L) return
+        lastKernelDiagAt = now
+        if (error != null) DiagLog.recordError(null, message, error)
+        else DiagLog.record(null, message)
+    }
+
     /** 只初始化 kernel 本身；各个子服务在 [ensureServices] 里懒加载重试（kernel 也可能晚就绪）。 */
     @Synchronized
     private fun initKernel(): Boolean {
-        val runtime = currentHostRuntime() ?: return false
+        val runtime = currentHostRuntime()
+        if (runtime == null) {
+            kernelDiag("initKernel: runtime=null ${lastHostRuntimeFailure.take(500)}")
+            return false
+        }
         if (runtime !== appRuntime) {
             val hadRuntime = appRuntime != null
             if (hadRuntime) resetSessionState()
@@ -1044,12 +1127,19 @@ internal object QqBridge {
         }
         if (kernelService != null) return true
         return try {
-            val cl = hostClassLoader() ?: return false
+            // 优先用 runtime 自己的 classLoader 解析 IKernelService：部分 QQ 版本里模块拿到的
+            // hostClassLoader 与真实 Application/runtime 不在同一 classloader（sMobileQQ 为 null
+            // 就是这种表现），用错副本传给 getRuntimeService 会查不到服务。
+            val cl = runtime.javaClass.classLoader ?: hostClassLoader() ?: return false
             val kernelClass = Class.forName("com.tencent.qqnt.kernel.api.IKernelService", false, cl)
-            val kernel = runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, kernelClass, "")
-                ?: return false
+            val kernel = HostRuntimeProbe.invoke(runtime, "getRuntimeService", kernelClass, "")
+            if (kernel == null) {
+                kernelDiag(
+                    "kernel init: getRuntimeService returned null (cl=$cl, runtime=${runtime.javaClass.name}, " +
+                        "source=$lastHostRuntimeSource)",
+                )
+                return false
+            }
             kernelService = kernel
             avatarSizeClass = runCatching {
                 Class.forName("com.tencent.qqnt.kernel.nativeinterface.AvatarSize", false, cl)
@@ -1060,9 +1150,11 @@ internal object QqBridge {
                 if (name == "BIG") avatarSizeBig = constant
             }
             Log.i(TAG, "QqBridge kernel ready: ${kernel.javaClass.simpleName}")
+            DiagLog.record(null, "QqBridge kernel ready: ${kernel.javaClass.simpleName}")
             true
         } catch (t: Throwable) {
             Log.e(TAG, "QqBridge kernel init failed: ${t.javaClass.simpleName} ${t.message}", t)
+            kernelDiag("QqBridge kernel init failed", t)
             false
         }
     }
@@ -1079,18 +1171,16 @@ internal object QqBridge {
     private fun favroamingService(): Any? {
         favroamingService?.let { return it }
         return runCatching {
-            val cl = hostClassLoader() ?: return null
-            val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-            val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return null
-            val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ) ?: return null
+            val runtime = currentHostRuntime() ?: return null
+            val cl = runtime.javaClass.classLoader ?: hostClassLoader() ?: return null
             val iface = Class.forName(
                 "com.tencent.mobileqq.emosm.api.IFavroamingDBManagerService",
                 false,
                 cl,
             )
-            val svc = runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java)
-                .invoke(runtime, iface)
+            val svc = HostRuntimeProbe.invoke(runtime, "getRuntimeService", iface)
+                ?: HostRuntimeProbe.invoke(runtime, "getRuntimeService", iface, "")
+                ?: HostRuntimeProbe.invoke(runtime, "getRuntimeService", iface, "all")
             favroamingService = svc
             svc
         }.getOrNull()
@@ -1463,14 +1553,10 @@ internal object QqBridge {
     private var lastFavEmojiRefreshAt = 0L
 
     private fun timRuntimeService(className: String, process: String = ""): Any? = runCatching {
-        val cl = hostClassLoader() ?: return@runCatching null
-        val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-        val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return@runCatching null
-        val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ) ?: return@runCatching null
+        val runtime = currentHostRuntime() ?: return@runCatching null
+        val cl = runtime.javaClass.classLoader ?: hostClassLoader() ?: return@runCatching null
         val iface = Class.forName(className, false, cl)
-        runtime.javaClass
-            .getMethod("getRuntimeService", Class::class.java, String::class.java)
-            .invoke(runtime, iface, process)
+        HostRuntimeProbe.invoke(runtime, "getRuntimeService", iface, process)
     }.getOrNull()
 
     /** 收藏表情同步管理器（IFavroamingManagerService；QQ 用 process="all" 取）。 */
@@ -2496,26 +2582,31 @@ internal object QqBridge {
         if (AVATAR_DIAG_TEMP) runCatching { diagnoseAvatarApis() }
         if (myUid == null || myUin == null) {
             runCatching {
-                val cl = hostClassLoader() ?: return@runCatching
-                val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-                val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return@runCatching
-                val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
-                    ?: return@runCatching
+                val runtime = currentHostRuntime() ?: return@runCatching
                 if (myUid == null) {
-                    myUid = runCatching {
-                        runtime.javaClass.getMethod("getCurrentUid").invoke(runtime) as? String
-                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    myUid = (HostRuntimeProbe.invoke(runtime, "getCurrentUid") as? String)
+                        ?.takeIf { it.isNotBlank() }
                 }
                 if (myUin == null) {
-                    myUin = runCatching {
-                        runtime.javaClass.getMethod("getCurrentUin").invoke(runtime) as? String
-                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    myUin = (HostRuntimeProbe.invoke(runtime, "getCurrentUin") as? String)
+                        ?.takeIf { it.isNotBlank() }
                 }
             }
         }
         maybeLogCapabilities(kernel)
+        val sig = "kernel=${kernel.javaClass.name} recent=${recentContactService?.javaClass?.simpleName} " +
+            "msg=${msgService?.javaClass?.simpleName} buddy=${buddyService != null} " +
+            "profile=${profileService != null} avatar=${avatarService?.javaClass?.simpleName} " +
+            "nativeAvatar=${nativeAvatarService?.javaClass?.simpleName} myUid=${!myUid.isNullOrBlank()}"
+        if (sig != lastServicesDiag) {
+            lastServicesDiag = sig
+            DiagLog.record(null, "ensureServices: $sig")
+        }
         return true
     }
+
+    @Volatile
+    private var lastServicesDiag: String? = null
 
     /**
      * 启动时打一次 QQ 能力报告（`ModernQQ capabilities: kernel=ready recent=ready msg=ready ...`）。
@@ -2682,11 +2773,7 @@ internal object QqBridge {
     private fun legacyFaceDecoder(): Any? {
         faceDecoder?.let { return it }
         val cl = hostClassLoader() ?: return null
-        val app = appRuntime ?: runCatching {
-            val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-            val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null)
-            mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
-        }.getOrNull() ?: return null
+        val app = appRuntime ?: currentHostRuntime() ?: return null
         return runCatching {
             val decoderClass = Class.forName("com.tencent.mobileqq.app.face.FaceDecoder", false, cl)
             val appInterfaceClass = Class.forName("com.tencent.common.app.AppInterface", false, cl)
@@ -5033,8 +5120,13 @@ internal object QqBridge {
     /** 读取当前登录账号资料（昵称 / QQ 号 / 头像）。阻塞，需在 IO 线程调用。 */
     fun loadSelfProfile(): UserProfile? {
         if (!isHost) return null
-        if (!ensureServices()) return null
-        if (avatarService == null || myUid == null) {
+        val runtime = currentHostRuntime()
+        if (runtime == null) {
+            DiagLog.record(null, "loadSelfProfile: runtime=null probe=${lastHostRuntimeFailure.take(700)}")
+            return null
+        }
+        val servicesOk = runCatching { ensureServices() }.getOrDefault(false)
+        if (servicesOk && (avatarService == null || myUid == null)) {
             val deadline = android.os.SystemClock.uptimeMillis() + 1_200L
             while (android.os.SystemClock.uptimeMillis() < deadline &&
                 (avatarService == null || myUid == null)
@@ -5044,23 +5136,48 @@ internal object QqBridge {
             }
         }
         return try {
-            val cl = hostClassLoader() ?: return null
-            val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-            val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return null
-            val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ) ?: return null
-            val nickname = runCatching {
-                runtime.javaClass.getMethod("getCurrentNickname").invoke(runtime) as? String
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "QQ 用户"
-            val uin = myUin ?: ""
+            // 账号信息直接从 runtime 取：即使内核服务暂时不可用，也不要把整个资料降级成示例账号。
+            val nickname = (HostRuntimeProbe.invoke(runtime, "getCurrentNickname") as? String)
+                ?.takeIf { it.isNotBlank() }
+            val fallbackName = nickname ?: "QQ 用户"
+            fun asAccount(value: Any?): String? = when (value) {
+                is String -> value.trim().takeIf { it.isNotEmpty() && it != "0" }
+                is Number -> value.toLong().toString().takeIf { it != "0" }
+                else -> null
+            }
+            val runtimeUin = listOf("getCurrentUin", "getCurrentAccountUin", "getAccount")
+                .firstNotNullOfOrNull { name -> asAccount(HostRuntimeProbe.invoke(runtime, name)) }
+            val uin = myUin?.takeIf { it.isNotBlank() } ?: runtimeUin.orEmpty()
+            val avatarPath = runCatching { selfAvatarPath(big = false) }.getOrNull()
+            Log.i(
+                TAG,
+                "loadSelfProfile: name=$fallbackName uin=$uin services=$servicesOk " +
+                    "myUid=${!myUid.isNullOrBlank()} avatar=${avatarPath != null} " +
+                    "runtime=${runtime.javaClass.name} via=$lastHostRuntimeSource",
+            )
+            if (servicesOk) {
+                DiagLog.record(
+                    null,
+                    "loadSelfProfile ok: name=$fallbackName uin=$uin runtime=${runtime.javaClass.name} " +
+                        "via=$lastHostRuntimeSource",
+                )
+            } else {
+                DiagLog.record(
+                    null,
+                    "loadSelfProfile: services not ready (runtime=${runtime.javaClass.name}, " +
+                        "via=$lastHostRuntimeSource)",
+                )
+            }
             UserProfile(
-                name = nickname,
+                name = fallbackName,
                 timId = uin,
                 signature = "这个人很懒，什么都没有留下",
                 avatarSeed = ((uin.toLongOrNull() ?: 0L).toInt() and 0x7fffffff),
-                avatarPath = selfAvatarPath(big = false),
+                avatarPath = avatarPath,
             )
         } catch (t: Throwable) {
             Log.w(TAG, "loadSelfProfile failed: ${t.javaClass.simpleName} ${t.message}")
+            DiagLog.recordError(null, "loadSelfProfile failed", t)
             null
         }
     }
@@ -5868,9 +5985,8 @@ internal object QqBridge {
             }
             if (accounts.isEmpty()) {
                 runCatching {
-                    val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-                    val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null)
-                    val field = mobileQQClass.getDeclaredField("sortAccountList").apply { isAccessible = true }
+                    val mobileQQ = hostApplication() ?: return@runCatching
+                    val field = mobileQQ.javaClass.getDeclaredField("sortAccountList").apply { isAccessible = true }
                     val list = field.get(mobileQQ) as? List<*>
                     list.orEmpty().forEach { raw -> raw?.let { readSimpleAccount(it) }?.let(accounts::add) }
                 }
@@ -7017,13 +7133,8 @@ internal object QqBridge {
         synchronized(voicePlayerLock) {
             voicePlayer?.let { return it }
             val cl = hostClassLoader() ?: return null
-            val context: Context = (runCatching {
-                Class.forName("mqq.app.MobileQQ", false, cl)
-                    .getField("sMobileQQ").get(null)
-            }.getOrNull() as? Context)
-                ?: runCatching { AppEnvironment.context }.getOrNull()
-                ?: run {
-                    Log.w(TAG, "voicePlay: no host context")
+            val context: Context = appContext() ?: run {
+                Log.w(TAG, "voicePlay: no host context")
                     return null
                 }
             fun create(): Any? = runCatching {
@@ -7523,13 +7634,8 @@ internal object QqBridge {
             return false
         }
         val cl = hostClassLoader() ?: return false
-        val context: Context = (runCatching {
-            Class.forName("mqq.app.MobileQQ", false, cl)
-                .getField("sMobileQQ").get(null)
-        }.getOrNull() as? Context)
-            ?: runCatching { AppEnvironment.context }.getOrNull()
-            ?: run {
-                Log.w(TAG, "fileOpen: no host context")
+        val context: Context = appContext() ?: run {
+            Log.w(TAG, "fileOpen: no host context")
                 return false
             }
         val extension = file.extension.lowercase(Locale.ROOT)
@@ -12243,11 +12349,7 @@ internal object QqBridge {
     private fun currentWalletUin(): String {
         myUin?.takeIf { it.isNotBlank() }?.let { return it }
         return runCatching {
-            val cl = hostClassLoader() ?: return@runCatching ""
-            val mobileQQ = Class.forName("mqq.app.MobileQQ", false, cl)
-                .getField("sMobileQQ").get(null) ?: return@runCatching ""
-            val runtime = mobileQQ.javaClass.getMethod("peekAppRuntime").invoke(mobileQQ)
-                ?: return@runCatching ""
+            val runtime = currentHostRuntime() ?: return@runCatching ""
             runtime.javaClass.getMethod("getCurrentAccountUin").invoke(runtime) as? String ?: ""
         }.getOrNull().orEmpty()
     }
@@ -15021,12 +15123,7 @@ internal object QqBridge {
         return found
     }
 
-    private fun appRuntime(): Any? = runCatching {
-        val cl = hostClassLoader() ?: return null
-        val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-        val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return null
-        mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
-    }.getOrNull()
+    private fun appRuntime(): Any? = currentHostRuntime()
 
     /**
      * 通过 QQ 自己的 SSO 通道（TroopAnnouncementHandler.S → OidbSvc.0x8f9_14
@@ -15060,9 +15157,7 @@ internal object QqBridge {
             val troopServiceClass = Class.forName(
                 "com.tencent.mobileqq.troop.api.ITroopInfoService", false, cl,
             )
-            runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, troopServiceClass, "")
+            HostRuntimeProbe.invoke(runtime, "getRuntimeService", troopServiceClass, "")
         }.getOrNull() ?: return null
         // SSO 结果会异步写回 TroopInfo.latestMemo：先读本地值，短轮询等更长版本；
         // 有本地值时最多再等 1.2s，没有时最多 2s（原固定 6s，用户打开公告页会白等）。
@@ -15102,9 +15197,8 @@ internal object QqBridge {
             val troopServiceClass = Class.forName(
                 "com.tencent.mobileqq.troop.api.ITroopInfoService", false, cl,
             )
-            val troopService = runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, troopServiceClass, "") ?: return@runCatching null
+            val troopService = HostRuntimeProbe.invoke(runtime, "getRuntimeService", troopServiceClass, "")
+                ?: return@runCatching null
             val info = troopService.javaClass
                 .getMethod("getTroopInfo", String::class.java)
                 .invoke(troopService, groupCode.toString()) ?: return@runCatching null
@@ -16167,9 +16261,8 @@ internal object QqBridge {
             val managerClass = Class.forName(
                 "com.tencent.mobileqq.pskey.api.IPskeyManager", false, cl,
             )
-            val service = runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, managerClass, "") ?: return@runCatching null
+            val service = HostRuntimeProbe.invoke(runtime, "getRuntimeService", managerClass, "")
+                ?: return@runCatching null
             val getPskey = service.javaClass.methods.firstOrNull {
                 it.name == "getPskey" && it.parameterCount == 2 &&
                     it.parameterTypes[0].isArray &&
@@ -16653,11 +16746,8 @@ internal object QqBridge {
         return rows
     }
 
-    private fun appContext(): android.content.Context? = runCatching {
-        val cl = hostClassLoader() ?: return null
-        val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-        mobileQQClass.getField("sMobileQQ").get(null) as? android.content.Context
-    }.getOrNull()
+    private fun appContext(): android.content.Context? =
+        runCatching { hostApplication() }.getOrNull() ?: runCatching { hostContext() }.getOrNull()
 
     /**
      * 解析 TroopAnnouncementHandler.H() 使用的二进制流：
@@ -18593,9 +18683,7 @@ internal object QqBridge {
         val runtime = appRuntime ?: appRuntime() ?: return@runCatching null
         val cl = hostClassLoader() ?: return@runCatching null
         val iface = Class.forName("com.tencent.mobileqq.newfriend.api.INewFriendService", true, cl)
-        runtime.javaClass
-            .getMethod("getRuntimeService", Class::class.java, String::class.java)
-            .invoke(runtime, iface, "")
+        HostRuntimeProbe.invoke(runtime, "getRuntimeService", iface, "")
     }.getOrNull()
 
     private fun buddyReqUinOf(uid: String): Long = runCatching { uinForUid(uid) }.getOrDefault(0L)
@@ -19575,9 +19663,7 @@ internal object QqBridge {
         val cl = hostClassLoader() ?: return@runCatching null
         val runtime = appRuntime ?: appRuntime() ?: return@runCatching null
         val svcClass = Class.forName("com.tencent.mobileqq.troop.api.ITroopInfoService", false, cl)
-        runtime.javaClass
-            .getMethod("getRuntimeService", Class::class.java, String::class.java)
-            .invoke(runtime, svcClass, "")
+        HostRuntimeProbe.invoke(runtime, "getRuntimeService", svcClass, "")
     }.getOrNull()
 
     /** ITroopInfoService.getTroopInfo(groupUin) → com.tencent.mobileqq.data.troop.TroopInfo（本地 DB 资料）。 */
@@ -20147,6 +20233,7 @@ internal object QqBridge {
         true
     }.getOrElse { t ->
         Log.w(TAG, "refreshSelfProfile failed: ${t.javaClass.simpleName} ${t.message}")
+        DiagLog.recordError(null, "refreshSelfProfile failed", t)
         false
     }
 
@@ -22051,13 +22138,16 @@ internal object QqBridge {
      * 建群链路需要 Activity（QQ 的 TroopCreateServiceImpl.startCreateTroop 会把 WeakReference(activity) 传进去）。
      */
     private fun hostActivity(): Activity? {
-        var ctx: Context? = hostContext() ?: return null
+        var ctx: Context? = runCatching { hostContext() }.getOrNull()
         var guard = 0
         while (ctx != null && guard++ < 8) {
             if (ctx is Activity) return ctx
             ctx = (ctx as? android.content.ContextWrapper)?.baseContext
         }
-        return null
+        // AppEnvironment 尚未初始化（或 context 被换掉）时退回最近一次宿主 Activity 钩子记录。
+        return lastResumedActivity.get()?.takeIf {
+            !it.isFinishing && (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.JELLY_BEAN_MR1 || !it.isDestroyed)
+        }
     }
 
     /** 从 ContactItem.id（tim_friend_<uid>）解析内核 uid。 */
@@ -22227,9 +22317,7 @@ internal object QqBridge {
         val cl = hostClassLoader() ?: return null
         return runCatching {
             val cls = Class.forName(className, false, cl)
-            runtime.javaClass.methods
-                .firstOrNull { it.name == "getRuntimeService" && it.parameterCount == 2 }
-                ?.invoke(runtime, cls, process)
+            HostRuntimeProbe.invoke(runtime, "getRuntimeService", cls, process)
         }.getOrNull()
     }
 
@@ -24297,9 +24385,7 @@ internal object QqBridge {
             val iface = Class.forName(
                 "com.tencent.mobileqq.transfile.api.IProtoReqManager", true, cl,
             )
-            runtime.javaClass
-                .getMethod("getRuntimeService", Class::class.java, String::class.java)
-                .invoke(runtime, iface, "")
+            HostRuntimeProbe.invoke(runtime, "getRuntimeService", iface, "")
         }.getOrNull() ?: return null
         groupFileProtoReqManagerService = service
         return service
@@ -27812,11 +27898,7 @@ internal object QqBridge {
         if (uin <= 0L) return null
         val cl = hostClassLoader() ?: return null
         return runCatching {
-            val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
-            val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null)
-                ?: return@runCatching null
-            val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
-                ?: return@runCatching null
+            val runtime = currentHostRuntime() ?: return@runCatching null
             val appInterface = Class.forName(
                 "com.tencent.mobileqq.app.QQAppInterface",
                 false,

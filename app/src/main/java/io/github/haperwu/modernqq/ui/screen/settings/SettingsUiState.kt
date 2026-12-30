@@ -63,6 +63,16 @@ data class SettingsUiState(
     val notificationSuppressAtAll: Boolean = false,
     /** 「不推送 @全体成员」的例外群聊 chatId 集合（仍推送 @全体成员）。 */
     val notificationAtAllExceptions: Set<String> = emptySet(),
+    /** 外部贴纸目录（TGStickersExported）开关。 */
+    val enableExternalStickers: Boolean = true,
+    /** 卡片消息点击后优先用指定包名 App 打开。 */
+    val enableCardAppJump: Boolean = false,
+    /** 卡片跳转目标应用包名列表。 */
+    val cardJumpPackages: String = "tv.danmaku.bili, com.bilibili.app.in, com.xingin.xhs",
+    /** 防撤回（在 ModernQQ 内保留被撤回的原消息）开关。 */
+    val enableAntiRecall: Boolean = false,
+    /** 闪照以普通图片方式查看/保存开关。 */
+    val enableFlashPic: Boolean = false,
 )
 
 @Immutable
