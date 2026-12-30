@@ -500,6 +500,17 @@ internal object UiHost {
             }
             decor.setOnApplyWindowInsetsListener { view, insets ->
                 reapplyImmersiveWindowFlags(activity)
+                // 宿主窗口是 ADJUST_NOTHING，getWindowVisibleDisplayFrame / Compose ime 在某些
+                // 系统版本上拿不到键盘高度。decor 的 insets 分发是最终事实源：这里直接记录
+                // ime 底部高度，供聊天页结构（KeyboardInsets）做整体上移。
+                runCatching {
+                    val imePx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+                    } else {
+                        0
+                    }
+                    io.github.haperwu.modernqq.ui.component.ime.HostImeInsets.update(imePx)
+                }
                 view.onApplyWindowInsets(insets)
             }
         } catch (t: Throwable) {

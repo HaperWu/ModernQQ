@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.scaleIn
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
@@ -41,6 +42,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -446,6 +449,26 @@ internal fun ChatDetailMaterial(
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 附件面板高度首次展开时测量（附件面板与表情面板高度不同）。
+    var attachPanelHeightPx by remember { mutableIntStateOf(0) }
+    val attachPanelHeight = with(LocalDensity.current) { attachPanelHeightPx.toDp() }
+    // 键盘 / 表情面板 / 附件面板共用同一套「底部占位高度」：
+    // 只平移整页内容、不压缩消息列表高度——否则列表会重新布局，当前阅读位置（尤其底部最新消息）会丢失。
+    val panelOpen = composer.panel != ChatPanel.None
+    val panelHeight = when (composer.panel) {
+        ChatPanel.Emoji -> ChatEmojiPanelHeight + 8.dp
+        ChatPanel.Attach -> attachPanelHeight
+        ChatPanel.None -> 0.dp
+    }
+    val dockShift by animateDpAsState(
+        targetValue = if (panelOpen) {
+            panelHeight
+        } else {
+            (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)
+        },
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dockShiftMaterial",
+    )
     // 结构性优化：内容保持完整高度测量，键盘弹出时不再逐帧缩减测量高度，也不再逐帧 scrollBy/scrollToItem。
     // 键盘高度只在下方 Modifier.offset{}（placement 阶段）读取，整块内容（消息列表/输入栏/面板）随之上移，
     // 底部由平移跟随键盘；低端机键盘动画不再触发 LazyColumn 每帧重排。
@@ -695,8 +718,7 @@ internal fun ChatDetailMaterial(
                 // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
                 .padding(bottom = navigationBarBottom)
                 .offset {
-                    val shift = keyboardHeightState.value - navigationBarBottom
-                    if (shift > 0.dp) IntOffset(0, -shift.roundToPx()) else IntOffset.Zero
+                    if (dockShift > 0.dp) IntOffset(0, -dockShift.roundToPx()) else IntOffset.Zero
                 },
         ) {
             // 下拉加载更早消息：M3E 的 PullToRefreshBox（与消息列表页同一套加载动画）。
@@ -799,28 +821,45 @@ internal fun ChatDetailMaterial(
                 images = composer.pendingImages,
                 onRemove = { composer.removePendingImage(it) },
             )
-            // 表情面板：与参考图一致，位于输入栏下方（占据键盘位）。
-            AnimatedVisibility(
-                visible = composer.panel == ChatPanel.Emoji,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-            ) {
-                ChatEmojiPanelMaterial(
-                    composer = composer,
-                    onSendCustomEmoji = onSendCustomEmoji,
-                    onSendStickerPackEmoji = onSendStickerPackEmoji,
-                    // 与点击 Unicode emoji 一致：把表情作为 `[描述]` 文本插入输入框，
-                    // 发送时由 bridge 解析成 FaceElement（不直接发出）。
-                    onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
-                    onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                )
             }
-            // 附件面板：输入栏下方的就地展开面板，把消息列表向上顶。
-            AnimatedVisibility(
-                visible = composer.panel == ChatPanel.Attach,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-            ) {
+        }
+        // 面板改为外层底部弹层：不参与列布局，消息列表高度不变、整页随 dockShift 上移，
+        // 与键盘抬起完全一致，当前消息位置不会丢失。
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Emoji,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            ChatEmojiPanelMaterial(
+                composer = composer,
+                onSendCustomEmoji = onSendCustomEmoji,
+                onSendStickerPackEmoji = onSendStickerPackEmoji,
+                // 与点击 Unicode emoji 一致：把表情作为 `[描述]` 文本插入输入框，
+                // 发送时由 bridge 解析成 FaceElement（不直接发出）。
+                onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
+                onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
+            )
+        }
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Attach,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            Box(modifier = Modifier.onSizeChanged { attachPanelHeightPx = it.height }) {
                 ChatAttachPanelMaterial(
                     hintVisible = composer.attachHintVisible,
                     onDismissHint = composer::dismissAttachHint,
@@ -833,7 +872,6 @@ internal fun ChatDetailMaterial(
                         onCameraAction(isVideo)
                     },
                 )
-            }
             }
         }
         // 右下角浮动按钮层：底部距离 = 输入栏高度 + margin（与右侧 margin 相同）。

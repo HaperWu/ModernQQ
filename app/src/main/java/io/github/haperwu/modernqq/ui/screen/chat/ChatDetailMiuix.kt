@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.shadow
@@ -43,6 +44,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -470,6 +473,26 @@ internal fun ChatDetailMiuix(
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 附件面板高度首次展开时测量（附件面板与表情面板高度不同）。
+    var attachPanelHeightPx by remember { mutableIntStateOf(0) }
+    val attachPanelHeight = with(LocalDensity.current) { attachPanelHeightPx.toDp() }
+    // 键盘 / 表情面板 / 附件面板共用同一套「底部占位高度」：
+    // 只平移整页内容、不压缩消息列表高度——否则列表会重新布局，当前阅读位置（尤其底部最新消息）会丢失。
+    val panelOpen = composer.panel != ChatPanel.None
+    val panelHeight = when (composer.panel) {
+        ChatPanel.Emoji -> ChatEmojiPanelHeight + 8.dp
+        ChatPanel.Attach -> attachPanelHeight
+        ChatPanel.None -> 0.dp
+    }
+    val dockShift by animateDpAsState(
+        targetValue = if (panelOpen) {
+            panelHeight
+        } else {
+            (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)
+        },
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dockShiftMiuix",
+    )
     // 结构性优化：内容保持完整高度测量，键盘弹出时不再逐帧缩减测量高度，也不再逐帧 scrollBy/scrollToItem。
     // 键盘高度只在下方 Modifier.offset{}（placement 阶段）读取，整块内容（消息列表/输入栏/面板）随之上移，
     // 底部由平移跟随键盘；低端机键盘动画不再触发 LazyColumn 每帧重排。
@@ -728,6 +751,10 @@ internal fun ChatDetailMiuix(
                             backButtonTopRoot = backButtonTopRoot,
                             backButtonHeightPx = backButtonHeightPx,
                             actionsLeftRoot = actionsLeftRoot,
+                            // matchParentSize：只按顶栏 Box 的实际高度测量，不能 fillMaxSize
+                            // 把 Scaffold topBar 高度撑成整屏（否则 innerPadding.top 巨大，
+                            // 消息列表顶部出现整屏空白，加载更早消息后只看到最底部几条）。
+                            modifier = Modifier.matchParentSize(),
                         )
                     }
                 }
@@ -772,8 +799,7 @@ internal fun ChatDetailMiuix(
                     // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
                     .padding(bottom = navigationBarBottom)
                     .offset {
-                        val shift = keyboardHeightState.value - navigationBarBottom
-                        if (shift > 0.dp) IntOffset(0, -shift.roundToPx()) else IntOffset.Zero
+                        if (dockShift > 0.dp) IntOffset(0, -dockShift.roundToPx()) else IntOffset.Zero
                     },
             ) {
                 // 下拉加载更早消息：Miuix 的 PullToRefresh（与消息列表页/KSU 超级用户列表一致的样式）。
@@ -891,42 +917,71 @@ internal fun ChatDetailMiuix(
                     images = composer.pendingImages,
                     onRemove = { composer.removePendingImage(it) },
                 )
-                // 表情面板：输入栏下方的“键盘位”面板。
-                AnimatedVisibility(
-                    visible = composer.panel == ChatPanel.Emoji,
-                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-                ) {
-                    ChatEmojiPanelMiuix(
-                        composer = composer,
-                        onSendCustomEmoji = onSendCustomEmoji,
-                        onSendStickerPackEmoji = onSendStickerPackEmoji,
-                        // 与点击 Unicode emoji 一致：表情文字插入输入框，发送时按普通文本发出。
-                        onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
-                        onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                    )
-                }
-                // 附件面板：输入栏下方就地展开（不加额外背景容器，直接铺在页面背景上）。
-                AnimatedVisibility(
-                    visible = composer.panel == ChatPanel.Attach,
-                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-                ) {
-                    ChatAttachPanelMiuix(
-                        hintVisible = composer.attachHintVisible,
-                        onDismissHint = composer::dismissAttachHint,
-                        onAction = { action ->
-                            composer.closePanels()
-                            onAttachAction(action)
-                        },
-                        onCameraAction = { isVideo ->
-                            composer.closePanels()
-                            onCameraAction(isVideo)
-                        },
-                    )
-                }
                 }
             }
+        // 面板改为外层底部弹层：不参与列布局，消息列表高度不变、整页随 dockShift 上移，
+        // 与键盘抬起完全一致，当前消息位置不会丢失。
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Emoji,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            ChatEmojiPanelMiuix(
+                composer = composer,
+                onSendCustomEmoji = onSendCustomEmoji,
+                onSendStickerPackEmoji = onSendStickerPackEmoji,
+                // 与点击 Unicode emoji 一致：表情文字插入输入框，发送时按普通文本发出。
+                onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
+                onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
+            )
+        }
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Attach,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            Box(modifier = Modifier.onSizeChanged { attachPanelHeightPx = it.height }) {
+                ChatAttachPanelMiuix(
+                    hintVisible = composer.attachHintVisible,
+                    onDismissHint = composer::dismissAttachHint,
+                    onAction = { action ->
+                        composer.closePanels()
+                        onAttachAction(action)
+                    },
+                    onCameraAction = { isVideo ->
+                        composer.closePanels()
+                        onCameraAction(isVideo)
+                    },
+                )
+            }
+        }
+        // 表情/附件面板展开时补齐系统导航栏区域底色（面板本身停在导航栏 inset 之上）。
+        if (composer.panel != ChatPanel.None) {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            if (navBottom > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(navBottom)
+                        .background(colorScheme.surface),
+                )
+            }
+        }
         ChatFloatingActionsMiuix(
             bottomButtonVisible = autoFollow.bottomButtonVisible,
             jumpVisible = hasJumpTargets,
@@ -1498,7 +1553,7 @@ private fun TextBubbleMiuix(
 ) {
     Box(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
@@ -1729,7 +1784,7 @@ private fun InlinePartsBubbleMiuix(
     }
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
@@ -1776,7 +1831,7 @@ private fun MultiPartBubbleMiuix(
     ) {
         Column(
             modifier = Modifier
-                .clip(ChatMiuixBubbleShape)
+                .clip(chatBubbleShape(position, message.isMe))
                 .background(container)
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1906,7 +1961,7 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
         modifier = Modifier
             .width(220.dp)
             .height((220f / ratio).dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(gradient)
             .clickable {
                 message.imagePath?.let {
@@ -2023,7 +2078,7 @@ private fun FileBubbleMiuix(
     var downloadPhase by remember(message.id) { mutableIntStateOf(0) }
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .clickable(onClick = onClick)
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2185,7 +2240,7 @@ private fun CallBubbleMiuix(
     val redial = LocalCallRedial.current
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .then(if (redial != null) Modifier.clickable { redial.invoke(!message.callVideo) } else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2227,7 +2282,7 @@ private fun VoiceBubbleMiuix(
     val transcribe = rememberVoiceTranscriptState(message)
     Column(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .clickable {
                 // 宿主播放是异步的：参数/文件问题同步返回 false；播放失败走回调 Toast。
                 if (!VoicePlaybackController.toggle(message) {
@@ -2355,7 +2410,7 @@ private fun RedPacketBubbleMiuix(message: ChatMessage, position: ChatBubblePosit
     Row(
         modifier = Modifier
             .widthIn(min = 210.dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(colorScheme.primary)
             .then(
                 if (canOpen) {
@@ -2446,7 +2501,7 @@ private fun LinkBubbleMiuix(
 ) {
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2826,7 +2881,7 @@ private fun ChatRecordBubbleMiuix(
     Column(
         modifier = Modifier
             .widthIn(max = 252.dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .clickable(onClick = onRecordClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3283,7 +3338,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
                     80.dp
                 },
             )
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(if (bitmap != null) Color.Black else placeholderColor)
             .clickable(onClick = onVideoClick),
         contentAlignment = Alignment.Center,
