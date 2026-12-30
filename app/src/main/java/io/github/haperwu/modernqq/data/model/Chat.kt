@@ -50,6 +50,12 @@ data class ChatItem(
     val isOnline: Boolean = false,
     /** 机器人会话（私聊 bot；IRobotServiceApi.isRobotUin）：名称旁显示机器人图标。 */
     val isRobot: Boolean = false,
+    /** 服务号 / 公众号会话（chatType=30/103/118/201/1008/1030）；在联系人「其他」页按服务号分组展示。 */
+    val isServiceAccount: Boolean = false,
+    /** 「服务号」聚合目录伪会话（chatType=60，tim_60_0）：点击进入服务号/通知聚合页，而不是空白聊天页。 */
+    val isServiceFolder: Boolean = false,
+    /** 宿主注入的通知类伪会话（QQ提醒 chatType=132 / peerUin=9973）：收进服务号聚合页，不在消息列表单独占一行。 */
+    val isNotification: Boolean = false,
     /** 草稿内容（显示在摘要前） */
     val draft: String? = null,
     /** 真实头像本地路径（QQ 进程里由 Kernel 提供，独立 App 为 null → 用首字渐变） */

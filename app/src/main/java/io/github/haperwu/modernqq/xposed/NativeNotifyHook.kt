@@ -54,6 +54,12 @@ internal object NativeNotifyHook {
                 ?.getCharSequence(Notification.EXTRA_TITLE)
                 ?.toString()
                 .orEmpty()
+            // 频道（guild）通知一律不弹：模块不接管频道，官方免打扰状态模块读不到；
+            // 直接丢弃原生通知，避免 4 秒后兜底补发导致「随机冒出频道通知」。
+            if (QqBridge.isGuildNotificationTitle(nativeTitle)) {
+                Log.i(TAG, "notify: drop guild native id=${item.id} title=${nativeTitle.take(24)}")
+                return@postDelayed
+            }
             if (QqBridge.moduleHandledSince(item.at) ||
                 QqBridge.hasActiveModuleNotification(nativeTitle)
             ) {
@@ -115,6 +121,16 @@ internal object NativeNotifyHook {
                             null
                         }
                         if (standby != null) {
+                            if (QqBridge.isGuildNotificationTitle(standby.title) ||
+                                QqBridge.isGuildChatId(standby.chatId)
+                            ) {
+                                Log.i(
+                                    TAG,
+                                    "notify: suppress standby guild chat=${standby.chatId ?: "-"} " +
+                                        "title=${standby.title.take(24)}",
+                                )
+                                return@intercept null
+                            }
                             if (QqBridge.shouldSuppressStandbyAtAll(standby)) {
                                 Log.i(
                                     TAG,

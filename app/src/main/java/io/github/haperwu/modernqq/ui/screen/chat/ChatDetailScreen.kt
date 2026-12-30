@@ -113,6 +113,17 @@ fun ChatDetailScreen(
     jumpToSeq: Long = 0L,
     jumpToMsgId: Long = 0L,
 ) {
+    // 「服务号」聚合目录 / 「QQ提醒」通知伪会话没有真实聊天消息：
+    // 任何路径（消息列表、联系人「其他」、搜索、通知跳转）点进来都直接展示对应聚合页，
+    // 避免打开一个空白聊天页（「啥也看不见」）。
+    if (chatId == QqBridge.SERVICE_FOLDER_CHAT_ID) {
+        io.github.haperwu.modernqq.ui.screen.contacts.ServiceFolderScreen()
+        return
+    }
+    if (chatId.startsWith("tim_132_")) {
+        io.github.haperwu.modernqq.ui.screen.contacts.ReminderListScreen()
+        return
+    }
     val navigator = LocalNavigator.current
     var chat by remember(chatId) { mutableStateOf(ChatRepository.chatById(chatId)) }
     var loading by remember(chatId) { mutableStateOf(chat == null) }

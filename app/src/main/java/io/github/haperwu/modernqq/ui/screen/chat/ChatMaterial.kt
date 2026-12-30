@@ -127,6 +127,12 @@ fun ChatPagerMaterial(
                 navigator.push(Route.GroupAssistant)
             } else if (chat.id == ChannelEntryChatId) {
                 navigator.push(Route.Channels)
+            } else if (chat.isServiceFolder || chat.id == "tim_60_0") {
+                navigator.push(Route.ServiceFolder)
+            } else if (chat.isNotification || chat.id.startsWith("tim_132_")) {
+                if (!io.github.haperwu.modernqq.xposed.QqBridge.openNativeQQReminder()) {
+                    navigator.push(Route.ReminderList)
+                }
             } else {
                 if (AppDataSources.hasLiveMessages) {
                     // 点击即预取（共享 in-flight 请求）：聊天页进入时直接 await，转场结束即可显示气泡。

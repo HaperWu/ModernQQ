@@ -371,6 +371,8 @@ fun ChatMessage.groupRoleOf(roles: Map<String, GroupMemberRole>): GroupMemberRol
 @Immutable
 data class UserProfile(
     val name: String = "",
+    /** 好友备注（聊天头像入口的用户资料页也要展示，联系人入口原本走 ContactDetail.remark）。 */
+    val remark: String = "",
     val timId: String = "",
     val signature: String = "",
     val avatarSeed: Int = 0,

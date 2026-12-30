@@ -67,9 +67,9 @@ internal object MiPushHook {
                     val context = chain.getArg(0) as? Context
                     val message = chain.getArg(1)
                     runCatching { logMessage("arrived", message) }
-                    if (context != null) {
-                        runCatching { notifyFallback(context, message) }
-                    }
+                    // 到达回调不再自己补发通知：SDK 紧接着会发布它自己的原生通知，
+                    // 这里再 notifyFallback 一次会出现「每条推送弹两次」。点击仍由
+                    // onNotificationMessageClicked 接管跳到模块会话页。
                     chain.proceed()
                 }
                 arrivedHooked = true

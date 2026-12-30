@@ -3525,6 +3525,7 @@ private fun ChatTopBarTitleWithAvatarMiuix(
     backButtonTopRoot: Float,
     backButtonHeightPx: Float,
     actionsLeftRoot: Float,
+    modifier: Modifier = Modifier,
 ) {
     // 聊天信息页长按对方头像改的本机头像，这里也要跟着变。
     val barContext = LocalContext.current
@@ -3590,7 +3591,7 @@ private fun ChatTopBarTitleWithAvatarMiuix(
                 }
             },
         ),
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
         measurePolicy = object : androidx.compose.ui.layout.MultiContentMeasurePolicy {
             override fun androidx.compose.ui.layout.MeasureScope.measure(
                 measurables: List<List<androidx.compose.ui.layout.Measurable>>,

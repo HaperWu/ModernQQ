@@ -95,9 +95,14 @@ internal object ReplyReceiver {
             } catch (t: Throwable) {
                 Log.e(TAG, "notify: mark read failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}", t)
             } finally {
-                Log.i(TAG, "notify: mark read chat=$chatId ok=$ok, clearing notification")
-                runCatching { QqBridge.clearModuleNotification(chatId) }
-                    .onFailure { Log.w(TAG, "notify: clear notification failed chat=$chatId: ${it.message}") }
+                if (ok) {
+                    Log.i(TAG, "notify: mark read chat=$chatId ok=true, clearing notification")
+                    runCatching { QqBridge.clearModuleNotification(chatId) }
+                        .onFailure { Log.w(TAG, "notify: clear notification failed chat=$chatId: ${it.message}") }
+                } else {
+                    // 标已读失败（离线/内核未就绪）时保留通知，避免通知消失但 QQ 里红点仍在。
+                    Log.w(TAG, "notify: mark read chat=$chatId ok=false, keep notification")
+                }
             }
         }, "m3tim-mark-read").apply { isDaemon = true }.start()
     }

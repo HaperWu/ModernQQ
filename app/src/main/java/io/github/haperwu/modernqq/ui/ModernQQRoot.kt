@@ -94,6 +94,9 @@ import io.github.haperwu.modernqq.ui.screen.colorpalette.ColorPaletteScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.ContactDetailScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.ContactsPager
 import io.github.haperwu.modernqq.ui.screen.contacts.GroupChatsScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.OthersChatsScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.ReminderListScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.ServiceFolderScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.NewFriendsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.OfficialAccountsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.MyGuildsScreen
@@ -376,6 +379,9 @@ fun ModernQQRoot(
                         }
                         entry<Route.NewFriends>(swipeDismiss = swipeDismiss) { NewFriendsScreen() }
                         entry<Route.GroupChats>(swipeDismiss = swipeDismiss) { GroupChatsScreen() }
+                        entry<Route.Others>(swipeDismiss = swipeDismiss) { OthersChatsScreen() }
+                        entry<Route.ServiceFolder>(swipeDismiss = swipeDismiss) { ServiceFolderScreen() }
+                        entry<Route.ReminderList>(swipeDismiss = swipeDismiss) { ReminderListScreen() }
                         entry<Route.Tags>(swipeDismiss = swipeDismiss) { TagsScreen() }
                         entry<Route.MyGuilds>(swipeDismiss = swipeDismiss) { MyGuildsScreen() }
                         entry<Route.Channels>(swipeDismiss = swipeDismiss) { ChannelsScreen() }
@@ -397,6 +403,7 @@ fun ModernQQRoot(
                             "contact" -> navigator.push(Route.ContactDetail("c_baba"))
                             "newfriends" -> navigator.push(Route.NewFriends)
                             "groupchats" -> navigator.push(Route.GroupChats)
+                            "others" -> navigator.push(Route.Others)
                             "tags" -> navigator.push(Route.Tags)
                             "official" -> navigator.push(Route.OfficialAccounts)
                             "channels" -> navigator.push(Route.Channels)

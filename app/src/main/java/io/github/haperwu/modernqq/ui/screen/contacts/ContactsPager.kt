@@ -96,8 +96,17 @@ fun ContactsPager(
             groups = groups,
             searchStatus = miuixSearchStatus,
             onSearchStatusChange = { status ->
-                miuixSearchStatus = status
-                materialSearchText = status.searchText
+                // Miuix SearchPager 只在 resultStatus=SHOW 时渲染结果区；此前联系人页从未设置该字段，
+                // 一直是默认 DEFAULT，导致输入任何关键字结果区都是空的（Material 不受影响）。
+                val normalized = status.copy(
+                    resultStatus = if (status.shouldExpand() || status.searchText.isNotEmpty()) {
+                        SearchStatus.ResultStatus.SHOW
+                    } else {
+                        SearchStatus.ResultStatus.DEFAULT
+                    },
+                )
+                miuixSearchStatus = normalized
+                materialSearchText = normalized.searchText
             },
             bottomInnerPadding = bottomInnerPadding,
             onAddContact = onAddContact,

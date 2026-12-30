@@ -30,6 +30,7 @@ import io.github.haperwu.modernqq.data.model.SuperEmojiItem
 import io.github.haperwu.modernqq.data.model.SystemFaceItem
 import io.github.haperwu.modernqq.data.model.QqFaceEmoji
 import io.github.haperwu.modernqq.data.model.DataLine
+import io.github.haperwu.modernqq.data.model.ReminderItem
 import io.github.haperwu.modernqq.data.model.ContactDetail
 import io.github.haperwu.modernqq.data.model.ContactItem
 import io.github.haperwu.modernqq.data.model.CustomEmoji
@@ -3845,9 +3846,51 @@ internal object QqBridge {
 
     /** 临时探针：把所有最近会话里的位置消息的 text/ext 打出来，用来对齐原生格式。 */
 
+    /** loadRecentChats 诊断日志：同一类失败 5 秒内只写一次，既避免刷屏，又能看到每次恢复前后的失败原因。 */
+    private val recentDiagAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var lastRecentCountDiag: Int = Int.MIN_VALUE
+
+    /** 联系人「其他」页（服务号 + 机器人）识别结果诊断：内容变化时才写日志。 */
+    @Volatile
+    private var lastOthersDiag: String = ""
+
+    private fun diagRecent(key: String, message: String = key) {
+        val now = perfUptime()
+        val last = recentDiagAt[key]
+        if (last != null && now - last < 5_000L) return
+        recentDiagAt[key] = now
+        DiagLog.record(null, message)
+    }
+
+    private fun diagRuntimeClassLoader(): ClassLoader? =
+        currentHostRuntime()?.javaClass?.classLoader ?: hostClassLoader()
+
     fun loadRecentChats(): List<ChatItem>? {
         if (!isHost) return null
-        if (!ensureServices()) return null
+        val callStarted = perfUptime()
+        // 宿主刚启动时 kernel 可能还没注册。以前 ensureServices() 失败就直接返回 null，
+        // 如果此时 UI 的首次刷新正好撞上，首页就会一直停在空列表（没有下一次触发）。
+        // 这里在短超时内持续重试，等内核服务就绪后再读取。
+        var servicesOk = ensureServices()
+        if (!servicesOk) {
+            val readyDeadline = callStarted + 1_800L
+            while (perfUptime() < readyDeadline) {
+                Thread.sleep(200L)
+                servicesOk = ensureServices()
+                if (servicesOk) break
+            }
+        }
+        if (!servicesOk) {
+            diagRecent(
+                "loadRecentChats: services not ready",
+                "loadRecentChats: services not ready after ${perfUptime() - callStarted}ms " +
+                    "kernel=${kernelService?.javaClass?.name} runtime=$lastHostRuntimeSource " +
+                    "runtimeFail=${lastHostRuntimeFailure.take(200)}",
+            )
+            return null
+        }
         val recentStarted = perfUptime()
         var service = recentContactService
         if (service == null) {
@@ -3859,9 +3902,10 @@ internal object QqBridge {
                 service = recentContactService
             }
         }
+        // 注意：QqBridge 层的 getRecentContactService() 拿不到不代表内核没数据，
+        // QqCompat 还有 getWrapperSession / wrapper 泛扫两级回退，这里不能直接返回 null。
         if (service == null) {
-            Log.w(TAG, "perf: loadRecentChats service null waitMs=${perfUptime() - recentStarted}")
-            return null
+            diagRecent("loadRecentChats: wrapper=null", "loadRecentChats: wrapper=null, fall through to QqCompat")
         }
         return try {
             // 取会话列表不再按混淆名找 `a()`：QQ 上同名方法返回的是「变化列表」而非全量
@@ -3871,8 +3915,9 @@ internal object QqBridge {
             var raw: List<Any?>? = null
             val started = perfUptime()
             val deadline = started + 2_000L
+            val hostCl = diagRuntimeClassLoader()
             while (perfUptime() < deadline) {
-                val list = QqCompat.recentContacts(kernelService, hostClassLoader())
+                val list = QqCompat.recentContacts(kernelService, hostCl)
                 if (list != null) {
                     raw = list
                     // 空列表也接受（新账号/刚清空会话），但继续等一轮：内核预热后通常很快就有了。
@@ -3882,6 +3927,12 @@ internal object QqBridge {
             }
             if (raw == null) {
                 Log.w(TAG, "perf: loadRecentChats list null waitMs=${perfUptime() - started}")
+                diagRecent(
+                    "loadRecentChats: raw=null",
+                    "loadRecentChats: raw=null waitMs=${perfUptime() - started} " +
+                        "kernel=${kernelService?.javaClass?.name} wrapper=${recentContactService?.javaClass?.name} " +
+                        "cl=${hostCl?.javaClass?.name}",
+                )
                 return null
             }
             if (perfUptime() - started > 250L) {
@@ -3902,22 +3953,24 @@ internal object QqBridge {
             // 失败自动回退原对象。
 
             val tagSources = buildTagSources()
-            val chats = raw.mapNotNull { info ->
-                info?.let { mapRecentContact(it, groupMuteMasks, tagSources) }
-            }.let { mapped ->
-                // 同一会话可能同时出现在多条 RecentContactInfo（例如群助手 chatType=7 与 peerUin=9994），
-                // 映射后 id 相同；LazyColumn 的 key 必须唯一，这里按 id 去重（优先保留置顶/内容更全的一条）。
-                val byId = LinkedHashMap<String, ChatItem>()
-                for (chat in mapped) {
-                    val existing = byId[chat.id]
-                    byId[chat.id] = when {
-                        existing == null -> chat
-                        chat.isPinned && !existing.isPinned -> chat
-                        else -> existing
+            val chats = enrichServiceFolder(
+                raw.mapNotNull { info ->
+                    info?.let { mapRecentContact(it, groupMuteMasks, tagSources) }
+                }.let { mapped ->
+                    // 同一会话可能同时出现在多条 RecentContactInfo（例如群助手 chatType=7 与 peerUin=9994），
+                    // 映射后 id 相同；LazyColumn 的 key 必须唯一，这里按 id 去重（优先保留置顶/内容更全的一条）。
+                    val byId = LinkedHashMap<String, ChatItem>()
+                    for (chat in mapped) {
+                        val existing = byId[chat.id]
+                        byId[chat.id] = when {
+                            existing == null -> chat
+                            chat.isPinned && !existing.isPinned -> chat
+                            else -> existing
+                        }
                     }
-                }
-                byId.values.toList()
-            }
+                    byId.values.toList()
+                },
+            )
             val c2c = chats.filter { !it.isGroup }
             val groups = chats.filter { it.isGroup }
             Log.i(
@@ -3926,11 +3979,71 @@ internal object QqBridge {
                     "c2cAvatars=${c2c.count { it.avatarPath != null }}/${c2c.size}, " +
                     "groupAvatars=${groups.count { it.avatarPath != null }}/${groups.size}",
             )
+            // 联系人「其他」页 = 服务号 + 机器人；识别结果变化时写一行诊断，便于真机核对 chatType/uid 规则。
+            val othersDiag = "service=${chats.filter { it.isServiceAccount }.map { "${it.name}(${it.id})" }} " +
+                "robot=${chats.filter { it.isRobot }.map { "${it.name}(${it.id})" }} " +
+                "folder=${chats.filter { it.isServiceFolder }.map { "${it.name}(${it.id})" }} " +
+                "notif=${chats.filter { it.isNotification }.map { "${it.name}(${it.id})" }} " +
+                "types=${chats.map { it.id.removePrefix("tim_").substringBefore('_') }.toSet()}"
+            if (othersDiag != lastOthersDiag) {
+                lastOthersDiag = othersDiag
+                Log.i(TAG, "others: $othersDiag")
+                DiagLog.record(null, "others: $othersDiag")
+                val detail = chats.joinToString("; ") { chat ->
+                    "${chat.id}|${chat.name}|svc=${chat.isServiceAccount}|robot=${chat.isRobot}|folder=${chat.isServiceFolder}|notif=${chat.isNotification}"
+                }
+                DiagLog.record(null, "othersDetail: $detail")
+            }
             recentChatsCache = chats
+            if (lastRecentCountDiag != chats.size) {
+                lastRecentCountDiag = chats.size
+                DiagLog.record(
+                    null,
+                    "loadRecentChats: raw=${raw.size} mapped=${chats.size} waitMs=${perfUptime() - started} " +
+                        "kernel=${kernelService?.javaClass?.simpleName}",
+                )
+            }
             chats
         } catch (t: Throwable) {
             Log.e(TAG, "loadRecentChats failed: ${t.javaClass.simpleName} ${t.message}", t)
+            DiagLog.recordError(null, "loadRecentChats failed", t)
             null
+        }
+    }
+
+    /**
+     * 把「其他通知」（QQ提醒等宿主注入的通知伪会话）归并进「服务号」聚合目录：
+     * - 服务号目录行（tim_60_0）的摘要改成最新一条 QQ 提醒，未读数取目录未读与提醒未读的较大值；
+     * - 单独的 QQ提醒伪会话仍保留在列表数据里（供服务号聚合页判断是否有新提醒），
+     *   由首页 [com.github.haperwu.modernqq.ui.screen.chat.ChatViewModel] 过滤掉，不再作为空会话出现在消息页。
+     */
+    private fun enrichServiceFolder(chats: List<ChatItem>): List<ChatItem> {
+        val folderIndex = chats.indexOfFirst { it.isServiceFolder && it.id == SERVICE_FOLDER_CHAT_ID }
+        val notifChats = chats.filter { it.isNotification }
+        if (folderIndex < 0 && notifChats.isEmpty()) return chats
+        val reminders = runCatching { loadReminders() }.getOrDefault(emptyList())
+        val latestReminder = reminders.maxByOrNull { it.timeMs }
+        val notifSummary = notifChats.firstNotNullOfOrNull { chat ->
+            chat.lastMessage.takeIf {
+                it.isNotBlank() && it != "[无消息]" && it != "暂无新提醒"
+            }
+        }
+        val unreadNotif = notifChats.maxOfOrNull { it.unreadCount } ?: 0
+        val summary = when {
+            latestReminder != null -> "QQ提醒：${latestReminder.msg}"
+            notifSummary != null -> "QQ提醒：$notifSummary"
+            else -> null
+        }
+        if (folderIndex < 0) return chats
+        return chats.mapIndexed { index, chat ->
+            if (index != folderIndex) {
+                chat
+            } else {
+                chat.copy(
+                    lastMessage = summary ?: "服务号与通知",
+                    unreadCount = maxOf(chat.unreadCount, unreadNotif),
+                )
+            }
         }
     }
 
@@ -4251,10 +4364,196 @@ internal object QqBridge {
         )
     }
 
+    // ---- 群助手全量兜底：内核 listType=2 在原生 QQ 查看过群助手后可能只留「有新消息」的群，
+    //      其余已收进群助手的群会从模块页面消失（用户实测 w10）。以下三个来源做并集：
+    //      1) 主最近会话里 mask=ASSISTANT 的群；2) QQ 本地 TroopInfo 表（troopmask=ASSISTANT）；
+    //      3) 模块本地持久化的「上次见过的群助手群」。
+
+    private const val ASSISTANT_KNOWN_PREF = "modernqq_assistant_groups"
+
+    private data class LocalTroopRow(val code: Long, val name: String, val mask: String)
+
+    @Volatile
+    private var localTroopRowsCache: Pair<Long, List<LocalTroopRow>>? = null
+
+    private fun assistantKnownPrefs(): android.content.SharedPreferences? = guildMutePrefs()
+
+    private fun loadKnownAssistantGroups(): LinkedHashMap<Long, String> {
+        val out = LinkedHashMap<Long, String>()
+        val raw = runCatching {
+            assistantKnownPrefs()?.getString(ASSISTANT_KNOWN_PREF, "")
+        }.getOrNull().orEmpty()
+        raw.split('\n').forEach { line ->
+            val idx = line.indexOf(':')
+            if (idx <= 0) return@forEach
+            val code = line.substring(0, idx).trim().toLongOrNull() ?: return@forEach
+            if (code > 0L) out[code] = line.substring(idx + 1).trim()
+        }
+        return out
+    }
+
+    private fun saveKnownAssistantGroups(groups: Map<Long, String>) {
+        runCatching {
+            val text = groups.entries.joinToString("\n") { (code, name) ->
+                "$code:${name.replace('\n', ' ').replace(':', ' ')}"
+            }
+            assistantKnownPrefs()?.edit()?.putString(ASSISTANT_KNOWN_PREF, text)?.apply()
+        }
+    }
+
+    private fun groupCodeLongOfChatId(chatId: String): Long? =
+        chatMeta[chatId]?.groupCode?.takeIf { it > 0L }
+            ?: chatId.split('_').getOrNull(2)?.toLongOrNull()?.takeIf { it > 0L }
+
+    /**
+     * 读 QQ 本地 TroopInfo 表枚举全部群（code / name / 原始 troopmask 值）。
+     * 只用于「候选群号」，是否属于群助手仍由内核 mask 判定；结果缓存 60s，读不到返回空。
+     */
+    private fun localTroopRows(): List<LocalTroopRow> {
+        val cached = localTroopRowsCache
+        if (cached != null && perfUptime() - cached.first < 60_000L) return cached.second
+        val ctx = appContext() ?: return emptyList()
+        val uin = myUin.orEmpty()
+        val dbDir = runCatching {
+            ctx.getDatabasePath(if (uin.isNotBlank()) "$uin.db" else "dummy.db").parentFile
+        }.getOrNull() ?: return emptyList()
+        val candidates = ArrayList<java.io.File>()
+        if (uin.isNotBlank()) candidates.add(java.io.File(dbDir, "$uin.db"))
+        listOf("troop.db", "troop_manager.db", "QQ.db").forEach { name ->
+            candidates.add(java.io.File(dbDir, name))
+        }
+        if (candidates.none { it.isFile }) {
+            runCatching {
+                dbDir.listFiles()?.filter { it.isFile && it.name.endsWith(".db") }?.take(20)
+            }.getOrNull()?.let { candidates.addAll(it) }
+        }
+        val rows = LinkedHashMap<Long, LocalTroopRow>()
+        for (file in candidates) {
+            if (!file.isFile) continue
+            val fileRows = runCatching { queryTroopRowsFromDb(ctx, file) }.getOrDefault(emptyList())
+            if (fileRows.isEmpty()) continue
+            fileRows.forEach { row -> if (row.code > 0L && !rows.containsKey(row.code)) rows[row.code] = row }
+            break
+        }
+        val list = rows.values.toList()
+        localTroopRowsCache = perfUptime() to list
+        if (list.isNotEmpty()) {
+            Log.i(
+                TAG,
+                "assistant: localTroopRows=${list.size} files=${candidates.count { it.isFile }}",
+            )
+        }
+        return list
+    }
+
+    private fun queryTroopRowsFromDb(
+        ctx: android.content.Context,
+        dbFile: java.io.File,
+    ): List<LocalTroopRow> {
+        var db: android.database.sqlite.SQLiteDatabase? = null
+        var tempCopy: java.io.File? = null
+        try {
+            db = try {
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    dbFile.absolutePath,
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+                )
+            } catch (t: Throwable) {
+                // WAL 模式只读打开失败：复制一份到 cache 再读（与群公告库同款兜底）。
+                val dir = java.io.File(ctx.cacheDir, "troop_db").apply { mkdirs() }
+                val copy = java.io.File(dir, dbFile.name)
+                dbFile.inputStream().use { input ->
+                    copy.outputStream().use { output -> input.copyTo(output) }
+                }
+                java.io.File(dbFile.absolutePath + "-wal")?.takeIf { it.isFile }?.let { wal ->
+                    java.io.File(copy.absolutePath + "-wal").outputStream().use { out ->
+                        wal.inputStream().use { it.copyTo(out) }
+                    }
+                }
+                tempCopy = copy
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    copy.absolutePath,
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+                )
+            }
+            val database = db ?: return emptyList()
+            val out = ArrayList<LocalTroopRow>()
+            // 新版表有 troopmask；旧表没有该列时只取群号/群名（候选仍会过内核 mask 校验）。
+            val queries = listOf(
+                "SELECT troopuin, troopname, troopmask FROM TroopInfo",
+                "SELECT troopuin, troopname FROM TroopInfo",
+            )
+            var ok = false
+            for (sql in queries) {
+                val done = runCatching {
+                    database.rawQuery(sql, null).use { c ->
+                        while (c.moveToNext()) {
+                            val code = c.getString(0)?.trim()?.toLongOrNull() ?: continue
+                            if (code <= 0L) continue
+                            val name = runCatching { c.getString(1) }.getOrNull().orEmpty()
+                            val mask = if (c.columnCount > 2) {
+                                runCatching { c.getString(2) }.getOrNull().orEmpty()
+                            } else {
+                                ""
+                            }
+                            out.add(LocalTroopRow(code, name, mask))
+                        }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (done) {
+                    ok = true
+                    break
+                }
+            }
+            if (!ok) {
+                Log.w(TAG, "assistant: query TroopInfo failed db=${dbFile.name}")
+            }
+            return out
+        } catch (t: Throwable) {
+            Log.w(TAG, "assistant: open db ${dbFile.name} failed: ${t.javaClass.simpleName} ${t.message}")
+            return emptyList()
+        } finally {
+            runCatching { db?.close() }
+            tempCopy?.delete()
+        }
+    }
+
+    /** 由群号合成群助手列表项（本地兜底来源没有 RecentContactInfo，用 TroopInfo 名称/群头像）。 */
+    private fun buildAssistantGroupItem(code: Long, name: String): ChatItem? {
+        if (code <= 0L) return null
+        val chatId = "tim_2_$code"
+        val infoName = name.ifBlank {
+            runCatching { troopInfoString(troopInfoFor(code), "troopname") }.getOrNull().orEmpty()
+        }
+        val displayName = infoName.ifBlank { "群聊($code)" }
+        registerGroupAssistantChatMeta(chatId, 2, code.toString(), code, displayName)
+        val meta = chatMeta[chatId] ?: ChatMeta(2, code.toString(), code, displayName, true)
+        val avatar = runCatching { scheduleGroupAvatarDownload(meta, code) }.getOrNull()
+        return ChatItem(
+            id = chatId,
+            name = displayName,
+            lastMessage = "",
+            timeLabel = "",
+            unreadCount = 0,
+            isPinned = false,
+            isMuted = true,
+            isGroup = true,
+            avatarSeed = seedFor(code, code.hashCode() and 0x7fffffff),
+            memberCount = 0,
+            isOnline = false,
+            avatarPath = avatar,
+        )
+    }
+
     /**
      * 群助手二级页数据（阻塞，IO 线程调用）：
      * 1) 内核群助手专用列表 listType=2（`fetchAndSubscribeABatchOfRecentContact`），逐条 mapRecentContact；
-     * 2) 空时兜底：主最近会话中 mask=ASSISTANT 的群（batchQueryCachedGroupDetailInfo cmdUinMsgMask）。
+     * 2) 始终合并兜底（不再只在 listType=2 为空时才用）：主最近会话 mask=ASSISTANT 的群、
+     *    QQ 本地 TroopInfo 表里 troopmask=ASSISTANT 的群、模块本地记住的群助手群；
+     *    内核 mask 明确不再是 ASSISTANT 的群会被过滤掉。
      * isRecentEntry：主最近会话存在 chatType=7/uin=9994 伪会话，或存在群助手群。
      * 失败返回 null。
      */
@@ -4264,7 +4563,9 @@ internal object QqBridge {
         val started = perfUptime()
         return try {
             var source = "kernelListType2"
-            var groups: List<ChatItem> = emptyList()
+            val primary = ArrayList<ChatItem>()
+            val primaryCodes = LinkedHashSet<Long>()
+            val primaryNames = LinkedHashMap<Long, String>()
             val raw = recentContactsByListType(2, count = 200, timeoutMs = 3_000L)
             if (raw.isNotEmpty()) {
                 val codes = raw.mapNotNull { info ->
@@ -4274,7 +4575,6 @@ internal object QqBridge {
                 }
                 val masks = runCatching { groupMuteMasksFor(codes) }.getOrDefault(emptyMap())
                 val tagSources = buildTagSources()
-                val mapped = ArrayList<ChatItem>(raw.size)
                 for (info in raw) {
                     val chatType = (invokeGetter(info, "getChatType") as? Number)?.toInt() ?: 0
                     val peerUin = (invokeGetter(info, "getPeerUin") as? Number)?.toLong() ?: 0L
@@ -4300,43 +4600,88 @@ internal object QqBridge {
                         peerUin = meta?.peerUin ?: peerUin,
                         name = meta?.name ?: item.name,
                     )
-                    mapped.add(item)
-                }
-                groups = mapped.filter { it.isGroup }
-            }
-            if (groups.isEmpty()) {
-                source = "recent+mask"
-                val all = runCatching { loadRecentChats() }.getOrNull().orEmpty()
-                val candidates = all.filter { it.isGroup }
-                val codes = candidates.mapNotNull { item ->
-                    chatMeta[item.id]?.groupCode
-                        ?: item.id.split('_').getOrNull(2)?.toLongOrNull()
-                }.filter { it != 0L }
-                runCatching { groupMuteMasksFor(codes) }
-                groups = candidates.filter { item ->
-                    val code = chatMeta[item.id]?.groupCode
-                        ?: item.id.split('_').getOrNull(2)?.toLongOrNull()
-                        ?: 0L
-                    code != 0L && cachedGroupMaskName(code) == "ASSISTANT"
-                }.onEach { item ->
-                    // 兜底列表来自 loadRecentChats（chatMeta 已登记），这里再确认一次，防缓存被清。
-                    val meta = chatMeta[item.id]
-                    if (meta != null) {
-                        registerGroupAssistantChatMeta(
-                            chatId = item.id,
-                            chatType = meta.chatType,
-                            peerUid = meta.peerUid,
-                            peerUin = meta.peerUin,
-                            name = meta.name.ifBlank { item.name },
-                        )
-                    } else {
-                        val code = item.id.split('_').getOrNull(2)?.toLongOrNull() ?: 0L
-                        registerGroupAssistantChatMeta(item.id, 2, code.toString(), code, item.name)
+                    if (!item.isGroup) continue
+                    primary.add(item)
+                    val code = meta?.groupCode ?: peerUin
+                    if (code > 0L) {
+                        primaryCodes.add(code)
+                        if (item.name.isNotBlank()) primaryNames[code] = item.name
                     }
                 }
+                Log.i(TAG, "groupAssistant: listType2 raw=${raw.size} mapped=${primary.size}")
             }
+
+            // 兜底并集：code -> name（不含 listType=2 已展示的群）
+            val known = loadKnownAssistantGroups()
+            val candidates = LinkedHashMap<Long, String>()
+            fun addCandidate(code: Long, name: String, from: String) {
+                if (code <= 0L || code in primaryCodes) return
+                val old = candidates[code]
+                if (old == null) {
+                    candidates[code] = name
+                    Log.i(TAG, "groupAssistant: candidate group=$code name=${name.take(20)} from=$from")
+                } else if (old.isBlank() && name.isNotBlank()) {
+                    candidates[code] = name
+                }
+            }
+
+            // a) 主最近会话里 mask=ASSISTANT 的群
+            val recentGroups = runCatching { loadRecentChats() }.getOrNull().orEmpty().filter { it.isGroup }
+            val recentCodes = recentGroups.mapNotNull { groupCodeLongOfChatId(it.id) }.distinct()
+            val maskCodes = (primaryCodes + recentCodes).distinct()
+            if (maskCodes.isNotEmpty()) runCatching { groupMuteMasksFor(maskCodes) }
+            recentGroups.forEach { item ->
+                val code = groupCodeLongOfChatId(item.id) ?: return@forEach
+                if (cachedGroupMaskName(code) == "ASSISTANT") addCandidate(code, item.name, "recent")
+            }
+
+            // b) QQ 本地 TroopInfo 表：先按已确认 ASSISTANT 的群在表里的 troopmask 取值认出 ASSISTANT 数值
+            val localRows = runCatching { localTroopRows() }.getOrDefault(emptyList())
+            if (localRows.isNotEmpty()) {
+                val rowsByCode = localRows.associateBy { it.code }
+                val confirmedAssistantCodes = primaryCodes +
+                    known.keys +
+                    recentCodes.filter { cachedGroupMaskName(it) == "ASSISTANT" }
+                val assistantMaskValue = confirmedAssistantCodes
+                    .mapNotNull { rowsByCode[it]?.mask?.takeIf { m -> m.isNotBlank() } }
+                    .groupingBy { it }.eachCount()
+                    .entries.maxByOrNull { it.value }?.key
+                if (assistantMaskValue != null) {
+                    localRows.forEach { row ->
+                        if (row.mask == assistantMaskValue) addCandidate(row.code, row.name, "localTroop")
+                    }
+                } else {
+                    Log.i(TAG, "groupAssistant: localTroop mask value unknown, rows=${localRows.size}")
+                }
+            }
+
+            // c) 模块本地持久化（上次见过的群助手群）
+            known.forEach { (code, name) -> addCandidate(code, name, "known") }
+
+            // 候选群再用内核 mask 确认：明确不是 ASSISTANT（例如被用户移出群助手）的不要。
+            val unknownCodes = candidates.keys.filter { cachedGroupMaskName(it) == null }
+            if (unknownCodes.isNotEmpty()) runCatching { groupMuteMasksFor(unknownCodes) }
+            val extras = ArrayList<ChatItem>()
+            val keptNames = LinkedHashMap<Long, String>()
+            primaryNames.forEach { (code, name) -> keptNames[code] = name }
+            candidates.forEach { (code, name) ->
+                val maskName = cachedGroupMaskName(code)
+                if (maskName != null && maskName != "ASSISTANT") {
+                    Log.i(TAG, "groupAssistant: drop group=$code mask=$maskName (not ASSISTANT)")
+                    return@forEach
+                }
+                val item = buildAssistantGroupItem(code, name) ?: return@forEach
+                extras.add(item)
+                keptNames[code] = item.name
+            }
+            var groups: List<ChatItem> = primary + extras
+            val seenIds = HashSet<String>(groups.size)
+            groups = groups.filter { seenIds.add(it.id) }
+            source = "kernelListType2+fallback(primary=${primary.size},extra=${extras.size})"
             // 群助手页里的群始终按免打扰展示（mask=ASSISTANT 本身 muted，这里兜底强制，防缓存缺失）。
             groups = groups.map { if (it.isMuted) it else it.copy(isMuted = true) }
+            // 记住本次确认的群助手群，供下次（内核/TroopInfo 都查不到时）兜底。
+            runCatching { saveKnownAssistantGroups(keptNames) }
             Log.i(TAG, "assistant: force muted groups=${groups.size} source=$source")
             val unread = groups.sumOf { it.unreadCount }
             val recentEntry = isTroopAssistantRecentEntry() || groups.isNotEmpty()
@@ -4886,6 +5231,117 @@ internal object QqBridge {
         }
     }
 
+    // 频道（chatType=16）的免打扰：QQ 内核没有给频道提供与群/单聊同款的 setMsgNotify /
+    // GroupMsgMask 接口，setChatMuted 走 buddy 分支必然失败、resolveNotifyMute 也读不到
+    // 频道自身免打扰状态。这里在宿主本地偏好里保存按频道号记录的模块级覆盖值，供
+    // 会话列表、聊天设置与通知判定共用。
+    private const val GUILD_MUTE_PREF_PREFIX = "guild_muted_"
+
+    private fun guildMutePrefs(): android.content.SharedPreferences? {
+        val ctx = appContext() ?: hostContext() ?: return null
+        return ctx.getSharedPreferences(HostPaths.HOST_PREFS, Context.MODE_PRIVATE)
+    }
+
+    private fun guildMutedLocal(guildId: String): Boolean? {
+        if (guildId.isBlank()) return null
+        val prefs = guildMutePrefs() ?: return null
+        val key = GUILD_MUTE_PREF_PREFIX + guildId
+        if (!prefs.contains(key)) return null
+        return prefs.getBoolean(key, false)
+    }
+
+    private fun setGuildMutedLocal(guildId: String, muted: Boolean): Boolean {
+        if (guildId.isBlank()) return false
+        val prefs = guildMutePrefs() ?: return false
+        return runCatching {
+            prefs.edit().putBoolean(GUILD_MUTE_PREF_PREFIX + guildId, muted).apply()
+            true
+        }.getOrDefault(false)
+    }
+
+    // ---- 频道身份目录（用于通知链路识别 chatType 不可靠的频道推送）----
+    // 频道（guild）消息的 MsgRecord/离线推送有时拿不到 chatType=16；用「我加入的频道」目录
+    // （IGPSService.getGuildList）按 guildId / 频道名兜底识别，识别出来的频道通知一律不接管
+    //（模块无法读取官方频道免打扰状态，沿用「宁漏勿扰」策略并压掉原生兜底重发）。
+    private val guildDirectoryLock = Any()
+    @Volatile private var guildDirectoryAt = 0L
+    @Volatile private var guildDirectory: Map<String, String> = emptyMap()
+
+    private fun loadGuildDirectory(): Map<String, String> {
+        val now = perfUptime()
+        val ttl = if (guildDirectory.isEmpty()) 15_000L else 5 * 60_000L
+        if (guildDirectoryAt != 0L && now - guildDirectoryAt < ttl) return guildDirectory
+        synchronized(guildDirectoryLock) {
+            val now2 = perfUptime()
+            val ttl2 = if (guildDirectory.isEmpty()) 15_000L else 5 * 60_000L
+            if (guildDirectoryAt != 0L && now2 - guildDirectoryAt < ttl2) return guildDirectory
+            guildDirectoryAt = now2
+            val loaded = runCatching {
+                val cl = hostClassLoader() ?: return@runCatching emptyMap<String, String>()
+                val cls = Class.forName("com.tencent.mobileqq.guild.util.bf", false, cl)
+                val gps = cls.getMethod("f").invoke(null) ?: return@runCatching emptyMap<String, String>()
+                val method = gps.javaClass.methods.firstOrNull {
+                    it.name == "getGuildList" && it.parameterCount == 0
+                } ?: return@runCatching emptyMap<String, String>()
+                @Suppress("UNCHECKED_CAST")
+                val raw = method.invoke(gps) as? List<Any?> ?: return@runCatching emptyMap<String, String>()
+                raw.mapNotNull { info ->
+                    info ?: return@mapNotNull null
+                    val id = (invokeGetter(info, "getGuildID") ?: invokeGetter(info, "getGuildId"))
+                        ?.toString()?.takeIf { it.isNotBlank() && it != "0" }
+                        ?: return@mapNotNull null
+                    val name = (invokeGetter(info, "getGuildName") as? String).orEmpty()
+                    id to name
+                }.toMap()
+            }.getOrDefault(emptyMap())
+            if (loaded.isNotEmpty()) {
+                guildDirectory = loaded
+                Log.i(TAG, "notify: guild directory loaded size=${loaded.size}")
+            }
+            return loaded
+        }
+    }
+
+    /** 该 peer（guildId / 频道号）是否属于已加入的频道。允许阻塞（通知 IO 线程调用）。 */
+    private fun isKnownGuildPeer(peer: String): Boolean {
+        if (peer.isBlank()) return false
+        return loadGuildDirectory().containsKey(peer)
+    }
+
+    /** MsgRecord/chatId 是否其实是频道会话（覆盖 chatType 字段缺失或异常的情况）。 */
+    private fun isGuildRecordOrChat(chatId: String, record: Any?): Boolean {
+        if (chatId.startsWith("tim_16_")) return true
+        val chatPeer = chatId.removePrefix("tim_").substringAfter('_', "")
+        if (isKnownGuildPeer(chatPeer)) return true
+        if (record != null) {
+            val uid = (invokeGetter(record, "getPeerUid") as? String).orEmpty()
+            if (isKnownGuildPeer(uid)) return true
+            val uin = (invokeGetter(record, "getPeerUin") as? Number)?.toLong() ?: 0L
+            if (uin > 0L && isKnownGuildPeer(uin.toString())) return true
+        }
+        return false
+    }
+
+    /**
+     * 通知标题是否对应某个已加入频道（用于 NativeNotifyHook 压掉原生频道通知）。
+     * 只读内存缓存，不阻塞；调用方在需要时先用 [loadGuildDirectory] 预热。
+     */
+    internal fun isGuildNotificationTitle(title: String): Boolean {
+        val t = title.trim()
+        if (t.isBlank()) return false
+        val dir = guildDirectory
+        if (dir.isNotEmpty() && dir.values.any { it.isNotBlank() && it == t }) return true
+        return chatMeta.values.any { it.chatType == 16 && it.name == t }
+    }
+
+    /** chatId 是否指向频道会话（tim_16_* 或 peer 命中已加入频道目录）。 */
+    internal fun isGuildChatId(chatId: String?): Boolean {
+        if (chatId.isNullOrBlank()) return false
+        if (chatId.startsWith("tim_16_")) return true
+        val peer = chatId.removePrefix("tim_").substringAfter('_', "")
+        return peer.isNotBlank() && loadGuildDirectory().containsKey(peer)
+    }
+
     private fun mapRecentContact(
         info: Any,
         groupMuteMasks: Map<Long, Boolean> = emptyMap(),
@@ -4917,18 +5373,27 @@ internal object QqBridge {
         // 「我的关联QQ账号」伪会话：宿主这几个版本不给 peerName，只能按 uid 认。
         val isAssociatedAccount = chatType == 131 &&
             (peerUid == associatedAccountUid.toString() || peerUin == associatedAccountUid)
+        // 「服务号」聚合目录（chatType=60）：本身没有聊天消息，点进去应该展示服务号与通知聚合页。
+        val isServiceFolder = isServiceFolderChat(chatType)
+        // 「QQ提醒」（chatType=132 / peerUin=9973）：QQ 用 upsertRecentContactManually 注入的
+        // 通知式伪会话，没有真实聊天消息，归并进服务号聚合页，不单独留在消息列表里。
+        val isQqReminder = isQqReminderChat(chatType, peerUid, peerUin)
         val title = when {
             isTroopAssistant -> "群助手"
             isAssociatedAccount -> "我的关联QQ账号"
             isGuild -> guildNameOf(peerUid) ?: "频道"
             dataLineKind != 0 -> dataLineTitle(dataLineKind)
+            isServiceFolder -> "服务号"
+            isQqReminder -> remark?.takeIf { it.isNotBlank() }
+                ?: peerName?.takeIf { it.isNotBlank() }
+                ?: "QQ提醒"
             isGroup -> peerName?.takeIf { it.isNotBlank() }
                 ?: memberName?.takeIf { it.isNotBlank() }
                 ?: "群聊($peerUin)"
             else -> remark?.takeIf { it.isNotBlank() }
                 ?: peerName?.takeIf { it.isNotBlank() }
                 ?: memberName?.takeIf { it.isNotBlank() }
-                ?: if (peerUin > 0L) "QQ用户($peerUin)" else "会话"
+                ?: if (chatType == 60) "服务号" else if (peerUin > 0L) "QQ用户($peerUin)" else "会话"
         }
 
         val abstract = invokeGetter(info, "getAbstractContent") as? List<*>
@@ -4942,14 +5407,29 @@ internal object QqBridge {
             isTroopAssistant -> "tim_troop_assistant"
             else -> "tim_${chatType}_${if (peerUid.isNotBlank()) peerUid else peerUin.toString()}"
         }
-        if (lastContent.isNullOrBlank() && !isTroopAssistant) {
+        // 「服务号」目录与「QQ提醒」没有真实聊天消息，不需要走内核取摘要（服务号目录摘要由提醒记录合并）。
+        if (lastContent.isNullOrBlank() && !isTroopAssistant && !isServiceFolder && !isQqReminder) {
             scheduleEmptyAbstractPreviewFetch(previewChatId, isGroup)
         }
         val fallbackPreview = if (lastContent.isNullOrBlank()) emptyAbstractPreviewCache[previewChatId].orEmpty() else ""
+        // QQ 提醒没有聊天消息，摘要直接取宿主提醒记录的最新一条（避免首屏出现「暂无新提醒」）。
+        val reminderPreview = if (isQqReminder && lastContent.isNullOrBlank()) {
+            runCatching { loadReminders().maxByOrNull { it.timeMs }?.msg }.getOrNull().orEmpty()
+        } else {
+            ""
+        }
         val lastMessage = buildString {
             append(summaryPrefix)
-            append(lastContent ?: fallbackPreview)
-        }.ifBlank { when { isTroopAssistant -> "点击查看收进群助手的群消息"; isGuild -> ""; else -> "[无消息]" } }
+            append(lastContent ?: fallbackPreview.ifBlank { reminderPreview })
+        }.ifBlank {
+            when {
+                isTroopAssistant -> "点击查看收进群助手的群消息"
+                isGuild -> ""
+                isQqReminder -> "暂无新提醒"
+                isServiceFolder -> "服务号与通知"
+                else -> "[无消息]"
+            }
+        }
 
         val draftFlag = (invokeGetter(info, "getDraftFlag") as? Number)?.toInt() ?: 0
         val draftList = invokeGetter(info, "getDraft") as? List<*>
@@ -4999,6 +5479,10 @@ internal object QqBridge {
                 }
                 fromTroopInfo ?: false
             }
+        } else if (isGuild) {
+            // 频道：优先模块本地免打扰覆盖；否则回退内核 isMsgDisturb。
+            guildMutedLocal(peerUid)
+                ?: (invokeGetter(info, "getIsMsgDisturb") as? Boolean ?: false)
         } else {
             invokeGetter(info, "getIsMsgDisturb") as? Boolean ?: false
         }
@@ -5016,7 +5500,9 @@ internal object QqBridge {
         val meta = if (isTroopAssistant) {
             ChatMeta(7, troopAssistantUin.toString(), troopAssistantUin, "群助手", false)
         } else {
-            ChatMeta(chatType, peerUid, peerUin, title, isGroup)
+            // QQ 提醒的 peerUid 可能为空、只用 peerUin=9973；补成 "9973" 便于后续按 chatId 取 Contact。
+            val metaPeerUid = if (peerUid.isNotBlank()) peerUid else if (isQqReminder) "9973" else ""
+            ChatMeta(chatType, metaPeerUid, peerUin, title, isGroup)
         }
         cacheContact(chatId, meta)
         // 群头像：缓存命中直接填；未命中则后台下载（loadRecentChats 不阻塞），完成后 refreshChatsSoon 回填。
@@ -5052,8 +5538,17 @@ internal object QqBridge {
             avatarSeed = seed,
             memberCount = 0,
             isOnline = online,
-            // 机器人会话（私聊 bot）：首页列表与聊天顶栏名称旁显示机器人图标
-            isRobot = !isGroup && !isTroopAssistant && dataLineKind == 0 && isRobotUin(peerUin),
+            // 机器人会话（私聊 bot）：首页列表与聊天顶栏名称旁显示机器人图标。
+            // 新版本机器人的 peerUin 常为 0、只有 peerUid，所以两个都喂给 isRobotUin。
+            isRobot = !isGroup && !isTroopAssistant && dataLineKind == 0 && !isGuild &&
+                isRobotChat(peerUid, peerUin),
+            // 服务号会话：联系人「其他」页按服务号分组展示；不含服务号聚合目录与通知伪会话。
+            isServiceAccount = !isGroup && !isTroopAssistant && !isGuild && !isServiceFolder && !isQqReminder &&
+                isServiceAccountChat(chatType, peerUid, peerUin),
+            // 「服务号」聚合目录（chatType=60）：点击进入服务号/通知聚合页。
+            isServiceFolder = isServiceFolder && !isGroup,
+            // 通知类伪会话（QQ提醒 chatType=132）：归并进服务号聚合页，不在消息列表单独占一行。
+            isNotification = isQqReminder && !isGroup,
             draft = draft,
             avatarPath = avatarPath,
             // 这两个是宿主内部的伪会话，没有头像文件，用内置图标顶替首字。
@@ -11247,6 +11742,7 @@ internal object QqBridge {
             )
             val profile = UserProfile(
                 name = displayName,
+                remark = remark.orEmpty(),
                 timId = if (targetUin != 0L) targetUin.toString() else targetUid,
                 signature = signature,
                 avatarSeed = avatarSeed,
@@ -20328,6 +20824,99 @@ internal object QqBridge {
         }.getOrDefault(false)
     }
 
+    /**
+     * 打开宿主原生聊天页 `ChatActivity`（AIO），保留原生消息渲染与卡片交互。
+     *
+     * 服务号 / QQ提醒（chatType=132, peerUid=9973）的消息在宿主里是卡片（生日祝福、活动卡片等），
+     * 卡片点击有原生跳转/交互效果。模块自绘聊天页取不到这些卡片，会显示空白或只剩纯文本摘要；
+     * 走宿主 `IAIOApi.startChatAndRecordTask(Context, peerId, chatType, title, Bundle, from)`
+     * 与原生点会话完全同一条 QRoute 链路（`/base/activity/ChatActivity`），卡片与点击效果都在。
+     */
+    fun openNativeChat(chatType: Int, peerId: String, title: String, from: Int = 0): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity: android.content.Context = lastResumedActivity.get() ?: context
+        val cl = hostClassLoader() ?: return false
+        val target = peerId.ifBlank { "0" }
+        return runCatching {
+            // 优先 QRoute.api(IAIOApi)；拿不到接口代理时回退到实现类 AIOApiImpl 直接反射调用。
+            val api: Any = qrouteApiClass("com.tencent.mobileqq.activity.aio.api.IAIOApi")?.first
+                ?: Class.forName("com.tencent.mobileqq.activity.aio.api.impl.AIOApiImpl", false, cl)
+                    .getConstructor().newInstance()
+            val method = api.javaClass.methods.firstOrNull {
+                it.name == "startChatAndRecordTask" && it.parameterCount == 6 &&
+                    it.parameterTypes[0] == android.content.Context::class.java
+            } ?: api.javaClass.methods.firstOrNull {
+                it.name == "startChatAndRecordTask" && it.parameterCount == 6
+            }
+            if (method == null) {
+                Log.w(TAG, "openNativeChat: startChatAndRecordTask missing on ${api.javaClass.name}")
+                return false
+            }
+            method.isAccessible = true
+            method.invoke(api, activity, target, chatType, title, android.os.Bundle(), from)
+            Log.i(TAG, "openNativeChat: type=$chatType peer=$target title=$title from=$from")
+            DiagLog.record(null, "openNativeChat: type=$chatType peer=$target title=$title")
+            true
+        }.getOrElse { e ->
+            val msg = "openNativeChat failed type=$chatType peer=$target: ${e.javaClass.simpleName} ${e.message}"
+            Log.w(TAG, msg)
+            DiagLog.record(null, msg)
+            false
+        }
+    }
+
+    /**
+     * 打开宿主原生聊天页（按模块会话 id `tim_<chatType>_<peer>` 解析）。
+     * 供聊天详情重定向、服务号聚合页等入口复用。
+     */
+    fun openNativeChatById(chatId: String, title: String): Boolean {
+        if (!chatId.startsWith("tim_")) return false
+        val rest = chatId.removePrefix("tim_")
+        val type = rest.substringBefore('_').toIntOrNull() ?: return false
+        val peer = rest.substringAfter('_', "")
+        return openNativeChat(type, peer, title)
+    }
+
+    /**
+     * 打开宿主原生「QQ提醒」页面（好友生日祝福等提醒列表）。
+     *
+     * 原生最近会话点击逻辑（`com.tencent.mobileqq.activity.recent.RecentUtil`）对
+     * `uin == "9973"`（AppConstants.ACTIVATE_FRIENDS_UIN）不是进 ChatActivity，而是：
+     * `Intent(activity, ActivateFriendActivity).putExtra("af_key_from", 3)`。
+     * chatType=132 在 AIO 消息表里没有记录，走聊天页只会是空白页，所以这里照原生跳转。
+     */
+    fun openNativeQQReminder(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val clazz = Class.forName(
+                "com.tencent.mobileqq.activity.activateFriend.ActivateFriendActivity",
+                false,
+                cl,
+            )
+            val intent = android.content.Intent().apply {
+                setClassName(context.packageName, clazz.name)
+                putExtra("af_key_from", 3)
+                if (activity == null) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (activity != null) activity.startActivity(intent) else context.startActivity(intent)
+            Log.i(TAG, "openQQReminder: launched " + clazz.name +
+                " via=" + (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            DiagLog.record(null, "openQQReminder: launched")
+            true
+        }.getOrElse { e ->
+            val msg = "openQQReminder failed: ${e.javaClass.simpleName} ${e.message}"
+            Log.w(TAG, msg)
+            DiagLog.record(null, msg)
+            false
+        }
+    }
+
     fun openNativeWallet(): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
@@ -27270,11 +27859,29 @@ internal object QqBridge {
      * 机器人识别：QRoute `com.tencent.qqnt.robot.api.IRobotServiceApi.isRobotUin(uin)`。
      * per-uin 缓存（反射一次）；失败按非机器人处理。
      */
-    private val robotUinCache = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+    private val robotUinCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
     fun isRobotUin(uin: Long): Boolean {
         if (uin <= 0L) return false
-        robotUinCache[uin]?.let { return it }
+        return isRobotToken(uin.toString())
+    }
+
+    /**
+     * 会话是不是机器人：新版 QQ 的机器人经常 peerUin=0、只有 peerUid（u_xxx），
+     * 所以数字 uin 与字符串 peerUid 都要问一次 IRobotServiceApi.isRobotUin。
+     */
+    private fun isRobotChat(peerUid: String, peerUin: Long): Boolean {
+        // 普通会话有数字 uin，按 uin 判定（与原生一致）；新版机器人会话常 peerUin=0，
+        // 只能用字符串 peerUid（u_xxx）问一次。每个会话最多反射一次，避免拖慢最近会话加载。
+        if (peerUin > 0L) return isRobotToken(peerUin.toString())
+        return peerUid.isNotBlank() && isRobotToken(peerUid)
+    }
+
+    private val robotProbeErrorLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun isRobotToken(token: String): Boolean {
+        if (token.isBlank()) return false
+        robotUinCache[token]?.let { return it }
         val resolved = runCatching {
             val cl = hostClassLoader() ?: return@runCatching null
             val qroute = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
@@ -27284,12 +27891,201 @@ internal object QqBridge {
             val api = qroute.getMethod("api", Class::class.java).invoke(null, apiClass)
                 ?: return@runCatching null
             api.javaClass.getMethod("isRobotUin", String::class.java)
-                .invoke(api, uin.toString()) as? Boolean
-        }.getOrNull()
+                .invoke(api, token) as? Boolean
+        }.getOrElse { t ->
+            if (robotProbeErrorLogged.compareAndSet(false, true)) {
+                val msg = "robot probe failed: ${t.javaClass.simpleName}: ${t.message}"
+                Log.w(TAG, msg)
+                DiagLog.record(null, msg)
+            }
+            null
+        }
         // 反射失败（服务未就绪）不缓存 false，下次重试；只有明确返回结果才缓存。
-        if (resolved != null) robotUinCache[uin] = resolved
+        if (resolved != null) robotUinCache[token] = resolved
         return resolved == true
     }
+
+    /** 「服务号」聚合目录（chatType=60）的会话 id：本身没有消息，点击进入服务号/通知聚合页。 */
+    const val SERVICE_FOLDER_CHAT_ID = "tim_60_0"
+
+    /** 「QQ提醒」伪会话 id（chatType=132、peerUin=9973）：旧版插件/入口可能仍按这个 id 跳转。 */
+    const val QQ_REMINDER_CHAT_ID = "tim_132_9973"
+
+    /** 是否「服务号」聚合目录会话（chatType=60）。 */
+    fun isServiceFolderChat(chatType: Int): Boolean = chatType == 60
+
+    /**
+     * 是否「QQ提醒」通知伪会话：QQ 的 QQNotifyNTUtil 用 RecentContactData(chatType=132, peerUin=9973)
+     * 调用 upsertRecentContactManually 注入（`ACTIVATE_FRIENDS_UIN = "9973"`）。
+     * 它没有真实聊天消息，必须归并进服务号聚合页，否则点进聊天页什么也渲染不出来。
+     */
+    fun isQqReminderChat(chatType: Int, peerUid: String, peerUin: Long): Boolean =
+        chatType == 132 || peerUin == 9973L || peerUid == "9973"
+
+    /**
+     * 服务号 / 公众号会话识别。
+     * QQ 旧版 UinType 里 SERVICE_ACCOUNT=1008、PUBLIC_ACCOUNT=1030；NT 的 RecentContactInfo
+     * 继续沿用这套 chatType；30/103/118/201 是 QQ 9.3.90 `chats.biz.publicaccount.a.a(I)Z`
+     * 判定的服务号类型（201 此前漏判，导致该类型会话没被归进服务号）。
+     */
+    fun isServiceAccountChat(chatType: Int, peerUid: String, peerUin: Long): Boolean {
+        if (chatType == 1008 || chatType == 1030 || chatType == 30 || chatType == 103 ||
+            chatType == 118 || chatType == 201 || chatType == 60
+        ) {
+            return true
+        }
+        if (chatType == 1 || chatType == 2 || chatType == 7 || chatType == 8 || chatType == 16 ||
+            chatType == 131 || chatType == 132
+        ) {
+            return false
+        }
+        // 未识别的 chatType：QQ 新版本可能新增服务号类型；先记日志便于按真机数据补规则。
+        val key = "type=$chatType uid=${peerUid.take(24)} uin=$peerUin"
+        if (unrecognizedChatTypes.add(key)) {
+            Log.i(TAG, "others: unrecognized chatType $key")
+        }
+        return false
+    }
+
+    // ---------------------------------------------------------------------
+    // QQ 提醒（好友生日等通知）：读取宿主 IQQReminderRecordFacadeApi
+    // ---------------------------------------------------------------------
+
+    @Volatile
+    private var reminderCache: Pair<Long, List<ReminderItem>>? = null
+
+    @Volatile
+    private var lastReminderDiag: String = ""
+
+    @Volatile
+    private var lastReminderDiagAt: Long = 0L
+
+    private fun diagReminder(message: String) {
+        val now = perfUptime()
+        // 最近会话刷新会定时触发 loadReminders；同一条日志 60 秒内只写一次，避免刷满诊断日志。
+        if (message == lastReminderDiag && now - lastReminderDiagAt < 60_000L) return
+        lastReminderDiag = message
+        lastReminderDiagAt = now
+        Log.i(TAG, message)
+        DiagLog.record(null, message)
+    }
+
+    /**
+     * 读取 QQ 提醒记录（好友生日等），阻塞，需在 IO 线程调用。
+     * 走宿主 `com.tencent.mobileqq.reminder.db.d.a(AppRuntime)` 同款路径：
+     * `AppRuntime.getRuntimeService(IQQReminderRecordFacadeApi)` → `getMsgList("9973", uinType)`。
+     * QQ 不同分支传的 uinType 不一致（9002 / 0），这里依次尝试，返回非空即用。
+     * 结果缓存 2 秒，避免最近会话刷新/聚合页/提醒页重复反射。
+     */
+    fun loadReminders(force: Boolean = false): List<ReminderItem> {
+        if (!isHost) return emptyList()
+        val now = perfUptime()
+        reminderCache?.let { (at, items) ->
+            if (!force && now - at < 2_000L) return items
+        }
+        val items = runCatching { loadRemindersInternal() }.getOrElse { t ->
+            diagReminder("reminder: load failed ${t.javaClass.simpleName}: ${t.message}")
+            emptyList()
+        }
+        reminderCache = now to items
+        return items
+    }
+
+    private fun resolveReminderFacade(): Any? {
+        val runtime = currentHostRuntime() ?: return null
+        val cl = diagRuntimeClassLoader() ?: hostClassLoader() ?: return null
+        val apiClass = runCatching {
+            Class.forName("com.tencent.mobileqq.reminder.api.IQQReminderRecordFacadeApi", false, cl)
+        }.getOrNull() ?: return null
+        return HostRuntimeProbe.invoke(runtime, "getRuntimeService", apiClass, "")
+            ?: HostRuntimeProbe.invoke(runtime, "getRuntimeService", apiClass, "all")
+            ?: HostRuntimeProbe.invoke(runtime, "getRuntimeService", apiClass, "MSF")
+            ?: HostRuntimeProbe.invoke(runtime, "getRuntimeService", apiClass, "peak")
+    }
+
+    private fun loadRemindersInternal(): List<ReminderItem> {
+        val api = resolveReminderFacade()
+        if (api == null) {
+            val runtime = currentHostRuntime()
+            diagReminder("reminder: facade=null runtime=${runtime?.javaClass?.name ?: "null"} probe=${lastHostRuntimeFailure.take(160)}")
+            return emptyList()
+        }
+        val getMsgList = api.javaClass.methods.firstOrNull {
+            it.name == "getMsgList" && it.parameterCount == 2
+        } ?: run {
+            diagReminder("reminder: getMsgList missing on ${api.javaClass.name}")
+            return emptyList()
+        }
+        var rawList: List<*>? = null
+        var usedUinType: Int? = null
+        for (uinType in intArrayOf(9002, 0, 132)) {
+            val result = runCatching {
+                getMsgList.isAccessible = true
+                getMsgList.invoke(api, "9973", Integer.valueOf(uinType)) as? List<*>
+            }.getOrNull()
+            if (!result.isNullOrEmpty()) {
+                rawList = result
+                usedUinType = uinType
+                break
+            }
+        }
+        // 提醒记录对象的实现类可能是混淆后的非 public 类，直接 getMethod 会拿不到/调用失败，
+        // 这里统一遍历 public 方法并强制 accessible。
+        fun readGetter(target: Any, name: String): Any? = runCatching {
+            val method = target.javaClass.methods.firstOrNull {
+                it.name == name && it.parameterCount == 0
+            } ?: return@runCatching null
+            method.isAccessible = true
+            method.invoke(target)
+        }.getOrNull()
+        val mapped = rawList.orEmpty().mapNotNull { item ->
+            item ?: return@mapNotNull null
+            val msg = (readGetter(item, "getMsg") as? String)?.trim().orEmpty()
+            if (msg.isBlank()) return@mapNotNull null
+            val rawTime = (readGetter(item, "getTime") as? Number)?.toLong() ?: 0L
+            // QQ 提醒记录的时间可能是秒（旧引擎）也可能是毫秒，按数量级换算。
+            val timeMs = if (rawTime in 1L..9_999_999_999L) rawTime * 1000L else rawTime
+            val uniseq = (readGetter(item, "getUniseq") as? Number)?.toLong() ?: 0L
+            // 已读状态只有 db.b 接口才有 getIsread；拿不到时按已读处理，避免误报未读角标。
+            val read = (readGetter(item, "getIsread") as? Boolean)
+                ?: (readGetter(item, "isRead") as? Boolean)
+                ?: true
+            ReminderItem(msg = msg, timeMs = timeMs, uniseq = uniseq, read = read)
+        }.sortedByDescending { it.timeMs }
+        diagReminder("reminder: uinType=$usedUinType size=${mapped.size} first=${mapped.firstOrNull()?.msg?.take(60).orEmpty()}")
+        return mapped
+    }
+
+    /**
+     * 把 QQ 提醒标为已读（进入提醒列表页时调用）：
+     * 1) IQQReminderRecordFacadeApi.setReaded("9973", 9002)；
+     * 2) 顺手清掉宿主最近会话里 QQ提醒 伪会话的未读（setChatUnread(..., false)）。
+     */
+    fun markRemindersRead() {
+        if (!isHost) return
+        runCatching {
+            val api = resolveReminderFacade() ?: return@runCatching
+            val setReaded = api.javaClass.methods.firstOrNull {
+                it.name == "setReaded" && it.parameterCount == 2
+            } ?: return@runCatching
+            setReaded.isAccessible = true
+            setReaded.invoke(api, "9973", Integer.valueOf(9002))
+            reminderCache = null
+            diagReminder("reminder: setReaded ok")
+        }.onFailure {
+            diagReminder("reminder: setReaded failed ${it.javaClass.simpleName}: ${it.message}")
+        }
+        runCatching {
+            if (setChatUnread(QQ_REMINDER_CHAT_ID, false)) {
+                diagReminder("reminder: clear unread ok")
+            }
+        }.onFailure {
+            diagReminder("reminder: clear unread failed ${it.javaClass.simpleName}: ${it.message}")
+        }
+    }
+
+    private val unrecognizedChatTypes: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
 
 
     // ---------------------------------------------------------------------
@@ -27586,6 +28382,13 @@ internal object QqBridge {
 
     /** 回到前台（ModernQQ 刷新总是立即执行，这里只做占位以对齐上游调用点）。 */
     fun onAppForeground() {
+        if (!isHost) return
+        runCatching { invalidateKernelIfHostRestarted() }
+        // 回到前台时如果会话列表还从未成功加载过（空首页），再补一次刷新；
+        // 已成功加载过（哪怕账号确实没有会话，peek() 为空列表而非 null）则不动。
+        if (io.github.haperwu.modernqq.data.repository.LiveChats.peek() == null) {
+            scheduleLiveChatsRefresh()
+        }
     }
 
     internal fun cleanupNativeChatNotifications() {
@@ -28018,6 +28821,25 @@ internal object QqBridge {
             ?.toString()
             ?.takeIf { it.isNotBlank() }
             ?: return
+        // 频道原生通知：不接管也不让 hold 兜底重发，直接标记为已处理（丢弃）。
+        if (isGuildNotificationTitle(title)) {
+            lastModuleHandleAt = android.os.SystemClock.uptimeMillis()
+            Log.i(TAG, "notify: drop guild native title=${title.take(24)}")
+            return
+        }
+        // 标题暂未命中频道目录（目录未加载/频道推送先于最近会话加载）：后台加载后再判定，
+        // hold 兜底要 4 秒后才执行，来得及在此之前写入 lastModuleHandleAt。
+        notifyExecutor.execute {
+            runCatching {
+                val dir = loadGuildDirectory()
+                if (dir.values.any { it.isNotBlank() && it == title } ||
+                    chatMeta.values.any { it.chatType == 16 && it.name == title }
+                ) {
+                    lastModuleHandleAt = android.os.SystemClock.uptimeMillis()
+                    Log.i(TAG, "notify: drop guild native title=${title.take(24)} (resolved)")
+                }
+            }
+        }
         val icon = notification.getLargeIcon() ?: return
         val context = notifyContext() ?: return
         val bitmap = runCatching {
@@ -28369,6 +29191,41 @@ internal object QqBridge {
             return true
         }
         val meta = chatMeta[chatId] ?: runCatching { ensureChatContext(chatId) }.getOrNull()
+        // 频道（chatType=16）：走本地免打扰覆盖值；没有覆盖时回退会话缓存里的 isMuted。
+        if (meta?.chatType == 16 && meta.peerUid.isNotBlank()) {
+            val local = guildMutedLocal(meta.peerUid)
+            if (local != null) {
+                notifyMuteCache[chatId] = CachedNotifyMute(local, now)
+                Log.i(
+                    TAG,
+                    "notify: mute resolved chat=$chatId guild=${meta.peerUid} " +
+                        "muted=$local source=guild-local",
+                )
+                return local
+            }
+            val cached = recentChatsCache?.firstOrNull { it.id == chatId }?.isMuted
+            val fresh = runCatching {
+                findRecentContactInfo(chatId)?.let { invokeGetter(it, "getIsMsgDisturb") as? Boolean }
+            }.getOrNull()
+            val muted: Boolean? = when {
+                cached == true || fresh == true -> true
+                cached != null || fresh != null -> false
+                else -> null
+            }
+            if (muted == null) {
+                // 官方 QQ 的频道免打扰由频道 SDK 管理，频道会话没进最近会话缓存时内核读不到；
+                // 之前默认 false 会让已免打扰频道随机漏出通知。按「未知即跳过」处理（宁漏勿扰）。
+                Log.i(TAG, "notify: skip chat=$chatId guild=${meta.peerUid} (guild mute unknown)")
+                return null
+            }
+            notifyMuteCache[chatId] = CachedNotifyMute(muted, now)
+            Log.i(
+                TAG,
+                "notify: mute resolved chat=$chatId guild=${meta.peerUid} muted=$muted " +
+                    "source=guild-recent(cached=$cached fresh=$fresh)",
+            )
+            return muted
+        }
         val groupCode = meta?.groupCode?.takeIf { it != 0L } ?: groupCodeFor(chatId) ?: 0L
         val isGroup = meta?.isGroup == true || groupCode != 0L
         // 1) 通知结果缓存：true 直接返回；群聊的 false 缓存必须先用权威群 mask 复核，防历史污染。
@@ -29294,6 +30151,26 @@ internal object QqBridge {
         // 前台且正在看该会话：不提醒。
         if (AppUiState.isForeground && AppUiState.currentChatId == chatId) {
             Log.i(TAG, "notify: skip chat=$chatId (foreground in this chat)")
+            return
+        }
+        // 频道（guild）不接管通知：官方频道的免打扰状态由频道 SDK 维护，内核最近会话
+        // 读不到；模块自行判定会把官方已免打扰的频道在随机时刻漏成通知。
+        // 识别方式不止 chatType==16（部分频道路径的 MsgRecord/离线推送里 chatType 不可靠）：
+        // 还按 chatId 前缀、已加入频道目录（guildId / 频道名）兜底。
+        // 命中后写入 lastModuleHandleAt，让 NativeNotifyHook 的 hold 直接把原生频道通知丢掉，
+        // 不走 4 秒后的原生兜底重发（否则用户会随机收到延迟的频道通知）。
+        val notifyMeta = chatMeta[chatId] ?: runCatching { ensureChatContext(chatId) }.getOrNull()
+        val recordChatType = (record?.let { invokeGetter(it, "getChatType") } as? Number)?.toInt() ?: 0
+        val isGuildPush = notifyMeta?.chatType == 16 ||
+            recordChatType == 16 ||
+            runCatching { isGuildRecordOrChat(chatId, record) }.getOrDefault(false)
+        if (isGuildPush) {
+            lastModuleHandleAt = android.os.SystemClock.uptimeMillis()
+            Log.i(
+                TAG,
+                "notify: skip guild chat=$chatId recordType=$recordChatType " +
+                    "metaType=${notifyMeta?.chatType ?: -1} (drop channel notification)",
+            )
             return
         }
         val preview = notifyPreview(record, chatId) ?: return

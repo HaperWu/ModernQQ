@@ -11,6 +11,7 @@ import io.github.haperwu.modernqq.ui.component.SearchStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,9 @@ internal fun dedupeChatsById(chats: List<ChatItem>): List<ChatItem> {
 /** 模拟刷新耗时，保证行为可预期（第一阶段没有真实数据源）。 */
 private const val REFRESH_DURATION_MILLIS = 600L
 
+/** 宿主启动早期内核未就绪 / 页面重建撞上刷新失败时的自动重试间隔（单位 ms）。 */
+private val RELOAD_RETRY_DELAYS_MS = longArrayOf(300L, 600L, 1_000L, 1_500L, 2_000L, 3_000L)
+
 /**
  * 消息页 ViewModel：第一阶段直接使用 [ChatRepository] 的示例数据，
  * 搜索过滤是同步的，因此不需要 debounce / 协程调度。
@@ -53,13 +57,23 @@ class ChatViewModel : ViewModel() {
         runCatching { channelEntryPrefs.getBoolean("home_channel_entry_pinned", false) }
             .getOrDefault(false)
 
-    /** 首页不再插入「频道」伪会话；同时清掉历史/推送数据里可能残留的入口。 */
+    /**
+     * 首页不再插入「频道」伪会话；同时清掉历史/推送数据里可能残留的入口。
+     * QQ提醒等通知伪会话（isNotification）已经归并进「服务号」聚合目录（tim_60_0），
+     * 不再作为没有消息的空会话单独占一行。
+     */
     private fun composeHomeChats(chats: List<ChatItem>): List<ChatItem> =
-        dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId }
+        dedupeChatsById(chats).filterNot { it.id == ChannelEntryChatId || it.isNotification }
 
     /** 宿主里先展示空列表并异步拉真实会话；独立 App 直接用示例数据。 */
     private var allChats: List<ChatItem> = composeHomeChats(
-        if (AppDataSources.hasLiveDataSource) emptyList() else LiveChats.current,
+        if (AppDataSources.hasLiveDataSource) {
+            // 页面重建（Activity recreate / 覆盖层重挂）时直接沿用已有的真实列表，
+            // 避免新 ViewModel 初始为空、等待刷新期间出现空白首页。
+            LiveChats.peek().orEmpty()
+        } else {
+            LiveChats.current
+        },
     )
 
     private val _uiState = MutableStateFlow(
@@ -119,12 +133,23 @@ class ChatViewModel : ViewModel() {
         if (showRefreshing) {
             runCatching { AppDataSources.messageSource?.requestMessageSync() }
         }
+        // 取消上一轮仍在退避等待的重试，避免多个循环并发叠加。
+        refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             if (showRefreshing) _uiState.update { it.copy(isRefreshing = true) }
-            val loaded = withContext(Dispatchers.IO) { LiveChats.refresh() }
-            if (loaded != null) {
-                allChats = composeHomeChats(loaded)
-                applyChats(loaded)
+            var attempt = 0
+            while (isActive) {
+                val loaded = withContext(Dispatchers.IO) { LiveChats.refresh() }
+                if (loaded != null) {
+                    allChats = composeHomeChats(loaded)
+                    applyChats(loaded)
+                    break
+                }
+                // 宿主启动早期 kernel 可能还没就绪，或重建时刚好撞上失败：
+                // 自动退避重试，避免首页停在空列表（下拉刷新时同样适用）。
+                if (attempt >= RELOAD_RETRY_DELAYS_MS.size) break
+                delay(RELOAD_RETRY_DELAYS_MS[attempt])
+                attempt += 1
             }
             if (showRefreshing) _uiState.update { it.copy(isRefreshing = false) }
         }

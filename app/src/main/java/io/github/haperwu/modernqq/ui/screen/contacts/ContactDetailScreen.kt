@@ -197,7 +197,7 @@ fun ContactDetailScreen(
         ContactDetail(
             contact = loaded.contact,
             timId = loaded.timId.ifBlank { loaded.contact.id },
-            remark = "",
+            remark = loaded.remark,
             phone = "",
             email = "",
             region = "",

@@ -53,6 +53,18 @@
     <string name="contacts_official">公众号</string>
     <string name="contacts_guild">频道</string>
     <string name="contacts_guild_open_failed">未能打开频道页面</string>
+    <string name="contacts_robots">其他</string>
+    <string name="robot_chats_title">其他</string>
+    <string name="robot_chats_empty">暂无服务号和机器人会话。和服务号或机器人聊过天后会出现在这里。</string>
+    <string name="others_service_accounts">服务号</string>
+    <string name="others_robots">机器人</string>
+    <string name="service_folder_title">服务号</string>
+    <string name="service_folder_notifications">通知</string>
+    <string name="service_folder_empty_accounts">暂无单独的服务号会话，QQ 提醒等其他通知已收进这里。</string>
+    <string name="reminder_title">QQ提醒</string>
+    <string name="reminder_empty">暂无提醒消息</string>
+    <string name="reminder_loading">正在加载提醒…</string>
+    <string name="reminder_no_new">暂无新提醒</string>
 
     <!-- ========== 频道页 ========== -->
     <string name="profile_channels">频道</string>

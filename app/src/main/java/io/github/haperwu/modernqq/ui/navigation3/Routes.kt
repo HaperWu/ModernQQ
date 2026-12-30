@@ -170,6 +170,21 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object GroupChats : Route
 
+    /** 「其他」：服务号 + 机器人会话，对应原生联系人里的「其他」分类。 */
+    @Parcelize
+    @Serializable
+    data object Others : Route
+
+    /** 「服务号」聚合页：服务号目录（tim_60_0）进入，展示 QQ提醒等通知入口 + 服务号会话。 */
+    @Parcelize
+    @Serializable
+    data object ServiceFolder : Route
+
+    /** QQ提醒列表页：展示宿主提醒记录（好友生日等），替换原来点进去空白的会话页。 */
+    @Parcelize
+    @Serializable
+    data object ReminderList : Route
+
     @Parcelize
     @Serializable
     data object Tags : Route
