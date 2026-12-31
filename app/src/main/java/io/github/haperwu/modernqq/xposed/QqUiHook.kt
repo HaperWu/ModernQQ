@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
@@ -58,7 +60,7 @@ internal object QqUiHook {
 
     /** 宿主是否已登录（拿不到运行时一律当未登录）。 */
     private fun isHostLoggedIn(): Boolean = runCatching {
-        val cl = ModernQQModule.hostClassLoader ?: return@runCatching false
+        val cl = HostState.hostClassLoader ?: return@runCatching false
         val mobileQQClass = Class.forName("mqq.app.MobileQQ", false, cl)
         val mobileQQ = mobileQQClass.getField("sMobileQQ").get(null) ?: return@runCatching false
         val runtime = mobileQQClass.getMethod("peekAppRuntime").invoke(mobileQQ)
@@ -72,7 +74,7 @@ internal object QqUiHook {
         !uid.isNullOrBlank() || !uin.isNullOrBlank()
     }.getOrDefault(false)
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         hookActivityResume(module)
         hookSearchPrefill(module)
         hookWindowFocus(module)
@@ -103,7 +105,7 @@ internal object QqUiHook {
     }
 
     /** 通知接管相关 hook（重复调用无副作用）。 */
-    fun installNotifyHooks(module: ModernQQModule, classLoader: ClassLoader) {
+    fun installNotifyHooks(module: HookHost, classLoader: ClassLoader) {
         MiPushHook.install(module, classLoader)
         StandbyNotifyHook.install(module, classLoader)
         NativeNotifyHook.install(module, classLoader)
@@ -120,7 +122,7 @@ internal object QqUiHook {
      * `mqq.app.AppActivity` / `SplashActivity` 声明的实现（宿主方法若调用 super，两条 hook
      * 都会命中，由 [onActivityEvent] 的 300ms 去重兜底）。
      */
-    private fun hookHostLifecycle(module: ModernQQModule, classLoader: ClassLoader, className: String) {
+    private fun hookHostLifecycle(module: HookHost, classLoader: ClassLoader, className: String) {
         val clazz = runCatching { Class.forName(className, false, classLoader) }.getOrNull() ?: return
         val resume = clazz.declaredMethods.firstOrNull { it.name == "onResume" && it.parameterCount == 0 }
         val focus = clazz.declaredMethods.firstOrNull {
@@ -194,7 +196,7 @@ internal object QqUiHook {
      * 强制改回 PORTRAIT，导致视频全屏横屏一闪又被拉回竖屏、手机横屏视频页不跟随。
      * 其它时间原样放行，保持 QQ 原生竖屏行为。
      */
-    private fun hookPadOrientationLock(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookPadOrientationLock(module: HookHost, classLoader: ClassLoader) {
         val clazz = runCatching {
             Class.forName("com.tencent.mobileqq.pad.c", false, classLoader)
         }.getOrNull()
@@ -227,7 +229,7 @@ internal object QqUiHook {
      *  hook `troopmanager.api.impl.a#onResult(int, String, CreateGroupProfileShareRsp)`，
      *  读到 templateName == "ark_contact" 时把 templateData 交给 QqBridge 缓存。
      */
-    private fun hookGroupCardShareArk(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookGroupCardShareArk(module: HookHost, classLoader: ClassLoader) {
         val clazz = runCatching {
             classLoader.loadClass("com.tencent.mobileqq.troop.troopmanager.api.impl.a")
         }.getOrNull()
@@ -260,7 +262,7 @@ internal object QqUiHook {
     }
 
     /** 拦截 QQ 群公告 SSO 响应（0x8f9_14 与 0x852_48），解析全部公告。 */
-    private fun hookAnnouncementResponse(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookAnnouncementResponse(module: HookHost, classLoader: ClassLoader) {
         val clazz = runCatching {
             Class.forName(
                 "com.tencent.mobileqq.troop.announcement.api.impl.TroopAnnouncementHandler",
@@ -301,7 +303,7 @@ internal object QqUiHook {
         }
     }
 
-    private fun hookLifecycle(module: ModernQQModule, name: String, callback: (Activity) -> Unit) {
+    private fun hookLifecycle(module: HookHost, name: String, callback: (Activity) -> Unit) {
         val method = Activity::class.java.getDeclaredMethod(name)
         module.hook(method).intercept { chain ->
             val result = chain.proceed()
@@ -316,7 +318,7 @@ internal object QqUiHook {
      * QQ 的 `AppActivity.onBackPressed()` 重写后**不会调用 super**，所以 hook `Activity.onBackPressed`
      * 抓不到；必须直接 hook `mqq.app.AppActivity.onBackPressed`。
      */
-    private fun hookBackPressed(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookBackPressed(module: HookHost, classLoader: ClassLoader) {
         // 不能只 hook mqq.app.AppActivity：SplashActivity / QBaseActivity 可能自己重写 onBackPressed
         // 且不调用 super，那样系统返回键会直接走到 QQ 原生返回逻辑（把整个任务 finish/退后台）。
         // 沿 SplashActivity 继承链找到第一处声明 onBackPressed 的类 hook；再兜底 AppActivity / Activity。
@@ -360,7 +362,7 @@ internal object QqUiHook {
      * 通知点击：QQ 主 Activity 是 singleTask，onNewIntent 才是热启动入口。
      * 取出通知带的会话 id 交给 [io.github.haperwu.modernqq.data.source.NavigationRequests]。
      */
-    private fun hookNewIntent(module: ModernQQModule) {
+    private fun hookNewIntent(module: HookHost) {
         val method = runCatching {
             Activity::class.java.getDeclaredMethod("onNewIntent", android.content.Intent::class.java)
         }.getOrNull() ?: return
@@ -381,7 +383,7 @@ internal object QqUiHook {
     }
 
     /** 原生搜索页：onResume 之后把待填关键词写进搜索框（打开「找人/找群」时预填号码）。 */
-    private fun hookSearchPrefill(module: ModernQQModule) {
+    private fun hookSearchPrefill(module: HookHost) {
         val method = runCatching { Activity::class.java.getDeclaredMethod("onResume") }.getOrNull() ?: return
         module.hook(method).intercept { chain ->
             val result = chain.proceed()
@@ -406,7 +408,7 @@ internal object QqUiHook {
 
 
 
-    private fun hookActivityResume(module: ModernQQModule) {
+    private fun hookActivityResume(module: HookHost) {
         val method = Activity::class.java.getDeclaredMethod("onResume")
         module.hook(method).intercept { chain ->
             val result = chain.proceed()
@@ -441,7 +443,7 @@ internal object QqUiHook {
 
 
     /** :map 进程里的轻量安装：只做「位置卡片缩略图」截图，不挂任何 UI hook。 */
-    fun installMapSnapshot(module: ModernQQModule) {
+    fun installMapSnapshot(module: HookHost) {
         val method = Activity::class.java.getDeclaredMethod(
             "onWindowFocusChanged",
             Boolean::class.javaPrimitiveType,
@@ -586,7 +588,7 @@ internal object QqUiHook {
         }, 1_200L)
     }
 
-    private fun hookWindowFocus(module: ModernQQModule) {
+    private fun hookWindowFocus(module: HookHost) {
         val method = Activity::class.java.getDeclaredMethod(
             "onWindowFocusChanged",
             Boolean::class.javaPrimitiveType,
@@ -613,7 +615,7 @@ internal object QqUiHook {
      * 直接把 TeleScreenRunnable 跑掉（它内部调用 startActivityForResultOriginal，
      * requestCode 保留），跳过确认框。
      */
-    private fun hookExternalJump(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookExternalJump(module: HookHost, classLoader: ClassLoader) {
         val method = runCatching {
             Class.forName("com.tencent.mobileqq.haoliyou.JefsClass", false, classLoader)
                 .methods
@@ -643,7 +645,7 @@ internal object QqUiHook {
      * `mqq.app.AppActivity.doOnActivityResult`（SplashActivity 重写后也调 super），
      * 这里把结果转发给 [UiHost.dispatchActivityResult]。
      */
-    private fun hookActivityResult(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookActivityResult(module: HookHost, classLoader: ClassLoader) {
         val intentClass = android.content.Intent::class.java
         val appActivityResult = runCatching {
             Class.forName("mqq.app.AppActivity", false, classLoader)
@@ -720,7 +722,7 @@ internal object QqUiHook {
      * QQ 的返回键实际走 `SplashActivity.doOnKeyDown(KEYCODE_BACK)` → `MainFragment.doOnKeyDown`，
      * 根本不会到 `onBackPressed`。这里在 SplashActivity 这一层截住，先交给我们的 Compose 返回处理。
      */
-    private fun hookKeyDown(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookKeyDown(module: HookHost, classLoader: ClassLoader) {
         val method = runCatching {
             classLoader.loadClass(MAIN_ACTIVITY).getDeclaredMethod(
                 "doOnKeyDown",
@@ -750,7 +752,7 @@ internal object QqUiHook {
      *   此时把登录重试计数归零 —— 宿主再次 resume/focus 说明登录态可能变了。
      */
     private fun onActivityEvent(
-        module: ModernQQModule,
+        module: HookHost,
         activity: Activity,
         hostEvent: Boolean = false,
         event: String = "retry",
@@ -826,7 +828,7 @@ internal object QqUiHook {
      * 节流：同一时刻只排一个延迟任务，间隔固定 [LOGIN_RETRY_INTERVAL_MS]，
      * 单轮最多 [LOGIN_RETRY_MAX_ATTEMPTS] 次（宿主再触发 onResume 会重新开始计数）。
      */
-    private fun scheduleLoginRetry(module: ModernQQModule, activity: Activity) {
+    private fun scheduleLoginRetry(module: HookHost, activity: Activity) {
         synchronized(this) {
             if (loginRetryScheduled) return
             if (loginRetryAttempts >= LOGIN_RETRY_MAX_ATTEMPTS) {

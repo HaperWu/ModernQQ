@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -31,7 +33,7 @@ internal object MiPushHook {
     private const val JUMP_TYPE_C2C = "57618"
     private const val JUMP_TYPE_TROOP = "57619"
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         val clazz = runCatching { Class.forName(RECEIVER_CLASS, false, classLoader) }.getOrNull()
         if (clazz == null) {
             Log.w(TAG, LOG_PREFIX + "receiver class not found")
@@ -87,7 +89,7 @@ internal object MiPushHook {
      *  这里在广播接收线程里直接调用 SDK 自己的分发方法 `MessageHandleService.a(Context, a)`，
      *  绕过被禁止的 startService；失败则放回原生路径。
      */
-    private fun hookInlineReceive(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookInlineReceive(module: HookHost, classLoader: ClassLoader) {
         val baseClass = runCatching {
             Class.forName("com.xiaomi.mipush.sdk.PushMessageReceiver", false, classLoader)
         }.getOrNull()

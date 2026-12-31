@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Notification
 import android.util.Log
 
@@ -42,7 +44,7 @@ internal object StandbyNotifyHook {
     @Volatile
     private var installed = false
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         if (!isMsfProcess()) return
         val clazz = runCatching {
             Class.forName(PUSH_MANAGER_CLASS, false, classLoader)

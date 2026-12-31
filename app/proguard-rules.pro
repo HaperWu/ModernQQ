@@ -20,5 +20,9 @@
 -keep class io.github.libxposed.** { *; }
 -dontwarn io.github.libxposed.**
 
+# Zygisk payload 入口、JNI 桥与 LSPlant 回调方法由 native/反射按名字查找，必须保留
+-keep class io.github.haperwu.modernqq.zygisk.** { *; }
+-keep class io.github.haperwu.modernqq.hook.** { *; }
+
 # Lottie 依赖的 okio 引用了 javax.annotation.Nullable（仅编译期注解）
 -dontwarn javax.annotation.**

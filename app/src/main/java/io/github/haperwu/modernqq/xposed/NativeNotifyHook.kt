@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Notification
 import android.app.NotificationManager
 import android.os.Handler
@@ -76,7 +78,7 @@ internal object NativeNotifyHook {
         }, HOLD_MS)
     }
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         val clazz = runCatching {
             Class.forName("android.app.NotificationManager", false, classLoader)
         }.getOrNull() ?: return

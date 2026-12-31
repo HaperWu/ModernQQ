@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -35,12 +37,12 @@ internal object MsfWakeHook {
     private val lastScheduleAt = AtomicLong(0L)
     private val lastChainStartAt = AtomicLong(0L)
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         hookTaskRemoved(module, classLoader)
         hookJobStart(module, classLoader)
     }
 
-    private fun hookTaskRemoved(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookTaskRemoved(module: HookHost, classLoader: ClassLoader) {
         val method = runCatching {
             Class.forName("android.app.Service", false, classLoader)
                 .getDeclaredMethod("onTaskRemoved", Intent::class.java)
@@ -56,7 +58,7 @@ internal object MsfWakeHook {
     }
 
     /** 我们排的一次性 Job 执行完后，按离开时长继续排下一次。 */
-    private fun hookJobStart(module: ModernQQModule, classLoader: ClassLoader) {
+    private fun hookJobStart(module: HookHost, classLoader: ClassLoader) {
         val clazz = runCatching {
             Class.forName(
                 "com.tencent.mobileqq.msf.service.MSFAliveJobService",

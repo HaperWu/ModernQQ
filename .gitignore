@@ -10,6 +10,7 @@
 local.properties
 /buildSrc/build
 /app/build
+app/src/main/cpp/generated/
 .kotlin
 
 # APK / AAB 构建产物（根目录历史 APK 不入库，Release 通过 Releases/网盘分发）

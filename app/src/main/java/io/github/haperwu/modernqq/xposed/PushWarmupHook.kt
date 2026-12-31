@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Application
 import android.os.SystemClock
 import android.util.Log
@@ -20,7 +22,7 @@ internal object PushWarmupHook {
 
     private val started = AtomicBoolean(false)
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         val method = runCatching {
             Class.forName("android.app.Application", false, classLoader)
                 .getDeclaredMethod("onCreate")
@@ -29,7 +31,7 @@ internal object PushWarmupHook {
             module.hook(method).intercept { chain ->
                 val result = chain.proceed()
                 val app = chain.thisObject as? Application
-                if (app != null && currentProcessName() == ModernQQModule.TARGET_PACKAGE) {
+                if (app != null && currentProcessName() == HostPaths.PACKAGE) {
                     start()
                 }
                 result

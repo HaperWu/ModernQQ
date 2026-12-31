@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Application
 import android.app.NotificationManager
 import android.app.RemoteInput
@@ -30,7 +32,7 @@ internal object ReplyReceiver {
     @Volatile
     private var registered = false
 
-    fun install(module: ModernQQModule, classLoader: ClassLoader) {
+    fun install(module: HookHost, classLoader: ClassLoader) {
         val method = runCatching {
             Class.forName("android.app.Application", false, classLoader)
                 .getDeclaredMethod("onCreate")
@@ -47,7 +49,7 @@ internal object ReplyReceiver {
 
     private fun register(app: Application) {
         if (registered) return
-        if (processName(app) != ModernQQModule.TARGET_PACKAGE) return
+        if (processName(app) != HostPaths.PACKAGE) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action == ACTION_MARK_READ) handleMarkRead(context, intent) else handle(context, intent)

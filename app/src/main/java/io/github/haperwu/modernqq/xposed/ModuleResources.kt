@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Activity
 import android.content.res.Resources
 import android.os.Build
@@ -31,11 +33,11 @@ internal object ModuleResources {
     }
 
     /** 模块 APK 路径：LSPosed 注入的路径可能因刚升级而失效，逐个候选校验文件存在。 */
-    private fun moduleApkPath(module: ModernQQModule, activity: Activity?): String? {
+    private fun moduleApkPath(module: HookHost, activity: Activity?): String? {
         fun valid(path: String?): String? =
             path?.takeIf { it.isNotEmpty() && java.io.File(it).isFile }
 
-        valid(runCatching { module.moduleApplicationInfo?.sourceDir }.getOrNull())?.let { return it }
+        valid(runCatching { module.moduleApplicationInfo()?.sourceDir }.getOrNull())?.let { return it }
         valid(
             runCatching {
                 ModuleResources::class.java.protectionDomain?.codeSource?.location?.path
@@ -81,7 +83,7 @@ internal object ModuleResources {
      *
      * @return 模块自己的 Resources；失败返回 null（调用方回退到宿主 Resources）。
      */
-    fun createModuleResources(module: ModernQQModule, activity: Activity): Resources? {
+    fun createModuleResources(module: HookHost, activity: Activity): Resources? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             Log.w(TAG, "module resources need API 26+")
             return null
@@ -197,7 +199,7 @@ internal object ModuleResources {
      * 兜底：把模块 APK 的资源注入宿主 Activity 的 Resources（ResourcesLoader，API 30+）。
      * 只在自建 Resources 失败时使用。
      */
-    fun injectIntoHostResources(module: ModernQQModule, activity: Activity, res: Resources): Boolean {
+    fun injectIntoHostResources(module: HookHost, activity: Activity, res: Resources): Boolean {
         if (markerOk(res)) return true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val apkPath = moduleApkPath(module, activity) ?: return false

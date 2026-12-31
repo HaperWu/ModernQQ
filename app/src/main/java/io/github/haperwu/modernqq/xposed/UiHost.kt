@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.xposed
 
+import io.github.haperwu.modernqq.hook.HookHost
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
@@ -61,7 +63,7 @@ internal object UiHost {
 
     /** 最近一次挂载的 Activity / 模块 / 模块 Resources（原生界面切换要用）。 */
     private var lastActivityRef: java.lang.ref.WeakReference<Activity>? = null
-    private var lastModule: ModernQQModule? = null
+    private var lastModule: HookHost? = null
     private var lastModuleResources: android.content.res.Resources? = null
 
     /**
@@ -150,7 +152,7 @@ internal object UiHost {
     }
 
     /** 供 hook 调用：保证目标 Activity 上已经挂上我们的 UI。 */
-    fun ensureHosted(module: ModernQQModule, activity: Activity) {
+    fun ensureHosted(module: HookHost, activity: Activity) {
         if (nativeUiMode) return
         if (activity.isFinishing) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed) return
@@ -170,7 +172,7 @@ internal object UiHost {
         }
     }
 
-    private fun install(module: ModernQQModule, activity: Activity) {
+    private fun install(module: HookHost, activity: Activity) {
         lastActivityRef = java.lang.ref.WeakReference(activity)
         lastModule = module
         val moduleResources = ModuleResources.createModuleResources(module, activity)
@@ -269,7 +271,7 @@ internal object UiHost {
      * 进度转给我们的 NavigationEventDispatcher，让 Compose 的返回处理（以及依赖
      * transitionState 的动画）能跟着手势走。
      *
-     * 需要 QQ 的 ApplicationInfo 打开 `enableOnBackInvokedCallback`（[ModernQQModule] 里已设置）。
+     * 需要 QQ 的 ApplicationInfo 打开 `enableOnBackInvokedCallback`（[HookHost] 里已设置）。
      */
     private fun registerPredictiveBack(activity: Activity, owners: HostOwners) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
@@ -407,6 +409,9 @@ internal object UiHost {
         val decor = activity.window?.decorView as? ViewGroup ?: return
         if (view.parent === decor) return
         if (view.parent is ViewGroup) (view.parent as ViewGroup).removeView(view)
+        // Activity 重建/decor 被替换时，ViewTree owner 可能只挂在旧 decor 上。
+        // 每次重新挂载前都补齐 owner，避免 ComposeView.onAttachedToWindow 找不到 LifecycleOwner。
+        HostOwners.get(activity)?.let { ensureViewTreeOwners(activity, it) }
         decor.addView(
             view,
             ViewGroup.LayoutParams(

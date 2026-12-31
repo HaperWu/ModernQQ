@@ -409,7 +409,7 @@ internal object QqCompat {
      * 调用方据此降级，不要当成异常。
      */
     fun findClassOrNull(name: String, classLoader: ClassLoader? = null): Class<*>? {
-        val cl = classLoader ?: ModernQQModule.hostClassLoader
+        val cl = classLoader ?: HostState.hostClassLoader
         if (cl == null) {
             logMissingClass(name, "no host classloader")
             return null

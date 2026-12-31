@@ -1,6 +1,6 @@
 # ModernQQ
 
-用自写的 **Jetpack Compose** 界面接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 官方 UI 的 LSPosed 模块。
+用自写的 **Jetpack Compose** 界面接管 **QQ（NT 架构，`com.tencent.mobileqq`）** 官方 UI 的 LSPosed / Zygisk 双模式模块。
 同一个 APK 既是**独立 App**（不装模块也能直接安装预览完整 UI，走示例数据），也是 **LSPosed 模块**
 （在 QQ 进程内挂载 Compose 根界面，数据来自 QQ 内核 / QRoute）。
 
@@ -65,6 +65,24 @@
    模块是否真的加载（`logcat -s ModernQQ` 应能看到 `ModernQQ host com.tencent.mobileqq 9.3.75 (16580)`）。
 
 > 独立 App 形态（不启用模块）：直接打开 APK 即可预览全部页面，数据为内置示例；不装 QQ 也不会崩。
+
+### Zygisk 加载模式（Magisk / KernelSU）
+
+同一份 release APK 也可作为 Zygisk 模块加载，不要求 LSPosed：
+
+1. 设备已启用 **Zygisk Next**（或兼容的 Magisk/KernelSU Zygisk 实现），建议同时安装模块 App（`ModernQQ-vX.Y.Z.apk`）用于设置与独立 App；模块 App 未安装时使用默认设置。
+2. 在 KernelSU/Magisk 中安装 `ModernQQ-vX.Y.Z-zygisk.zip`；或在已安装 Zygisk 的 KernelSU 中执行 `ksud module install ModernQQ-vX.Y.Z-zygisk.zip`，然后重启设备。
+3. 从桌面打开 QQ；`:MSF` 通知 hook 与 `:map` 截图 hook 由 Zygisk 模块覆盖子进程。可用 `logcat -s ModernQQ:*` 查看 `loader backend claimed: zygisk-lsplant`、`ZygiskEntry ready via LSPlant` 等日志。
+4. 如果同时启用 LSPosed 的 ModernQQ 作用域和 Zygisk 模块，进程会通过 `loader duplicate skipped` 只允许先到者加载；**两处必须安装同一构建 APK**，混用不同版本可能造成资源/ViewTree owner 不一致。
+
+构建 Zygisk 刷机包（需要 Android NDK r30，脚本会自动执行 release 构建、native 编译和打包）：
+
+```bash
+python3 tools/package_zygisk.py
+# 产物：app/build/outputs/zygisk/ModernQQ-vX.Y.Z-zygisk.zip
+```
+
+Zygisk 模式读取模块 App 的 `shared_prefs/settings.xml` 通过固定路径的 root companion 完成；模块 App 未安装或没有设置文件时回退到默认值。payload 中不包含 `io.github.libxposed.api.*` Xposed API 类（`dexdump` 实测 0 个；共享的 `classes.dex` 含 32 个供独立 App 连接 LSPosed 服务用的 `io.github.libxposed.service.*` 客户端类，Zygisk 模式不会初始化它们），刷入 Zygisk 后不需要 LSPosed。
 
 ## 构建
 

@@ -1,3 +1,12 @@
+## 16. Zygisk / LSPosed 双模式（2027-01-01）
+
+- **背景**：需要同一个 APK 既作为 LSPosed 模块，又作为 KernelSU/Magisk Zygisk 模块加载 QQ；不能把 libxposed API 打包进 APK 来规避依赖，也不能改 `XposedModule.hook()` 的 final 签名。
+- **选择**：抽出中立 `hook/HookApi.kt`（`HookHost/HookBuilder/HookHandle/ChainTarget/Proceed` 等）；`XposedHookHost` 只是适配器；30 个调用点全部迁移。`ModuleLifecycle` 接收中立 `PackageReadyInfo`；`HostState` 保存宿主 ClassLoader/状态，QqBridge 等不再引用 `ModernQQModule`。LSPosed 入口只转发生命周期。
+- **Zygisk 实现**：`app/src/main/cpp/zygisk.cpp` 使用 Zygisk API v4、LSPlant + Dobby；`preAppSpecialize` 过滤包名和子进程，`postAppSpecialize` 加载 payload APK/DEX 并 hook `Instrumentation.callApplicationOnCreate`；每个目标方法只装一次 LSPlant hook，由 `ZygiskHookHost` 的注册表维护多回调优先级链和 backup。R8 keep 入口/JNI 回调。
+- **设置与防护**：Zygisk 不能读模块 App 私有目录；companion 只固定读取 `/data/user/<userId>/io.github.haperwu.modernqq/shared_prefs/settings.xml`，并在 `preAppSpecialize` 预读缓存（API v4 的 companion 仅在该阶段可连接）。`ModuleLifecycle` 通过进程级 `System.getProperties()` 的 `modernqq.loader.backend` 做 backend claim，防止 LSPosed/Zygisk 双重注入。`UiHost.attachToDecor` 每次重挂前补挂 ViewTree owner，避免 decor/Activity 替换后 ComposeView 找不到 LifecycleOwner。
+- **影响文件**：`app/src/main/java/io/github/haperwu/modernqq/hook/`、`xposed/{ModuleLifecycle,HostState,XposedHookHost,ModernQQModule,UiHost}.kt` 及所有 hook 文件、`zygisk/`、`app/src/main/cpp/`、`app/proguard-rules.pro`、`tools/package_zygisk.py`、`tools/gen_host_paths_header.py`、`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop`。
+- **约束/风险**：双加载器必须使用同一构建 APK（不同 APK 的资源 ID 可能不同，造成 ViewTree owner 失配）；`:map` 截图 hook 与完整卸载模块 App 已在 v1.1.4（37）真机验收通过。不要把 `io.github.libxposed:api` 改为 implementation，继续 compileOnly；service 依赖不可省。
+
 ## 15. v1.1.3 交接决策（2026-12-31）
 
 - **「两次返回退出」做成可选开关（默认关）**
@@ -159,3 +168,10 @@
 - 选择：恢复模块自建通知（channel `m3tim_messages`），并通过 `NativeNotifyHook`/`shouldSuppressNativeChatNotify`/`shouldHoldNativeChatNotify` 与 `cleanupNativeChatNotifications` 抑制/清理 QQ 原生聊天通知，避免重复提醒；非主进程（:MSF）在 `ModernQQModule.onPackageReady` 也安装通知 hook 以发布待机通知；原生 UI 模式下（`UiHost.isNativeUiMode()`）不接管。
 - 原因：用户明确要求一次性迁完 8b13a8e channelWebCookie → 消息发送状态/离线同步 → 通知接管；上游实现已包含与原生通知去重、前台抑制、快捷回复与离线推送的完整链路。
 - 影响文件：`xposed/QqBridge.kt`（通知块与 helper、`enqueueMessageNotification` 触发）、`xposed/QqUiHook.kt`（`installNotifyHooks`/`hookHostLifecycle`/`handlePushIntent`/前台回调）、`xposed/ModernQQModule.kt`（非主进程装 hook）、新增 `xposed/{MiPushHook,MsfWakeHook,NativeNotifyHook,PushWarmupHook,ReplyReceiver,StandbyNotifyHook}.kt`、`data/model/QqFaceEmoji.kt`、`data/source/AppUiState.kt`（push extras）。
+
+## 17. 聊天图片 HTTP 兜底与通知原地补大图（2027-01-01）
+
+- 背景：Zygisk 与 LSPosed 模式日志都出现 `image url download failed ... FileNotFoundException`。排查确认 QQ NT 图片 URL（`multimedia.nt.qq.com.cn/download?...`）不带 `rkey` 时裸 HTTP GET 返回 4xx（`invalid rkey`），代码注释早已写明「必须走内核」但通知补图与 `resolvePicPart` 仍裸下；且失败未清理 `urlImageDownloadStarted`（负缓存）和回调列表，直接写目标文件可能留下残缺文件。通知补图回调原先重跑 `maybePostMessageNotification` 会重复 `appendNotifyLine` 并虚增聚合未读数。
+- 选择：`requestImageUrlDownload` 对无 `rkey` 的 `multimedia.nt.qq.com.cn` 直接跳过，下载先写 `.part` 再 rename，失败清理去重 key 与回调；通知无本地图片时改调 `requestPicThumb`（一次内核请求覆盖缩略图 2 + 原图 1，自带 `pic:` 去重），仅在带 `rkey` 签名 URL 时才走 HTTP；内核下载完成（downType=1/2）和带 rkey 下载完成回调只调 `refreshPostedNotificationImage`，用 `Notification.Builder.recoverBuilder` 给同一活动通知补 `largeIcon`（`setOnlyAlertOnce(true)`），并用 `notifyImageRefreshedIds` 防重复。
+- 原因：图片下载本就该走 `IKernelMsgService.getRichMediaElement`（NTKernel 负责 rkey/鉴权）；原地补 `largeIcon` 不触碰 `notifyLines`/聚合未读数/会话列表，避免重发通知导致的重复消息行与未读虚增。
+- 影响文件：`xposed/QqBridge.kt`（`requestImageUrlDownload`、`handleRichMediaDownloadComplete`、`scheduleNotificationImageRefresh`、新增 `refreshPostedNotificationImage`/`refreshPendingNotifyImagesForElement`）。真机 Zygisk 下验证前台与后台窗口 `image url download failed` 均为 0，原生通知被抑制并由模块通知接管；带图片消息触发的 `refreshPostedNotificationImage` 实际大图回填留待用户后续发图验收。

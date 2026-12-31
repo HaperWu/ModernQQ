@@ -689,12 +689,19 @@ internal object QqBridge {
         onReady: ((String) -> Unit)? = null,
     ) {
         if (isMappingSideEffectsSuppressed()) return
+        // QQ NT multimedia 裸链没有 rkey 会被 CDN 拒绝（invalid rkey），必须走内核 getRichMediaElement。
+        if (url.contains("multimedia.nt.qq.com.cn", ignoreCase = true) &&
+            !url.contains("rkey=", ignoreCase = true)
+        ) {
+            return
+        }
         val key = "$msgId:$elementId"
         val existing = pendingRichMediaPaths[key]
         if (existing != null) {
             onReady?.invoke(existing)
             return
         }
+        val context = appContext() ?: return
         if (!urlImageDownloadStarted.add(key)) {
             if (onReady != null) {
                 synchronized(urlImageReadyCallbacks) {
@@ -703,7 +710,6 @@ internal object QqBridge {
             }
             return
         }
-        val context = appContext() ?: return
         val target = java.io.File(cacheDirForImages(context), "$key.${extForUrl(url)}")
             .apply { parentFile?.mkdirs() }
         if (target.isFile && target.length() > 0L) {
@@ -711,9 +717,11 @@ internal object QqBridge {
             onReady?.invoke(target.absolutePath)
             return
         }
+        val tempFile = java.io.File(target.parentFile, "${target.name}.part")
         Log.i(TAG, "download image url: $key ${url.take(80)}")
         Thread {
             runCatching {
+                tempFile.delete()
                 val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 20_000
@@ -724,10 +732,14 @@ internal object QqBridge {
                         "Version/4.0 Chrome/126.0 Mobile Safari/537.36",
                 )
                 connection.inputStream.use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
                 }
                 connection.disconnect()
-                if (target.length() > 0L) {
+                if (!tempFile.renameTo(target)) {
+                    tempFile.copyTo(target, overwrite = true)
+                    tempFile.delete()
+                }
+                if (target.isFile && target.length() > 0L) {
                     pendingRichMediaPaths[key] = target.absolutePath
                     Log.i(TAG, "image url downloaded: $key -> ${target.length()}B")
                     onReady?.invoke(target.absolutePath)
@@ -737,8 +749,15 @@ internal object QqBridge {
                     callbacks?.forEach { callback ->
                         runCatching { callback(target.absolutePath) }
                     }
+                } else {
+                    throw java.io.IOException("empty image response")
                 }
-            }.onFailure { Log.w(TAG, "image url download failed: $key ${it.javaClass.simpleName} ${it.message}") }
+            }.onFailure {
+                tempFile.delete()
+                urlImageDownloadStarted.remove(key)
+                synchronized(urlImageReadyCallbacks) { urlImageReadyCallbacks.remove(key) }
+                Log.w(TAG, "image url download failed: $key ${it.javaClass.simpleName} ${it.message}")
+            }
         }.start()
     }
 
@@ -909,7 +928,7 @@ internal object QqBridge {
         installAtMs = perfUptime()
     }
 
-    private fun hostClassLoader(): ClassLoader? = ModernQQModule.hostClassLoader
+    private fun hostClassLoader(): ClassLoader? = HostState.hostClassLoader
 
     @Volatile
     private var lastMsgSyncRequestAt = 0L
@@ -3284,6 +3303,9 @@ internal object QqBridge {
                 }
                 if (elementId != 0L) downloadedImageOrigByElement.putIfAbsent(elementId, path)
             }
+        }
+        if (downType == 1 || downType == 2) {
+            runCatching { refreshPendingNotifyImagesForElement(elementId) }
         }
     }
 
@@ -27258,8 +27280,7 @@ internal object QqBridge {
                 .find(file.readText())?.groupValues?.get(1)?.toIntOrNull()
         }.getOrNull()?.let { return it }
         return runCatching {
-            ModernQQModule.instance
-                ?.getRemotePreferences("settings")
+            HostState.remoteSettings()
                 ?.getInt(NOTIFICATION_MODE_KEY, 0)
         }.getOrNull() ?: 0
     }
@@ -27297,8 +27318,7 @@ internal object QqBridge {
                 .find(file.readText())?.groupValues?.get(1)?.toIntOrNull()
         }.getOrNull()?.let { return it }
         return runCatching {
-            ModernQQModule.instance
-                ?.getRemotePreferences("settings")
+            HostState.remoteSettings()
                 ?.getInt(key, defaultValue)
         }.getOrNull() ?: defaultValue
     }
@@ -27320,8 +27340,7 @@ internal object QqBridge {
                 .find(file.readText())?.groupValues?.get(1)?.toBooleanStrictOrNull()
         }.getOrNull()?.let { return it }
         return runCatching {
-            ModernQQModule.instance
-                ?.getRemotePreferences("settings")
+            HostState.remoteSettings()
                 ?.getBoolean(key, defaultValue)
         }.getOrNull() ?: defaultValue
     }
@@ -27362,8 +27381,7 @@ internal object QqBridge {
                 .find(file.readText())?.groupValues?.get(1)
         }.getOrNull()?.let { return it }
         return runCatching {
-            ModernQQModule.instance
-                ?.getRemotePreferences("settings")
+            HostState.remoteSettings()
                 ?.getString(key, defaultValue)
         }.getOrNull() ?: defaultValue
     }
@@ -29173,7 +29191,64 @@ internal object QqBridge {
         }.onFailure { Log.w(TAG, "notify: enqueue failed: ${it.javaClass.simpleName} ${it.message}") }
     }
 
-    /** 通知里的图片没本地缓存：后台下载原图 URL，完成后重新构建这条通知。 */
+    private val notifyImageRefreshedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * 内核图片下载完成（或带 rkey 的签名 URL 下载完成）后，只给当前仍在显示的同一通知补上大图。
+     * 不重跑 maybePostMessageNotification，避免 appendNotifyLine 追加重复消息行、聚合未读数虚增。
+     */
+    private fun refreshPostedNotificationImage(chatId: String) {
+        val context = appContext() ?: return
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        val notifyId = notifyIdByChat[chatId] ?: return
+        if (notifyImageRefreshedIds.size > 200) notifyImageRefreshedIds.clear()
+        if (!notifyImageRefreshedIds.add(notifyId)) return
+        val active = runCatching { manager.activeNotifications.firstOrNull { it.id == notifyId } }.getOrNull()
+        if (active == null) {
+            notifyImageRefreshedIds.remove(notifyId)
+            return
+        }
+        val record = lastNotifyRecord[chatId]
+        val imagePath = record?.let { runCatching { notifyPreview(it, chatId)?.imagePath }.getOrNull() }
+        val bitmap = avatarBitmap(imagePath)
+        if (bitmap == null) {
+            notifyImageRefreshedIds.remove(notifyId)
+            return
+        }
+        runCatching {
+            val rebuilt = android.app.Notification.Builder.recoverBuilder(context, active.notification)
+                .setLargeIcon(bitmap)
+                .setOnlyAlertOnce(true)
+                .build()
+            manager.notify(notifyId, rebuilt)
+            Log.i(TAG, "notify: image refreshed id=$notifyId chat=$chatId")
+        }.onFailure {
+            notifyImageRefreshedIds.remove(notifyId)
+            Log.w(TAG, "notify: image refresh failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+    }
+
+    /** 内核图片下载完成回调里按 elementId 找到等待图片的会话并异步刷新其通知大图。 */
+    private fun refreshPendingNotifyImagesForElement(elementId: Long) {
+        if (elementId == 0L || notifyIdByChat.isEmpty()) return
+        val candidates = lastNotifyRecord.entries.filter { (chatId, record) ->
+            notifyIdByChat.containsKey(chatId) && runCatching {
+                @Suppress("UNCHECKED_CAST")
+                val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
+                elements.any { el ->
+                    el != null && (invokeGetter(el, "getElementId") as? Number)?.toLong() == elementId
+                }
+            }.getOrDefault(false)
+        }.map { it.key }
+        if (candidates.isEmpty()) return
+        notifyExecutor.execute {
+            for (chatId in candidates) {
+                runCatching { refreshPostedNotificationImage(chatId) }
+            }
+        }
+    }
+
+    /** 通知里的图片没本地缓存：优先让内核下载缩略图/原图（完成回调回填大图）；仅带 rkey 的签名 URL 才走 HTTP。 */
     private fun scheduleNotificationImageRefresh(chatId: String, record: Any?) {
         record ?: return
         @Suppress("UNCHECKED_CAST")
@@ -29187,17 +29262,17 @@ internal object QqBridge {
             val elementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
             if (elementId != 0L) {
                 runCatching { ensureChatContext(chatId) }
-                // 新图片没有本地缓存：让内核下载缩略图 + 原图（完成回调会回填通知）。
-                runCatching { requestVideoThumb(chatId, msgId, elementId) }
-                runCatching { requestOriginalImageDownload(chatId, msgId, elementId) }
+                // requestPicThumb 同时请求 downloadType=2 缩略图和 downloadType=1 原图，并自带去重。
+                runCatching { requestPicThumb(chatId, msgId, elementId) }
             }
             val url = absoluteImageUrl(
                 invokeGetter(pic, "getOriginImageUrl") as? String,
             ) ?: continue
+            if (!url.contains("rkey=", ignoreCase = true)) continue
             requestImageUrlDownload(msgId, elementId, url) { path ->
                 Log.i(TAG, "notify: image ready msg=$msgId -> ${path.takeLast(40)}")
                 notifyExecutor.execute {
-                    runCatching { maybePostMessageNotification(chatId, record) }
+                    runCatching { refreshPostedNotificationImage(chatId) }
                 }
             }
         }
