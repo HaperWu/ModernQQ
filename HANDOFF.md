@@ -9,15 +9,15 @@ ModernQQ 是 LSPosed / libxposed 模块（包名 `io.github.haperwu.modernqq`）
 ### 当前状态
 
 - 版本：**v1.1.4**（`versionCode = 37` / `versionName = "1.1.4"`），`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop` 一致。
-- git：v1.1.4 发版准备中，HEAD 仍 `afa1809 docs: v1.1.3 发布记录`；工作树包含双返回计时器 P1 修复、versionCode 37 与版本文档修正，待 release commit/tag/push。
-- 当前工作树构建产物：`app/build/outputs/apk/release/app-release.apk`，4,897,325 B，sha256 `e14343780a515e86e2c5f10a452b27bc50c87ab8ed17cadbb43291f027f2d191`（v1.1.4，未发布）。上一版 v1.1.3 包为 4,896,225 B，sha256 `4e509ffb072a8bbe0829fdfea0ff281d5637cec5d8cd7d11aa047039577730a7`。
-- Release：v1.1.4 的 tag / 两仓库 release 尚未创建；v1.1.3 的 `36-1.1.3` 已在 `HaperWu/ModernQQ` 与 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 发布。
-- 真机：测试机 `7d047e79`（OPPO/OnePlus，QQ 9.2.55）当前仍安装 20:24–20:25 的工作树 P1 包（versionCode 36 / 1.1.3，sha256 `392f7309…`）；v1.1.4 尚未装机，双返回计时器重置待人工点按验收。另一台 `3B164300U8A00000`（Android 17 / QQ 9.3.95）此前仅验证过 PR #11 的 UI 接管。
+- git：v1.1.4 已发布：release commit `22a4922 release: v1.1.4 (versionCode 37)`，tag `37-1.1.4`，main 与 tag 已推送；本记录随 docs commit 提交。
+- 已发布产物：`app/build/outputs/apk/release/app-release.apk` / GitHub asset `ModernQQ-v1.1.4.apk`，4,897,325 B，sha256 `e14343780a515e86e2c5f10a452b27bc50c87ab8ed17cadbb43291f027f2d191`；`aapt` 核对 versionCode 37 / versionName 1.1.4，apksigner V2 验签通过。上一版 v1.1.3 包为 4,896,225 B，sha256 `4e509ffb072a8bbe0829fdfea0ff281d5637cec5d8cd7d11aa047039577730a7`。
+- Release：v1.1.4 的 `37-1.1.4` 已在 `HaperWu/ModernQQ` 与 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 发布，asset `ModernQQ-v1.1.4.apk` 已上传且 digest 与本地 sha256 一致。
+- 真机：测试机 `7d047e79`（OPPO/OnePlus，QQ 9.2.55）已于 22:40–22:41 安装 v1.1.4（versionCode 37）、重注册 LSPosed（enabled=1、scope=`com.tencent.mobileqq`、clean db sha256 `a85194e6…`）并重启（`boot_completed=1`）；QQ 已 force-stop，尚未打开，双返回计时器点按验收待人工完成。另一台 `3B164300U8A00000`（Android 17 / QQ 9.3.95）此前仅验证过 PR #11 的 UI 接管。
 - 无单测：最低验证门槛是 `./gradlew :app:compileDebugKotlin --console=plain` / `assembleRelease`，功能靠真机 `logcat`（TAG `ModernQQ`）+ 截图验收。
 
 ### 已完成（近期版本）
 
-- **v1.1.4（已构建，待发布）**：修复「两次返回退出」计时器：切 Tab 或应用退到后台（ON_PAUSE/ON_STOP）后清零，必须重新连续两次返回才退出；同步修正 README/docs 中 QQ 9.3.75 versionCode（16920 → 16580）。
+- **v1.1.4（已发布，release commit `22a4922`，tag `37-1.1.4`）**：修复「两次返回退出」计时器：切 Tab 或应用退到后台（ON_PAUSE/ON_STOP）后清零，必须重新连续两次返回才退出；同步修正 README/docs 中 QQ 9.3.75 versionCode（16920 → 16580）。
 - **v1.1.3**：主题设置新增「两次返回退出」开关（Material + Miuix；消息首页第一次返回 Toast，2 秒内再按一次 `moveTaskToBack`）；issue #1/#2/#7 修复：`CHANNEL_ID_THIRD_PUSH_MSG` 纳入原生通知压制/清理、通知小图标改用宿主 QQ 资源、群聊发送者昵称（聊天+通知预览）、三方 ARK 卡片 http(s) 优先 ExternalLink；#1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对为 v0.9.6+ 已实现。
 - **v1.1.2**：Miuix iOS-like 悬浮底栏「我的」点不到（复制层 isSample 不挂 longPressTab 指针输入）。
 - **v1.1.1**：合并 PR #11，QQ 9.3.95 / Android 17 生命周期 hook 适配（`hookHostLifecycle` 补 onResume/onWindowFocusChanged）。
@@ -27,7 +27,7 @@ ModernQQ 是 LSPosed / libxposed 模块（包名 `io.github.haperwu.modernqq`）
 
 ### 未完成 / 待确认
 
-- [P1] v1.1.4 真机安装与点按验收：开启双返回→首页第一次返回 Toast→切 Tab 或退回桌面再回来（2 秒内）按返回应重新 Toast 而非退出；2 秒内连续两次返回才退出。当前测试机装的是工作树 36 版 P1 包，v1.1.4（37）尚未装机。
+- [P1] v1.1.4 真机点按验收：已安装到 `7d047e79`（versionCode 37）并重启，QQ 已 force-stop 待打开。开启双返回→首页第一次返回 Toast→切 Tab 或退回桌面再回来（2 秒内）按返回应重新 Toast 而非退出；2 秒内连续两次返回才退出。人工验收待补。
 - [P0] 真实消息触发确认 v1.1.3 项：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方 ARK 卡片跳转。
 - [P1] Open issues 整理：20:19 首轮完成 10 个 open issue 统一标题/标签/逐条评论（全部保持 open）；21:40 二轮把 #13 的已复现问题拆为 4 个模块子 issue：#16 聊天与消息、#17 图片/文件/表情、#18 通知、#19 联系人/搜索/群助手，并回链到 #13。w6 归 #1 验证；#13 保留原始记录、频道入口、兼容性备注和代码审计线索。详见 20:19 / 21:40 / 21:55 记录；21:55 已确认频道入口属有意移除，并修正 README/docs 中 QQ 9.3.75 versionCode（16920 → 16580）。
 - [P1] QQ 9.3.95 其它桥接功能回归（聊天收发/群文件/群管理/通知跳转）。
@@ -36,13 +36,13 @@ ModernQQ 是 LSPosed / libxposed 模块（包名 `io.github.haperwu.modernqq`）
 ### 已知问题 / 注意
 
 - 测试机安装：`./tools/install_and_enable.sh 7d047e79` 第 4 步曾出现 LSPosed DB 拉取为空。workaround：su 把 `/data/adb/lspd/config/modules_config.db`（及 `-wal`/`-shm`）拷到 `/data/local/tmp/modernqq-config.db*` → `adb pull` → 运行 `python3 tools/lspd_enable.py /tmp/modernqq-lspd/modules_config.db com.tencent.mobileqq`（enabled=1、scope=`com.tencent.mobileqq`）→ 推回并删 wal/shm → 重启。模块 APK 路径变更后必须重注册再重启。
-- 本网络 `github.com` DNS 返回不可达 IP `57.155.223.240`。push 用 `git -c http.curloptResolve=github.com:443:140.82.113.3 push origin main`（tag 同理）可通；`api.github.com` 正常。
+- 本网络 `github.com` DNS 返回不可达 IP `57.155.223.240`。push 用 `git -c http.curloptResolve=github.com:443:140.82.113.3 push origin main` 可通；22:39 推 tag 时 113.3 卡住，改用备用 `140.82.114.4` 成功（`git -c http.curloptResolve=github.com:443:140.82.114.4 push ...`）；`api.github.com` 正常。镜像 release 创建若报 HTTP 500，先用 `gh release view` / API 核对，可能已实际创建。
 - AGENTS 规则：不模拟点击/输入做功能测试（`am force-stop com.tencent.mobileqq` 后由用户从桌面点开 QQ）；两套 UI（`*Material.kt` / `*Miuix.kt`）同步改；桥接失败返回 false/null + 日志；宿主包名/路径收口 `HostPaths.kt`；不擅自 commit/push、日常小修不 bump 版本；每次改动更新 `HANDOFF.md` 与 `TODO.md` 并跑构建。
 - 旧 TODO 历史条目里的「未提交」「随下次发版」是当时记录，以顶部快照为准。
 
 ### 下一步最小任务
 
-1. 完成 v1.1.4 的提交/推送/两仓库 release，并安装到测试机 `7d047e79`；随后请用户人工点按验收双返回计时器：开启开关→首页第一次返回 Toast→切到联系人再回消息页（2 秒内）按返回应再次 Toast 而非退出；首页第一次返回 Toast 后按 Home 回桌面再回来（2 秒内）按返回应再次 Toast；正常连续两次返回仍退出；验收后把开关恢复关闭。详见 TODO 的 P1 待验收项。
+1. 请用户从桌面点开 QQ 并人工点按验收 v1.1.4 双返回计时器：开启开关→首页第一次返回 Toast→切到联系人再回消息页（2 秒内）按返回应再次 Toast 而非退出；首页第一次返回 Toast 后按 Home 回桌面再回来（2 秒内）按返回应再次 Toast；正常连续两次返回仍退出；验收后把开关恢复关闭。详见 TODO 的 P1 待验收项。
 2. 保持 v1.1.3 其余项不动，等待一次真实 HMS/OPush 推送与一条三方 ARK 卡片消息，核对通知不重复、小图标、通知内群聊昵称与卡片跳转。
 3. 回归主题设置页开关、群聊发送者昵称、图片左右滑 + 宫格画廊；待对应报告者在 issue 中确认后，按需关闭 issue #1/#2/#7，不顺手开发新功能。
 4. Open issues 已完成 #13 的模块拆分（#16–#19，见 21:40）；#5（群管/等级头衔/Zygisk）、#10（空间/半屏选择器）、#15（iOS-like 崩溃）仍暂缓拆分，等需求细节或日志。
@@ -57,6 +57,17 @@ ModernQQ 是 LSPosed / libxposed 模块（包名 `io.github.haperwu.modernqq`）
 （以上 `...` 均指 `app/src/main/java/io/github/haperwu/modernqq/`；仓库根 `/home/haper/Documents/deepseek-harness/ModernQQ/`。）
 
 ---
+
+### 22:45 v1.1.4 发布记录（versionCode 37，tag `37-1.1.4`）
+
+- 用户 22:32 指定发布 v1.1.4。包含：`MainActivity.kt` 双返回计时器 P1 修复（ON_PAUSE/ON_STOP 与 `selectedPage`/开关变化清零）、版本号 37 / 1.1.4、QQ 9.3.75 versionCode 文档修正（16920 → 16580）以及本轮交接/issue 记录；**不含** w8 联系人备注等未修复项。
+- 构建：`./gradlew :app:compileDebugKotlin :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 19s（52 actionable tasks: 22 executed, 30 up-to-date，仅有既有 Kotlin 警告）；`aapt` 核对 `versionCode=37 / versionName=1.1.4`，`apksigner verify --print-certs` V2 通过（cert SHA-256 `6eb546daf2edb839e8c9e5b5d539b944278a419598b629faab4904f31ff6c7c3`）。文档定稿后 `./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 1s（UP-TO-DATE）。
+- 产物：`app/build/outputs/apk/release/app-release.apk`，4,897,325 B，sha256 `e14343780a515e86e2c5f10a452b27bc50c87ab8ed17cadbb43291f027f2d191`。
+- Git：release commit `22a4922bcda67e8fd3636a3b6feb4649c3456ec3`，annotated tag `37-1.1.4`（本地 tag object `6e07914d8c7c6fd3c531fb99bf045b8e1755a027`）；main 与 tag 已推送。tag push 时 `140.82.113.3` 卡住，改用 `140.82.114.4` 成功（`git -c http.curloptResolve=github.com:443:140.82.114.4 push origin refs/tags/37-1.1.4`）。
+- Releases：主仓 https://github.com/HaperWu/ModernQQ/releases/tag/37-1.1.4 （`v1.1.4 (versionCode 37)`）；镜像 https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/37-1.1.4 （`ModernQQ v1.1.4`）。两仓 asset 均为 `ModernQQ-v1.1.4.apk`，size 4,897,325，digest `sha256:e1434378…2d191`，已上传。
+- 镜像发布注意：`gh release create` 首次报 HTTP 500 但 release 已实际创建（id 505473044，asset 已上传）；重试报 `tag_name already exists`。以后先 `gh release view`/API 核对再决定是否重试，避免误判。镜像 tag 指为空树 orphan commit（与 v1.1.3 相同做法）。
+- 真机：`adb -s 7d047e79 install -r` Success（versionCode 37 / 1.1.4），APK path `/data/app/~~XHvkcSYwhcDljLERWDP8rw==/io.github.haperwu.modernqq-_B4n1l9sA0j-prFMXSG-Ow==/base.apk`；LSPosed 重注册成功（enabled=1、scope_request_blocked=0、scope=`com.tencent.mobileqq`；clean db sha256 `a85194e65f01a96f517d751bd8c160b2520f7e044e25fea6b632bbafb0c61a3b`），推回并删除 wal/shm 后重启，`boot_completed=1`（6 轮等待）。22:42 `am force-stop com.tencent.mobileqq`；尚未打开 QQ，点按验收待用户完成。
+- 发布前备份：LSPosed 原始 db 备份在 `/tmp/modernqq-lspd-v114/`（原始 db sha256 `c84915ea…`，含 wal/shm 备份）。
 
 ### 22:35 v1.1.4 发版准备（versionCode 37，未提交）
 

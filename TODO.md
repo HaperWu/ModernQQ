@@ -2,42 +2,43 @@
 
 ### 正在进行
 
-- 正在发布 v1.1.4 / versionCode 37（工作树，未提交）：`MainActivity.kt` 双返回计时器 P1 修复 + 版本文档修正；`compileDebugKotlin` + `assembleRelease` 通过；APK 4,897,325 B，sha256 `e1434378…`；待 release commit/tag/push、两仓库 release 与测试机安装点按验收。
-- Open issues 已整理（20:19 首轮 + 21:40 #13 拆分）：首轮 10 个 issue 统一标题/标签/评论；21:40 将 #13 的已复现问题拆为 #16–#19 四个模块子 issue 并回链，#13 保留原始记录/待确认项/代码审计线索。全部保持 open，等待报告者复测 #1/#2/#7 或补充 #6/#9/#10/#15 等信息；#5/#10/#15 暂缓拆分；21:55 确认频道入口属有意移除并修正版本文档（16920→16580）。
-- v1.1.3（versionCode 36）已发布（release `fefa29e` + docs `afa1809`，tag `36-1.1.3`）；测试机 `7d047e79` 当前安装的是工作树 P1 补丁包（versionCode 36，apk sha256 `392f7309…`），并非 v1.1.3 正式包；待 v1.1.4 发布后覆盖安装。
+- v1.1.4（versionCode 37）已发布（release `22a4922`，tag `37-1.1.4`；主仓与镜像 release 及 asset 已核对），并已安装到测试机 `7d047e79`、重注册 LSPosed 后重启；QQ 已 force-stop，待人工点按验收。APK 4,897,325 B，sha256 `e1434378…`。
+- Open issues 已整理（20:19 首轮 + 21:40 #13 拆分）：首轮 10 个 issue 统一标题/标签/评论；21:40 将 #13 的已复现问题拆为 #16–#19 四个模块子 issue 并回链，#13 保留原始记录/待确认项/代码审计线索。全部保持 open，等待报告者复测 #1/#2/#7 或补充 #6/#9/#10/#15 等信息（当前最新版本 v1.1.4）；#5/#10/#15 暂缓拆分；21:55 确认频道入口属有意移除并修正版本文档（16920→16580）。
+- v1.1.3（versionCode 36）已发布（release `fefa29e` + docs `afa1809`，tag `36-1.1.3`）；之前安装在工作树上的 36 版 P1 补丁包已被 v1.1.4（37）覆盖安装。
 - 2026-12-31 19:07–19:10：v1.1.3 已在测试机 `7d047e79` 安装并完成冷启验证（versionCode 36、ModernQQ 会话列表 9 个会话、QQ FATAL 0）；详情见 HANDOFF 19:10 记录。
 
 ### 待办（按优先级）
 
 - [P0] 等待真实消息触发：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方 ARK 卡片跳转（安装与冷启已验证，真实推送/卡片尚无实机触发证据）。
 - [P0] 补点按回归：主题设置「两次返回退出」开关（开启→首页返回一次 Toast，2 秒内再按退出；验收后恢复关闭）、群聊发送者昵称、图片左右滑 + 宫格画廊（前序 v1.1.2/35 已验证，36 版本轮未重复点按）。
-- [P1] 验收 v1.1.4 双返回计时器修复（待发布/装机；当前工作树 APK sha256 `e1434378…`）：开启开关→首页第一次返回 Toast→切到联系人再回消息页（2 秒内）按返回应再次 Toast 而非退出；首页第一次返回 Toast 后按 Home 回桌面再回来（2 秒内）按返回应再次 Toast；正常连续两次返回仍退出；验收后开关恢复关闭。
-- [P1] Open issues 整理完成（20:19 首轮 + 21:40 #13 拆分）：#1/#2/#7 标 `needs-verification`，等 reporter 用 v1.1.3 复测；#13 拆分出 #16 聊天与消息、#17 图片/文件/表情、#18 通知、#19 联系人/搜索/群助手，并回链 #13；w6 归 #1 验证；#5 返回手势并入 #6，群管/等级头衔/Zygisk 留 #5；#8 通知重复归 #1，只留农场入口；#6/#9/#10/#15 等补信息。详见「Open issues 整理」。
+- [P1] 验收 v1.1.4 双返回计时器修复（已安装到 `7d047e79` 并重启，versionCode 37，APK sha256 `e1434378…`；QQ 已 force-stop，请从桌面打开）：开启开关→首页第一次返回 Toast→切到联系人再回消息页（2 秒内）按返回应再次 Toast 而非退出；首页第一次返回 Toast 后按 Home 回桌面再回来（2 秒内）按返回应再次 Toast；正常连续两次返回仍退出；验收后开关恢复关闭。
+- [P1] Open issues 整理完成（20:19 首轮 + 21:40 #13 拆分）：#1/#2/#7 标 `needs-verification`，等 reporter 用 v1.1.3 或最新 v1.1.4 复测；#13 拆分出 #16 聊天与消息、#17 图片/文件/表情、#18 通知、#19 联系人/搜索/群助手，并回链 #13；w6 归 #1 验证；#5 返回手势并入 #6，群管/等级头衔/Zygisk 留 #5；#8 通知重复归 #1，只留农场入口；#6/#9/#10/#15 等补信息。详见「Open issues 整理」。
 - [P1] QQ 9.3.95 其它桥接功能回归（聊天收发/群文件/群管理/通知跳转），设备 `3B164300U8A00000`。
 - [P2] 群公告次级数据源：SSO 0x852_48 的 auth 反射（`I0(long)` 返回空）与本地 `TroopNotificationCache` 混淆字节仍待适配（H5 可用后优先级低）。
 
 ### 已知问题
 
-- v1.1.4 工作树已构建（versionCode 37 / 1.1.4，APK 4,897,325 B，sha256 `e1434378…`），尚未发布或装机；真机点按验收待补。
-- 测试机当前安装的是工作树 36 版 P1 修复包（sha256 `392f7309…`），尚未完成人工点按验收；v1.1.4 发布后覆盖安装并验收。
+- v1.1.4 已发布（`22a4922` / tag `37-1.1.4`，主仓与镜像 asset digest 与本地一致）；真机 `7d047e79` 已安装 versionCode 37、LSPosed 重注册并重启，QQ 尚未打开，点按验收待补。
+- 双返回计时器 P1 修复随 v1.1.4 发布，已装机但尚未人工点按验收；验收步骤见上方 P1 待办。
 - 冷启后收到 QQ游戏中心公共服务消息时，日志出现 QQ 自身 `BaseAIOUtils [checkUinValid]: uin invalid 0` info 堆栈（经 `QqBridge.ensureConversationUi`），通知仍成功、无崩溃；列为低优先级观察项。
 - 无单元测试；验证方式是编译/构建 + 真机 logcat/截图。
 - 安装脚本 LSPosed DB 拉取曾为空（需手动 su 拷贝 db/wal/shm 跑 `tools/lspd_enable.py`）；模块 APK 路径变了必须重注册。
 - 本网络 github.com DNS 解析到不可达 IP；git push 需 `git -c http.curloptResolve=github.com:443:140.82.113.3 push origin main`。
-- #1/#2/#7 中依赖真实推送/卡片消息的修复仅完成代码与构建，尚无实机日志证据；对应 issue 仍 open，已标 `needs-verification`，待 reporter 用 v1.1.3 复测。
+- #1/#2/#7 中依赖真实推送/卡片消息的修复仅完成代码与构建，尚无实机日志证据；对应 issue 仍 open，已标 `needs-verification`，待 reporter 用 v1.1.3 或最新 v1.1.4 复测。
 - #6/#5 在 QQ 9.2.55 复测未复现返回退出/返回敏感；#6 已标 `needs-info`；#5 里群管/等级铭牌功能未实现。
 - 本文件下方为旧历史记录，「未提交」「随下次发版」等是当时状态，以本节为准。
 
 ### Open issues 整理（2026-12-31 20:19 首轮；21:40 二轮）
 
 - 仓库 `HaperWu/ModernQQ` 首轮 10 个 open issue 已统一改标题、打标签、逐条评论；新增 `needs-verification`、`needs-info`、`tracking` 三个标签；首轮未关闭 issue。
-- 状态：#1/#2/#7 = `bug`+`needs-verification`（等 v1.1.3 报告者复测）；#5 = `enhancement`+`needs-info`（返回手势并入 #6，群管/等级头衔/Zygisk 留 #5）；#6 = `bug`+`needs-info`；#8 = `enhancement`（通知重复归 #1，只留农场入口）；#9/#10 = `enhancement`+`needs-info`；#13 = `bug`+`tracking`；#15 = `bug`+`needs-info`。
+- 状态：#1/#2/#7 = `bug`+`needs-verification`（等 v1.1.3 或最新 v1.1.4 报告者复测）；#5 = `enhancement`+`needs-info`（返回手势并入 #6，群管/等级头衔/Zygisk 留 #5）；#6 = `bug`+`needs-info`；#8 = `enhancement`（通知重复归 #1，只留农场入口）；#9/#10 = `enhancement`+`needs-info`；#13 = `bug`+`tracking`；#15 = `bug`+`needs-info`。
 - 21:40 二轮：将 #13 的已复现问题拆成 4 个模块 `bug` issue（均 open）：#16 聊天与消息（w3/w4/w5/w9/w11）、#17 图片/文件/表情（w13/w7/H5/w1/w12）、#18 通知（H3/H10/H-03；w6 归 #1）、#19 联系人/搜索/群助手（w2/w8/w10）；#13 文末追加「维护者拆分索引（2026-12-31）」并评论回链，保留原始记录、频道入口、兼容性备注与代码审计线索。
 - 仍暂缓：关闭 #2/#7；拆分 #5 为功能 issue、#10/#15 独立需求（等报告者回复或用户确认）。
 - 记录：`HANDOFF.md` 20:19、21:40 与 21:55 节有拆分/核查和评论要点；#13 21:55 评论确认频道入口属有意移除，并修正版本号文档；各 issue 最新维护者评论为实际发布内容。
 
 ---
 
+- [x] v1.1.4 发布（2026-12-31 22:45）：P1 双返回计时器修复 + 版本文档修正；release `22a4922` / tag `37-1.1.4` 已推送；主仓与镜像 release 均上传 `ModernQQ-v1.1.4.apk`（4,897,325 B，sha256 `e1434378…`）；测试机 `7d047e79` 已安装 versionCode 37、重注册 LSPosed、重启完成，QQ 未打开，人工点按验收待补（HANDOFF 22:45）。
 - [x] P1 启动取证（2026-12-31 21:09）：`monkey -p com.tencent.mobileqq -c android.intent.category.LAUNCHER 1` 打开 QQ；ModernQQ `onModuleLoaded`/`onPackageReady`/`loadRecentChats: 9 conversations`，FATAL 0，截图 `/tmp/modernqq-p1-open.png`（HANDOFF 20:25）
 - [x] P1 双返回修复装机（2026-12-31 20:24–20:25）：`adb install -r` Success（versionCode 36 / 1.1.3），LSPosed 重注册（enabled=1、scope=com.tencent.mobileqq、clean db sha256 `c84915ea…`），`boot_completed=1`（HANDOFF 20:25）
 - [x] Open issues 首轮整理（2026-12-31 20:19）：10 个 open issue 统一标题/标签/评论，新增 3 个标签；未关闭、未新建子 issue（HANDOFF 20:19）
