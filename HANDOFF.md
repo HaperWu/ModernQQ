@@ -1,3 +1,62 @@
+## 最新发布：v1.1.5（versionCode 38，2027-01-01 01:44）
+
+- 提交与标签：release 提交 `2f044fa`（`release: v1.1.5 (versionCode 38)`）已推送 `main`；远端 tag `38-1.1.5` 指向 `2f044fa`。
+- 仓库与镜像（均已核验）：
+  - 主仓 `https://github.com/HaperWu/ModernQQ/releases/tag/38-1.1.5`：资产 `ModernQQ-v1.1.5.apk`（4,906,549 B）与 `ModernQQ-v1.1.5-zygisk.zip`（9,395,841 B），远端 digest 与本地一致。
+  - LSPosed 镜像仓 `Xposed-Modules-Repo/io.github.haperwu.modernqq`：release `38-1.1.5`（`ModernQQ v1.1.5`）已自动同步，APK sha256 与主仓一致。
+- 产物 sha256：
+  - APK `9695839d34bd6fc3b4f35638ef3dc7e30f7e52aceefebb5d4142a10df99d2b93`（v2 签名证书 sha256 `6eb546daf2edb839e8c9e5b5d539b944278a419598b629faab4904f31ff6c7c3`）
+  - Zygisk ZIP `00c343f5fd9101990537b6adc1e793d29026f0076e6f33b184c977b2fcaa8491`
+- 版本号：`app/build.gradle.kts` 与两处 `module.prop`（LSPosed META-INF 与 Zygisk 包内）均为 `1.1.5` / `versionCode=38`。构建命令 `./gradlew :app:compileDebugKotlin --console=plain` 与 `python3 tools/package_zygisk.py` 均 BUILD SUCCESSFUL。
+- 测试机 `7d047e79`：模块 App 已安装 v1.1.5（versionCode 38）；`/data/adb/modules/modernqq_zygisk/` 文件已更新为 v1.1.5。当前设备在 01:33 被外部切换为 `zygisk_lsposed` 启用、`modernqq_zygisk` 带 `disable`（未擅自改回）；LSPosed v1.1.5 实测主进程与 `:MSF` 均 `loader backend claimed: libxposed` 并正常挂载 UI，`image url download failed` 为 0、无 FATAL，截图 `/tmp/v115-lsposed-ui.png`。
+
+
+## 当前总览（2027-01-01，Zygisk / LSPosed 双模式）
+
+> 2026-12-31 的 v1.1.4 发布记录保留在下方；当前状态以本节为准。
+
+### Zygisk 双模式（阶段 1–3 已落地）
+
+- 目标：同一个 release APK 支持 LSPosed（libxposed API 102）与 Magisk/KernelSU 的 Zygisk（LSPlant + Dobby）两种加载方式。
+- 中立 Hook API：`app/src/main/java/io/github/haperwu/modernqq/hook/HookApi.kt`；LSPosed 适配器 `xposed/XposedHookHost.kt`；Zygisk 注册表/适配器 `zygisk/ZygiskHookHost.kt`。30 个原 `module.hook(...)` 调用点已迁移，Xposed 文件只依赖 `HookHost`；`QqBridge/QqCompat/QqUiHook/UiHost` 通过 `HostState` 取宿主状态，不再引用 `ModernQQModule`（只剩入口类自身与适配器引用）。
+- 共享生命周期：`xposed/ModuleLifecycle.kt`（LSPosed 与 Zygisk 共用，使用中立 `PackageReadyInfo`）；状态 `xposed/HostState.kt`。
+- Zygisk 原生：`app/src/main/cpp/zygisk.cpp`、`zygisk.h`、`CMakeLists.txt`；Zygisk API v4，`preAppSpecialize` 过滤包名与 `:MSF`/`:map` 子进程，`postAppSpecialize` 加载 payload APK + LSPlant，hook `Instrumentation.callApplicationOnCreate` 后调用共享生命周期。payload 与 liblsplant 复制到 QQ files/modernqq。
+- 设置读取：Zygisk 模式不能直接读模块 App 私有目录。新增原生 companion 固定路径读取 `/data/user/<userId>/io.github.haperwu.modernqq/shared_prefs/settings.xml`，在 `preAppSpecialize` 预读并缓存（API v4 的 `connectCompanion()` 此时才有效）；`ZygiskHookHost.getRemotePreferences` 解析并缓存为 `SharedPreferences`；模块 App/设置文件不存在时返回 null 走默认值。实现：`app/src/main/cpp/zygisk.cpp`、`zygisk/ZygiskNative.kt`、`zygisk/ZygiskRemotePreferences.kt`、`zygisk/ZygiskHookHost.kt`。
+- 双注入防护：`ModuleLifecycle.claimBackend()` 用进程级 `System.getProperties()` key `modernqq.loader.backend` claim；Zygisk 先 claim 后 LSPosed 的 `onModuleLoaded/onPackageReady` 会记录 `loader duplicate skipped` 并退出。已实测 LSPosed 与 Zygisk 同时启用时只有 Zygisk 生效。
+- UI 修复：`UiHost.attachToDecor` 每次重新挂载前补挂 ViewTree owner，修复 Activity/decor 重建（以及双加载器混用不同版本 APK 时）ComposeView 抛 `ViewTreeLifecycleOwner not found from DecorView` 的问题。
+
+### 构建产物与验证（测试机 7d047e79，QQ 9.2.55 / versionCode 12840，KernelSU + Zygisk Next）
+
+- `python3 tools/package_zygisk.py` 成功：同时产出 `app/build/outputs/apk/release/app-release.apk`（4,905,393 B，sha256 `4e6ef599d1084e03212728f80b0b7c79a41c6235e773e78ebe76ffdb454b42ac`）与 `app/build/outputs/zygisk/ModernQQ-v1.1.4-zygisk.zip`（9,393,405 B，sha256 `2b3a377d5d1c0911f140e2f6c6e3e7a7e10bb5cfa1f971c503b8a709050545ae`，含 `module.prop`、`customize.sh`、`zygisk/arm64-v8a.so`、`payload/{classes.dex,liblsplant.so,modernqq.apk}`）。
+- `./gradlew :app:compileDebugKotlin --console=plain` 通过（8 tasks，BUILD SUCCESSFUL）；`python3 tools/package_zygisk.py` 内 `:app:assembleRelease` 通过。
+- `dexdump` 检查 release APK 与 payload `classes.dex`：没有 `io.github.libxposed.api.*` 类定义；Zygisk 入口签名与 R8 keep 规则见 `app/proguard-rules.pro`。
+- Zygisk-only：日志 `loader backend claimed: zygisk-lsplant`、`settings preload ok`、`remote prefs loaded`、`onPackageReady`；截图 `/tmp/zygisk-final.png` 显示 Compose UI 正常挂载，无 `FATAL EXCEPTION`。
+- LSPosed-only（最终 APK）：日志 `loader backend claimed: libxposed`、`onModuleLoaded ... backend=libxposed`；截图 `/tmp/lsposed-final.png` 显示 UI 正常挂载。
+- 双加载器启用：同一 APK 同时启用 LSPosed 与 Zygisk，日志出现 `loader duplicate skipped: libxposed active=zygisk-lsplant`；无 FATAL，PID 存活；截图 `/tmp/dual-same-apk.png` 显示 UI。注意两个加载器必须使用同一构建 APK（先前实验曾因 LSPosed 用旧 APK、Zygisk 用新 APK 导致资源/owner 不一致崩溃，已用重新安装同一 APK 验证修复）。
+- 远程设置：临时将模块 App `settings.xml` 的 `ui_mode` 改为 material，重启后截图 `/tmp/remote-material3.png` 为 Material 3；随后已恢复模块 XML 与 QQ 本地 host prefs 为 `miuix`。
+- 模块设置缺失：临时移走 `settings.xml` 并 force-stop 模块 App，Zygisk 仍挂载 Miuix UI、无崩溃。
+- 完整卸载模块 App（2027-01-01 01:01）：`adb uninstall io.github.haperwu.modernqq` 后重启 QQ，Zygisk 日志 `settings preload unavailable`、`companion read settings missing`、`loader backend claimed: zygisk-lsplant`；UI 截图 `/tmp/uninstalled-module-app.png` 正常，无 FATAL；随后已重新安装最终 release APK（versionCode 37）。
+- `:map` 真机触发（2027-01-01 01:00）：root 直接启动 `com.tencent.mobileqq/com.tencent.biz.PoiMapActivity`，Zygisk 日志出现 `preAppSpecialize process=com.tencent.mobileqq:map`、`map process snapshot hook installed`、`location snapshot saved: maptest.png`；截图 `/tmp/maptest.png` 为 1440x720 腾讯地图，文件在 QQ `files/modernqq/maptest.png`（测试后已删除）。注意测试前必须确认 `modernqq_zygisk/disable` 不存在，否则 `:map` 不会注入。
+- 2027-01-01 01:05：以上两项 P0 验证并更新 HANDOFF/TODO 后执行 `./gradlew :app:compileDebugKotlin --console=plain`：`BUILD SUCCESSFUL`（`UP-TO-DATE`，8 tasks）。
+- 2027-01-01 01:08 Zygisk 模式既有功能初步回归：主进程与 `:MSF` 均 `loader backend claimed: zygisk-lsplant`；`loadRecentChats: 9 conversations, avatars=8, c2cAvatars=6/7, groupAvatars=2/2`、`loadContacts: 3 friends`；消息页群预览显示发送者昵称 `大肥鱼已老实版`（截图 `/tmp/zygisk-regression.png`）；`:MSF` 日志 `mipush: hooks installed click=true arrived=true`、`notify: native chat suppression hooked=2` 与 `notify: post chat=tim_2_961114239 title=PenOSCrack 交流群 ... channel=m3tim_messages`；`dumpsys notification` 存在 `m3tim_messages` 通道（应用位于前台，未保留活动通知记录）。日志仍有两条 `image url download failed ... FileNotFoundException`，图片下载/画廊回归待查。
+- 独立 App：`am start -n io.github.haperwu.modernqq/.ui.LauncherAlias` 进程存活，无 FATAL。
+- 上一轮 Zygisk 回归结束时的设备状态（截至 01:09）：LSPosed 曾通过 `disable` 禁用、Zygisk 模块启用；01:33 后设备外部状态变为 LSPosed 启用、Zygisk 模块目录带 `disable`，最新状态见顶部 v1.1.5 发布记录。
+
+- 2027-01-01 01:23 图片 URL 失败根因与修复（`QqBridge.kt`）：
+  - 根因（两名子代理独立核实）：`multimedia.nt.qq.com.cn` 无 `rkey` 裸 URL 直接 HTTP GET 恒 400 `invalid rkey`（`FileNotFoundException` 来自 `connection.inputStream`），LSPosed 日志同样有 `image url download failed`，与 Zygisk 加载器无关。
+  - 修复：`requestImageUrlDownload` 跳过无 `rkey` 的 `multimedia.nt.qq.com.cn` 裸链、`.part` 落盘后 rename、失败清理 `urlImageDownloadStarted` 与 `urlImageReadyCallbacks`；`scheduleNotificationImageRefresh` 改调 `requestPicThumb`（内核同时下缩略图 2 和原图 1、有 `pic:` 去重），不再调 `requestVideoThumb` 或重复 `requestOriginalImageDownload`；内核完成回调和签名 URL 回调改调新增的 `refreshPostedNotificationImage`（`recoverBuilder` 只补 `largeIcon` + `setOnlyAlertOnce(true)`，`notifyImageRefreshedIds` 去重），避免重跑 `maybePostMessageNotification` 导致 `appendNotifyLine` 消息行重复与未读虚增。
+  - 构建：`./gradlew :app:compileDebugKotlin --console=plain` BUILD SUCCESSFUL（1 executed）；`python3 tools/package_zygisk.py` 成功，zip sha256 `1c2a6e2ec7ab65dc895572fb058db5d02112ffc0bfc830f7a1185e1c91ef5557`，release APK sha256 `d45a06769924f1218198486a3052c207c4582c608e893bc61d76a1b1b6d8c922`（未 bump versionCode 37）。
+  - 部署：把 zip 内 `payload/classes.dex` 和 release `modernqq.apk` 直接替换到 `/data/adb/modules/modernqq_zygisk/payload/`（companion 每次进程 specialize 从这里复制到 QQ `files/modernqq/`，只 `adb install -r` App 不会更新 Zygisk payload），并 `adb install -r` 模块 App。
+  - 真机验证（Zygisk-only，`7d047e79`）：前台启动 30s 与切后台 75s 两轮日志（`/tmp/imgfix-modernqq.log`、`/tmp/imgfix-bg.log`）中 `image url download failed` 均为 **0**、`download image url:` 均为 0、无 FATAL；截图 `/tmp/imgfix-screen.png` 与 `/tmp/imgfix-final-ui.png` 消息列表正常。后台窗口实际收到 PenOSCrack 群多条新消息：原生通知被 `notify: hold native chat id=512` 抑制并 `notify: held native handled by module`，模块自建通知多次 `notify: post ... channel=m3tim_messages`，`dumpsys notification` 存在 `m3tim_messages` 的 `NotificationRecord`（`id=-2076424129`，actions=2）。独立 App `LauncherAlias` 启动 PID 存活。
+  - `dexdump` 复核精确口径：`io.github.libxposed.api.*` 类 = **0**；`io.github.libxposed.service.*` 类 = **32**（模块 App 独立形态用的 AIDL/RemotePreferences 客户端类，Zygisk 不会初始化），README 已同步措辞。
+  - 待用户人工验收：发一张未缓存新图触发 `refreshPostedNotificationImage` 大图回填、聊天图片查看器/左右滑画廊、通知点击跳转与快捷回复、真实后台推送。
+
+### 剩余风险 / 下一步（Zygisk）
+
+1. 双加载器“同一 APK”约束需在文档/发布说明中强调；不同构建 APK 混用时资源 ID 不一致会让 ViewTree owner 失效。
+2. 最后需要按项目流程更新 HANDOFF/TODO/DECISIONS，并在文档改动后再跑一次 `python3 tools/package_zygisk.py` / `./gradlew :app:compileDebugKotlin --console=plain`；不要提交 commit。
+3. 验证 `:map` 前须确认 Zygisk 模块未被 `disable` 标记停用；当前测试机已恢复 Zygisk 启用、LSPosed 禁用。模块 App 已重装最终 release APK。
+
 ## 交接总览（2026-12-31，接手 AI 先读这里）
 
 > 下方是按时间顺序的旧工作记录（约 3300 行，含每轮构建/装机/验证细节）；当前状态以本节为准。

@@ -1,3 +1,22 @@
+- [x] 发版 v1.1.5（versionCode 38）：提交 `2f044fa`、tag `38-1.1.5`、主仓与 Xposed-Modules-Repo 镜像仓 Release 均已完成并核对 sha256；测试机模块 App 与 Zygisk 模块文件均已更新到 v1.1.5，LSPosed 模式启动回归通过。
+
+## 当前交接快照（2027-01-01，Zygisk / LSPosed 双模式）
+
+### 正在进行
+- Zygisk 模式阶段 1–3 已实现并完成真机验证：中立 Hook API/状态迁移、Zygisk+LSPlant payload 注入、companion 预读模块设置、双加载器 claim 防护、`UiHost` ViewTree owner 重挂修复、`tools/package_zygisk.py` 刷机包。
+- 测试机 `7d047e79` 当前：LSPosed 禁用（`disable` 标记），Zygisk 模块启用，模块 App 安装最终 release APK；QQ 9.2.55。
+- 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。
+
+### 待办（按优先级）
+- [x] 在真机触发 `:map` 地图 Activity，确认 `installMapSnapshot` 与 `:map` 进程日志（2027-01-01 01:00：`map process snapshot hook installed`、`location snapshot saved: maptest.png`，截图 1440x720）。
+- [x] 完整卸载模块 App 后验证 Zygisk 启动（2027-01-01 01:01：`settings preload unavailable`，UI 正常无 FATAL；已重装 release APK）。
+- [x] 按发布流程复核 `tools/package_zygisk.py` 产物与 `dexdump`（2027-01-01：`io.github.libxposed.api.*` 类 0 个，`libxposed.service.*` 32 个为独立 App 客户端 AIDL 类；payload 大小 9,241,308 B 单 `classes.dex`；已在模块目录热更新 payload 并 `adb install -r` 新 release APK 验证）。
+- [x] Zygisk 模式聊天列表回归（2027-01-01 01:08）：9 会话、联系人 3 人、头像加载 8 个；群预览显示发送者昵称，截图 `/tmp/zygisk-regression.png`。
+- [x] Zygisk 模式通知 hook 安装与转写日志（2027-01-01 01:08）：`:MSF` 的 mipush/NotificationManager 安装成功，日志有 `notify: post ... channel=m3tim_messages`，通道存在；真实后台推送仍待触发。
+- [x] 查明 `image url download failed` 并修复（2027-01-01）：非 Zygisk 问题（LSPosed 日志同型），原因为裸 URL 缺 `rkey` 触发 HTTP 400 `invalid rkey`；已改为跳过无 rkey 裸链、通知图片走 `requestPicThumb` 内核下载并在完成时原地补 `largeIcon`，真机 Zygisk 前台/后台窗口 `image url download failed` 均为 0。
+- [ ] 图片/大图通知补图真机验收：需用户向群里发一张新图（未缓存）后观察 `requested pic thumb` / `richmedia complete` / `notify: image refreshed`，以及聊天内图片与左右滑画廊正常显示。
+- [P2] 若以后同时启用 LSPosed 与 Zygisk，要求两处使用同一构建 APK；考虑在 README/安装脚本中加版本提示。
+
 ## 当前交接快照（2026-12-31）
 
 ### 正在进行
