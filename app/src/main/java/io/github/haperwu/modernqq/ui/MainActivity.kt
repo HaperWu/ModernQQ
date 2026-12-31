@@ -62,6 +62,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -645,6 +648,22 @@ private fun MainScreenBackHandler(
     val context = LocalContext.current
     val activity = LocalActivity.current
     var lastExitBackAt by remember { mutableStateOf(0L) }
+
+    // 只认可连续的两次返回：切 Tab 或宿主退到后台后，之前的计时失效。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                lastExitBackAt = 0L
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(mainState.selectedPage, enableDoubleBackExit) {
+        lastExitBackAt = 0L
+    }
+
     val isPagerBackHandlerEnabled by remember(enableDoubleBackExit) {
         derivedStateOf {
             navController.current() is Route.Main && navController.backStackSize() == 1 &&

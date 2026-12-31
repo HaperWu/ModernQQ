@@ -7,9 +7,9 @@
 **差异集中在产品层（版本号、权限、组件名、落盘目录）**，这些必须由候选列表 + 分层回退来兜。
 
 - 宿主包名：`com.tencent.mobileqq`
-- 实测基线：**QQ 9.3.75（versionCode 16920）**；已验证兼容 **QQ 9.3.95（versionCode 17218，Android 17）**
+- 实测基线：**QQ 9.3.75（versionCode 16580）**；已验证兼容 **QQ 9.3.95（versionCode 17218，Android 17）**
 - 模块作用域：`app/src/main/resources/META-INF/xposed/scope.list` = `com.tencent.mobileqq`
-- 日志 TAG：`ModernQQ`（启动时会打 `ModernQQ host com.tencent.mobileqq 9.3.75 (16920)`）
+- 日志 TAG：`ModernQQ`（启动时会打 `ModernQQ host com.tencent.mobileqq 9.3.75 (16580)`）
 
 ---
 
@@ -25,7 +25,7 @@
 | FileProvider | `com.tencent.tim.fileprovider` / `.external.fileprovider` | `com.tencent.mobileqq.fileprovider` / `.external.fileprovider` | 只能来自 `HostPaths.FILE_PROVIDER_AUTHORITIES`，不要硬编码 |
 | 磁盘目录 | `Android/data/com.tencent.tim/Tencent/Tim/...` | `Android/data/com.tencent.mobileqq/Tencent/QQ_Images/...`（历史上也出现过 `Tencent/QQ/...`） | 走**候选列表**，命中即用，全不命中只是少张图 |
 | 进程集合 | 相对简单 | 多进程：`:qzone`、`:msf`、`:qzone_plugin`、`:openSdk` 等 | 只在主进程装 hook，否则子进程可能被类初始化顺序带崩 |
-| 版本节奏 | 4.1.x 起 | 9.3.x 起（16920 为基线） | 混淆名/字段名差异更大，必须接口优先 |
+| 版本节奏 | 4.1.x 起 | 9.3.x 起（16580 为基线） | 混淆名/字段名差异更大，必须接口优先 |
 | 产品权限 | TIM 版 prodID | QQ 正式版 prodID | 同一 kernel 命令在两边的可用性不同，失败返回 `-10122` |
 
 ---

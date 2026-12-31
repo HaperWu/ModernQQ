@@ -249,7 +249,7 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.mobileqq/com.tencent.mobile
 
 ## 6. 桥接开发要点
 
-- **反编译优先**：QQ（实测基线 9.3.75 / versionCode 16920）大量混淆名会变（JADX 合成字段名运行时不存在，如 `c.a.f118264c` 就踩过坑）。**先用反编译确认真实类/方法/字段名，再用反射**；优先公开方法，避免私有混淆字段。
+- **反编译优先**：QQ（实测基线 9.3.75 / versionCode 16580）大量混淆名会变（JADX 合成字段名运行时不存在，如 `c.a.f118264c` 就踩过坑）。**先用反编译确认真实类/方法/字段名，再用反射**；优先公开方法，避免私有混淆字段。
 - **产品级禁用**：kernel 命令返回 `-10122 Product does not have permission` 时，改走 QQ 自己的 QRoute/旧版通道（历史上管理员、踢人、支持/拒绝好友申请、群简介、语音发送、贴纸发送都这样解决）。
 - **回调**：kernel 回调接口用 `Proxy` + `awaitCallback`（支持宿主 ClassLoader）；主线程阻塞操作严禁在 UI 线程执行。
 - **映射完整性**：新元素类型（如 MarketFace）要同时考虑单元素 `describeElements` 与混排 `describeElementsWithParts` 两条路径，并确保文本合并循环不会吞掉它。

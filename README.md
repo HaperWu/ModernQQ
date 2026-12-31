@@ -7,7 +7,7 @@
 > **项目定位**：不做「外观彩蛋」也不做「小修小补」，而是把 QQ 的界面层整体换成一套自己写的 Compose UI——
 > 页面结构、导航、弹层、主题全部由本项目控制，QQ 只作为数据与能力内核。
 >
-> **宿主基线**：QQ **9.3.75**（versionCode 16920），实测环境 Android 14+ / LSPosed（libxposed API 102）。
+> **宿主基线**：QQ **9.3.75**（versionCode 16580），实测环境 Android 14+ / LSPosed（libxposed API 102）。
 > 换 QQ 版本请先过一遍 [docs/QQ适配.md](docs/QQ适配.md) 的升级检查清单。
 
 ---
@@ -62,7 +62,7 @@
    ```
 
 5. 首次进入若仍是 QQ 原生界面，先确认：作用域勾对了没、QQ 是否已登录（**登录页不挂载 UI**，这是有意为之）、
-   模块是否真的加载（`logcat -s ModernQQ` 应能看到 `ModernQQ host com.tencent.mobileqq 9.3.75 (16920)`）。
+   模块是否真的加载（`logcat -s ModernQQ` 应能看到 `ModernQQ host com.tencent.mobileqq 9.3.75 (16580)`）。
 
 > 独立 App 形态（不启用模块）：直接打开 APK 即可预览全部页面，数据为内置示例；不装 QQ 也不会崩。
 

@@ -1,3 +1,33 @@
+## 15. v1.1.3 交接决策（2026-12-31）
+
+- **「两次返回退出」做成可选开关（默认关）**
+  - 背景：用户要求消息首页返回第一次提示、再按一次才退出。
+  - 选择：新设置项 `enableDoubleBackExit`（prefs key `enable_double_back_exit`，默认 false，加入 `UI_SETTINGS_KEYS`），主题设置页 Material + Miuix 双 UI 提供开关；`ui/MainActivity.kt` 的 `MainScreenBackHandler` 仅在 `Route.Main && backStackSize()==1 && selectedPage==0` 且开关开启时生效：第一次返回记时间并 Toast「再按一次返回退出」，`DOUBLE_BACK_EXIT_WINDOW_MS = 2000L` 内再返回才 `activity.moveTaskToBack(true)`；非首页页面返回仍先 `animateToPage(0)`。
+  - 原因：不改变默认返回手感；退出走 `moveTaskToBack` 而非 kill，保持 QQ 后台存活。
+  - 影响文件：`ui/MainActivity.kt`、`ui/ModernQQRoot.kt`、`ui/viewmodel/MainActivityUiState.kt`、`ui/viewmodel/MainActivityViewModel.kt`、`ui/viewmodel/SettingsViewModel.kt`、`ui/screen/settings/SettingsUiState.kt`、`ui/screen/colorpalette/ColorPaletteUiState.kt`、`ui/screen/colorpalette/ColorPaletteScreen.kt`、`ui/screen/colorpalette/ColorPaletteScreenMaterial.kt`、`ui/screen/colorpalette/ColorPaletteScreenMiuix.kt`、`data/repository/SettingsRepository.kt`、`data/repository/SettingsRepositoryImpl.kt`、`app/src/main/res/values/strings.xml`。
+
+- **issue #1/#2/#7 的处理策略：只改代码确认存在的缺口，已实现项保留不动**
+  - 背景：用户指定处理 #1（系统推送通知）、#2（聊天页）、#7（图片展示）。
+  - 选择：① `NativeNotifyHook.SUPPRESS_CHANNELS` 与 `QqBridge.NATIVE_CHAT_CHANNELS` 加入 `CHANNEL_ID_THIRD_PUSH_MSG`（厂商推送 HMS/OPush 的「新消息通知」channel）；② `QqBridge.timNotificationIconRes()` 改用 `notifyContext()` 的宿主包名查图标候选（`qui_notify`/`notification_icon`/`qq_notification_icon`/`icon_recent_lbs_hello_notify_small`/`notification_icon_small`，drawable/mipmap），兜底 `applicationInfo.icon` 再 `stat_notify_chat`；③ 新增 `QqBridge.resolveSenderDisplayName(record, chatId, senderUid, senderUin, isGroup)`，跳过与 QQ 号相同的占位值、群聊查 `groupMembersCache[groupCode]?.list`、单聊回落 peerName，接入 `mapMsgRecord` 与 `notifyPreview(record, chatId)`；④ `ChatDetailScreen.openArkCard` 将 http(s) 链接一律先交 `ExternalLink.open`（Custom Tabs / QQ 浏览器），失败再交宿主 `openArkUrl`，非 http 的 QQ scheme 才走宿主 `openArkUrl`/`openArkJumpUrl`；⑤ #1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对已在 v0.9.6+（`01a203b`）实现，未改代码。
+  - 原因：QQ JumpActivity 对普通网页链接常启动后自行销毁；厂商推送 channel 不在压制/清理集合导致重复与 TIM 图标；群成员 record 里 sender 名是 QQ 号占位。
+  - 影响文件：`xposed/NativeNotifyHook.kt`、`xposed/QqBridge.kt`、`ui/screen/chat/ChatDetailScreen.kt`。
+
+- **发布门禁与「设备离线」处理**
+  - 背景：v1.1.3 发布时 `adb devices` 无设备（`7d047e79` 离线）。
+  - 选择：构建、commit/tag、push、两仓库 release、文档照常完成，但在 HANDOFF/TODO/汇报中明确写「未做 v1.1.3 装机验证」，不把未做写成已做；装机验证作为下一步唯一最小任务。
+  - 原因：发布物与仓库状态可追溯；真机结论必须来自实际日志/截图。
+  - 影响文件：`HANDOFF.md`、`TODO.md`。
+
+- **GitHub 推送网络 workaround**
+  - 背景：本机 `github.com` DNS 返回不可达 IP `57.155.223.240`，直接 `git push` 两次超时/SSL EOF；`api.github.com` 与 `gh release` 正常。
+  - 选择：`git -c http.curloptResolve=github.com:443:140.82.113.3 push origin main`（tag 同参数），再用同参数 `ls-remote` 核对远端指向；不改 hosts、不写 git config。
+  - 原因：Git 2.56.1 支持 `http.curloptResolve`；按次覆盖，避免污染全局配置与 DNS。
+  - 影响文件：无（命令级 workaround，写入 HANDOFF）。
+
+- **发布流程（延续既有约定，本轮再次确认）**
+  - 顺序：bump `app/build.gradle.kts` 与 `app/src/main/resources/META-INF/xposed/module.prop` → `./gradlew :app:assembleRelease --console=plain` → commit `release: vX (versionCode N)` + tag `N-vX` → push → 两仓库 `gh release` 上传 `ModernQQ-vX.apk` → 真机 install/verify（离线则注明待补）→ docs commit（`docs: vX 发布记录`）→ push。
+  - 影响文件：`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop`、`HANDOFF.md`、`TODO.md`。
+
 ## 14. Material3TIM v0.3.0 → ModernQQ 迁移策略（2026-12-19）
 
 - 背景：上游 `linx3141/Material3TIM` v0.2.0（`ab6d869`）→ v0.3.0（`404215d`）共 58 个 commit、125 个文件、+14,081/-1,725；ModernQQ 已独立演化到 0.9.7，架构与命名均以 ModernQQ 为准。

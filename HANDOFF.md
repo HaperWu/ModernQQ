@@ -1,3 +1,138 @@
+## 交接总览（2026-12-31，接手 AI 先读这里）
+
+> 下方是按时间顺序的旧工作记录（约 3300 行，含每轮构建/装机/验证细节）；当前状态以本节为准。
+
+### 项目是什么
+
+ModernQQ 是 LSPosed / libxposed 模块（包名 `io.github.haperwu.modernqq`），在 QQ（`com.tencent.mobileqq`，NT 架构）进程内挂全屏 Jetpack Compose 自写 UI 接管 QQ 官方界面，保留 Material 3 Expressive 与 Miuix 两套界面风格。`QqBridge.kt` 通过反射调用 QQ 内部类。
+
+### 当前状态
+
+- 版本：**v1.1.4**（`versionCode = 37` / `versionName = "1.1.4"`），`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop` 一致。
+- git：v1.1.4 发版准备中，HEAD 仍 `afa1809 docs: v1.1.3 发布记录`；工作树包含双返回计时器 P1 修复、versionCode 37 与版本文档修正，待 release commit/tag/push。
+- 当前工作树构建产物：`app/build/outputs/apk/release/app-release.apk`，4,897,325 B，sha256 `e14343780a515e86e2c5f10a452b27bc50c87ab8ed17cadbb43291f027f2d191`（v1.1.4，未发布）。上一版 v1.1.3 包为 4,896,225 B，sha256 `4e509ffb072a8bbe0829fdfea0ff281d5637cec5d8cd7d11aa047039577730a7`。
+- Release：v1.1.4 的 tag / 两仓库 release 尚未创建；v1.1.3 的 `36-1.1.3` 已在 `HaperWu/ModernQQ` 与 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 发布。
+- 真机：测试机 `7d047e79`（OPPO/OnePlus，QQ 9.2.55）当前仍安装 20:24–20:25 的工作树 P1 包（versionCode 36 / 1.1.3，sha256 `392f7309…`）；v1.1.4 尚未装机，双返回计时器重置待人工点按验收。另一台 `3B164300U8A00000`（Android 17 / QQ 9.3.95）此前仅验证过 PR #11 的 UI 接管。
+- 无单测：最低验证门槛是 `./gradlew :app:compileDebugKotlin --console=plain` / `assembleRelease`，功能靠真机 `logcat`（TAG `ModernQQ`）+ 截图验收。
+
+### 已完成（近期版本）
+
+- **v1.1.4（已构建，待发布）**：修复「两次返回退出」计时器：切 Tab 或应用退到后台（ON_PAUSE/ON_STOP）后清零，必须重新连续两次返回才退出；同步修正 README/docs 中 QQ 9.3.75 versionCode（16920 → 16580）。
+- **v1.1.3**：主题设置新增「两次返回退出」开关（Material + Miuix；消息首页第一次返回 Toast，2 秒内再按一次 `moveTaskToBack`）；issue #1/#2/#7 修复：`CHANNEL_ID_THIRD_PUSH_MSG` 纳入原生通知压制/清理、通知小图标改用宿主 QQ 资源、群聊发送者昵称（聊天+通知预览）、三方 ARK 卡片 http(s) 优先 ExternalLink；#1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对为 v0.9.6+ 已实现。
+- **v1.1.2**：Miuix iOS-like 悬浮底栏「我的」点不到（复制层 isSample 不挂 longPressTab 指针输入）。
+- **v1.1.1**：合并 PR #11，QQ 9.3.95 / Android 17 生命周期 hook 适配（`hookHostLifecycle` 补 onResume/onWindowFocusChanged）。
+- **v1.1.0**：撤回消息「重新编辑」（持久化、多条互不覆盖）；频道列表去「[无消息]」。
+- **v1.0.6–v1.0.4**：通知「不推送 @全体成员」+ 例外群聊；免打扰群「收进群助手」；群公告 p_skey 动态反射修复。
+- **v1.0.0–v1.0.2**：Material3TIM v0.3.0 迁移收尾、通知选项独立子页、通知「标为已读」、通知 id 去重与回复按钮修复。
+
+### 未完成 / 待确认
+
+- [P1] v1.1.4 真机安装与点按验收：开启双返回→首页第一次返回 Toast→切 Tab 或退回桌面再回来（2 秒内）按返回应重新 Toast 而非退出；2 秒内连续两次返回才退出。当前测试机装的是工作树 36 版 P1 包，v1.1.4（37）尚未装机。
+- [P0] 真实消息触发确认 v1.1.3 项：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方 ARK 卡片跳转。
+- [P1] Open issues 整理：20:19 首轮完成 10 个 open issue 统一标题/标签/逐条评论（全部保持 open）；21:40 二轮把 #13 的已复现问题拆为 4 个模块子 issue：#16 聊天与消息、#17 图片/文件/表情、#18 通知、#19 联系人/搜索/群助手，并回链到 #13。w6 归 #1 验证；#13 保留原始记录、频道入口、兼容性备注和代码审计线索。详见 20:19 / 21:40 / 21:55 记录；21:55 已确认频道入口属有意移除，并修正 README/docs 中 QQ 9.3.75 versionCode（16920 → 16580）。
+- [P1] QQ 9.3.95 其它桥接功能回归（聊天收发/群文件/群管理/通知跳转）。
+- [P2] 群公告次级数据源（SSO 0x852_48、本地 TroopNotificationCache）。
+
+### 已知问题 / 注意
+
+- 测试机安装：`./tools/install_and_enable.sh 7d047e79` 第 4 步曾出现 LSPosed DB 拉取为空。workaround：su 把 `/data/adb/lspd/config/modules_config.db`（及 `-wal`/`-shm`）拷到 `/data/local/tmp/modernqq-config.db*` → `adb pull` → 运行 `python3 tools/lspd_enable.py /tmp/modernqq-lspd/modules_config.db com.tencent.mobileqq`（enabled=1、scope=`com.tencent.mobileqq`）→ 推回并删 wal/shm → 重启。模块 APK 路径变更后必须重注册再重启。
+- 本网络 `github.com` DNS 返回不可达 IP `57.155.223.240`。push 用 `git -c http.curloptResolve=github.com:443:140.82.113.3 push origin main`（tag 同理）可通；`api.github.com` 正常。
+- AGENTS 规则：不模拟点击/输入做功能测试（`am force-stop com.tencent.mobileqq` 后由用户从桌面点开 QQ）；两套 UI（`*Material.kt` / `*Miuix.kt`）同步改；桥接失败返回 false/null + 日志；宿主包名/路径收口 `HostPaths.kt`；不擅自 commit/push、日常小修不 bump 版本；每次改动更新 `HANDOFF.md` 与 `TODO.md` 并跑构建。
+- 旧 TODO 历史条目里的「未提交」「随下次发版」是当时记录，以顶部快照为准。
+
+### 下一步最小任务
+
+1. 完成 v1.1.4 的提交/推送/两仓库 release，并安装到测试机 `7d047e79`；随后请用户人工点按验收双返回计时器：开启开关→首页第一次返回 Toast→切到联系人再回消息页（2 秒内）按返回应再次 Toast 而非退出；首页第一次返回 Toast 后按 Home 回桌面再回来（2 秒内）按返回应再次 Toast；正常连续两次返回仍退出；验收后把开关恢复关闭。详见 TODO 的 P1 待验收项。
+2. 保持 v1.1.3 其余项不动，等待一次真实 HMS/OPush 推送与一条三方 ARK 卡片消息，核对通知不重复、小图标、通知内群聊昵称与卡片跳转。
+3. 回归主题设置页开关、群聊发送者昵称、图片左右滑 + 宫格画廊；待对应报告者在 issue 中确认后，按需关闭 issue #1/#2/#7，不顺手开发新功能。
+4. Open issues 已完成 #13 的模块拆分（#16–#19，见 21:40）；#5（群管/等级头衔/Zygisk）、#10（空间/半屏选择器）、#15（iOS-like 崩溃）仍暂缓拆分，等需求细节或日志。
+
+### 新 AI 必读文件
+
+- 规则：`AGENTS.md`、`docs/AGENTS-detail.md`、`HANDOFF.md`（本节）、`TODO.md`、`DECISIONS.md`
+- 架构/宿主兼容：`docs/QQ适配.md`、`app/src/main/java/io/github/haperwu/modernqq/xposed/ModernQQModule.kt`、`.../xposed/QqUiHook.kt`、`.../xposed/UiHost.kt`、`.../xposed/HostPaths.kt`、`.../xposed/QqCompat.kt`、`.../xposed/QqBridge.kt`、`.../xposed/NativeNotifyHook.kt`
+- 数据契约 / UI 入口：`.../data/source/AppDataSources.kt`、`.../ui/ModernQQRoot.kt`、`.../ui/MainActivity.kt`、`.../ui/screen/chat/ChatDetailScreen.kt`、`.../ui/screen/chat/ChatImageScreen.kt`、`.../ui/util/ExternalLink.kt`、`.../ui/screen/colorpalette/ColorPaletteScreenMiuix.kt`、`.../ui/screen/colorpalette/ColorPaletteScreenMaterial.kt`、`.../ui/screen/settings/SettingsUiState.kt`、`.../ui/viewmodel/SettingsViewModel.kt`、`.../ui/viewmodel/MainActivityUiState.kt`、`.../ui/viewmodel/MainActivityViewModel.kt`、`.../data/repository/SettingsRepository.kt`、`.../data/repository/SettingsRepositoryImpl.kt`
+- 构建/发布：`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop`、`tools/install_and_enable.sh`、`tools/lspd_enable.py`
+
+（以上 `...` 均指 `app/src/main/java/io/github/haperwu/modernqq/`；仓库根 `/home/haper/Documents/deepseek-harness/ModernQQ/`。）
+
+---
+
+### 22:35 v1.1.4 发版准备（versionCode 37，未提交）
+
+- 内容：P1 `MainActivity.kt` 双返回修复：在 `MainScreenBackHandler` 中注册生命周期观察，`ON_PAUSE`/`ON_STOP` 与 `selectedPage`/`enableDoubleBackExit` 变化时清零 `lastExitBackAt`；版本号 37 / 1.1.4；版本文档修正 QQ 9.3.75 versionCode 16920 → 16580 与 #13 频道入口确认记录。
+- 构建：`./gradlew :app:compileDebugKotlin :app:assembleRelease --console=plain` → **BUILD SUCCESSFUL in 1m 19s**（52 actionable tasks: 22 executed, 30 up-to-date；compile 仅既有 Kotlin 警告）；APK 4,897,325 B，sha256 `e14343780a515e86e2c5f10a452b27bc50c87ab8ed17cadbb43291f027f2d191`。
+- 尚未 commit/tag/push/创建 release；尚未装机。真机点按验收待补。
+
+### 21:55 Open issue #13 收尾：频道入口确认与 versionCode 文档修正（未提交）
+
+- 频道页入口：已确认**有意移除**。`ChatViewModel.kt:58` 固定过滤 `ChannelEntryChatId`，首页不会出现频道伪会话；`Route.Channels` 仍注册在 `ModernQQRoot.kt:381`，但只有 debug 包 `qa_route=channels` 深链可达（`ModernQQRoot.kt:392-402`）。后续不恢复首页入口/设置开关；残留代码是否清理另议。
+- versionCode 备注：确认 QQ 9.3.75 = **16580**，16920 对应 QQ 9.3.85（[TencentVersion 页面](https://hdshare.github.io/TencentVersion/version/QQAndroid.html)等可查）。已将 `README.md`、`docs/QQ适配.md`、`docs/AGENTS-detail.md` 和 `ModernQQModule.kt` 版本日志注释中的 16920 改为 16580；无逻辑改动。全仓 grep `16920` 无命中。
+- w8（归 #19）：`ContactDetailScreen.kt:196-206` 映射会话 profile 时将 remark 固定为空串；`UserProfile` 当前无 remark 字段，而 `QqBridge.kt:11082-11154` 已可从宿主读 remark 但只并入 displayName。修复需加字段并贯通映射，未实施。
+- 验证：`./gradlew :app:compileDebugKotlin --console=plain` → **BUILD SUCCESSFUL in 2s**（1 executed, 7 up-to-date）。未 commit/push、未改版本号、未装机。
+- #13 已评论回链：https://github.com/HaperWu/ModernQQ/issues/13#issuecomment-8255878842
+
+### 21:40 Open issues 二轮：拆分 #13 为 4 个模块子 issue（仅 GitHub，未改代码）
+
+- 来源：#13 `[Tracking] QQ 9.3.75 / v1.1.0 实测问题汇总（17 项）`；按模块新建 4 个 `bug` issue，均保持 open、无 assignee：
+  - #16 `[Bug] 聊天与消息问题（#13 w3/w4/w5/w9/w11）`
+  - #17 `[Bug] 图片、文件与表情问题（#13 w13/w7/H5/w1/w12）`
+  - #18 `[Bug] 通知问题（#13 H3/H10/H-03；w6 归 #1）`
+  - #19 `[Bug] 联系人、搜索与群助手问题（#13 w2/w8/w10）`
+- #13 文末追加「维护者拆分索引（2026-12-31）」并评论回链；原 body 未删改；w6 已由 v1.1.3 修复，验证/关闭归 #1，不重复计入 #18；w11/w13/w2 的「仅 Miuix」标记保留在子 issue 正文。
+- #13 继续跟踪：频道页无入口的去留、QQ 9.3.90 兼容性、README versionCode 笔误、H-01/H-02/H-04/H-06–H-09 代码审计线索；本轮未关闭 issue，未改仓库代码/版本号。
+- 当前 open issue 共 14 个（#1/#2/#5/#6/#7/#8/#9/#10/#13/#15 + #16–#19）；后续可按子 issue 逐项在 v1.1.3 新包复测。
+
+### 20:25 P1 修复装机（等待人工点按验收）
+
+- 设备：`7d047e79`（OnePlus 9 Pro LE2120，Android 16，QQ 9.2.55 / 12840）。
+- 安装前备份：`/tmp/modernqq-lspd-20261231-202430/before/` 保存设备 LSPosed `modules_config.db`（sha256 `b042bd05514d8f0c2a188ca269f3cca296c6c9f48faf2daabf9bc3b1d5498bf4`）、`-wal`（8272 B）、`-shm`（32768 B）；完整性校验 `ok`，modules 4 / modules_state 4 / scope 5。
+- `adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` → `Success`；`dumpsys package` 核对 `versionCode=36 / versionName=1.1.3`；新 APK 路径 `/data/app/~~96hvsDjK8RfH-cuXfAU7eQ==/io.github.haperwu.modernqq-CpFtLKyYmlc0Y0WDRj8Dxw==/base.apk`。
+- LSPosed 重注册：`python3 tools/lspd_enable.py ... io.github.haperwu.modernqq <新APK路径> com.tencent.mobileqq` → `enabled=1`、`scope_request_blocked=0`、scope=`com.tencent.mobileqq`、`wal checkpoint: ok`；用 SQLite backup API 生成一致性单文件，本地 sha256 `c84915eae957bba19face0145686cfdac3c8c6204aa23c6613876ecaafc3c466`，推回设备后 `sha256sum` 一致；删除旧 WAL/SHM，`adb reboot` → `boot_completed=1`（16s）。
+- 已确认 `versionCode=36 / versionName=1.1.3`，执行 `adb shell am force-stop com.tencent.mobileqq` 并 `adb logcat -c`。
+- 21:09 启动取证（用户授权由 AI 自行打开）：`adb shell input keyevent KEYCODE_WAKEUP` + `wm dismiss-keyguard` + `monkey -p com.tencent.mobileqq -c android.intent.category.LAUNCHER 1`；`mCurrentFocus=com.tencent.mobileqq/.activity.SplashActivity`，ModernQQ 日志出现 `onModuleLoaded` / `onPackageReady` / `loadRecentChats: 9 conversations, avatars=8, c2cAvatars=6/7, groupAvatars=2/2`，FATAL EXCEPTION 0 条；截图 `/tmp/modernqq-p1-open.png` 显示 ModernQQ 会话列表。尚未做双返回人工点按验收，未 commit/push。
+
+### 20:19 Open issues 首轮整理（GitHub 仅标题/标签/评论，未关闭）
+
+- 范围：`HaperWu/ModernQQ` 10 个 open issue；`gh auth status` 确认当前账号 HaperWu。本轮不改代码、不关闭 issue、不新建子 issue（避免一次批量新建约 11 个 issue）。
+- 新增标签（3 个）：`needs-verification`（`fbca04`）、`needs-info`（`d4c5f9`）、`tracking`（`1d76db`）；未引入 priority 标签。已核对现有默认标签为 bug / documentation / duplicate / enhancement / good first issue / help wanted / invalid / question / wontfix。
+- 标题/标签/评论整理（均保持 open，最新维护者评论为实际发布内容）：
+  - #1 → `[Bug] 通知重复/图标、群昵称、频道、相册与相机问题`，`bug`+`needs-verification`；评论说明 v1.1.3 已修项、仍需真实 HMS/OPush 推送验证，并请补 QQ/Android/ROM/UI 与 `logcat`。
+  - #2 → `[Bug] 聊天页三方卡片打不开与图片不能左右滑`，`bug`+`needs-verification`；说明卡片修复已由 v1.1.3 覆盖、图片左右滑与画廊更早已实现并真机验证过，请用 v1.1.3 复测；通知重复归 #1。
+  - #5 → `[Feature] 群聊/群管、等级头衔与 Zygisk 安装`，`enhancement`+`needs-info`；返回手势敏感/连跳并入 #6，请补具体群管能力、入口与版本。
+  - #6 → `[Bug] 聊天界面按返回直接退出 QQ`，`bug`+`needs-info`；QQ 9.2.55 暂未复现，请补版本/ROM/手势/录屏/ModernQQ 日志并确认「两次返回退出」开关。
+  - #7 → `[Bug] 超长图放大模糊、图片不能左右滑与缺少画廊入口`，`bug`+`needs-verification`；说明长图区域解码、左右滑/画廊（v1.1.2 已验证）现状，请用 v1.1.3 复测三项。
+  - #8 → `[Feature] 增加 QQ 农场入口`，`enhancement`；通知重复归 #1，本 issue 只留农场入口，请补进入路径/期望位置/版本。
+  - #9 → `[Feature] 支持戳一戳`，`enhancement`+`needs-info`；正文为空，请补入口/交互、版本、双 UI 和文案要求。
+  - #10 → `[Feature] 增加 QQ 空间入口与原版半屏图片选择`，`enhancement`+`needs-info`；请分别补流程、版本与 UI；需求明确后可拆两条。
+  - #13 → `[Tracking] QQ 9.3.75 / v1.1.0 实测问题汇总（17 项）`，`bug`+`tracking`；先 tracking 不关闭，请确认是否在 v1.1.3 仍复现并附日志；w6 归 #1；频道无入口属有意移除、待转文档；H-01/H-02/H-04/H-06/H-07/H-08/H-09 留作代码审计线索；评论里的 patch 上传失败，请开 PR 或重传。
+  - #15 → `[Bug] 开启 iOS-like 外观后崩溃，需清 QQ 数据恢复`，`bug`+`needs-info`；请补具体开关（Miuix 悬浮底栏风格 vs 页面切换手势）、版本/ROM、崩溃时机与 FATAL 堆栈；说明只清模块数据未必生效，清 QQ 数据是已验证恢复路径。
+- 已执行：`gh label create` ×3、`gh issue edit` ×10、`gh issue comment` ×10；TODO 已同步。代码审计确认：#1-1/#1-3/#2-1 由 v1.1.3 修复，#1-4/#1-5/#1-6/#2-2/#7-1/#7-2/#7-3 更早已实现，#5 返回手势去重在 `HostOwners.kt`；#5 群管/等级头衔/Zygisk、#8 农场、#9 戳一戳、#10 空间/半屏选择器未实现；#15 无配置回退通道。
+- 暂未做：关闭任何 issue；拆分 #13 为模块子 issue、#5 为功能 issue、#10/#15 独立需求（等 reporter 回复或用户确认后再做）。
+
+---
+
+### 20:06 P1 修复：双返回计时器在切 Tab / 后台后重置（未提交）
+
+- 来源：接手审查 P1「两次返回退出计时器未在切页/后台重置」；用户选择先处理 P1。范围最小化，只改返回处理逻辑，不改 UI、不改版本号（仍 versionCode 36 / 1.1.3），未 commit/push。
+- 修改 `app/src/main/java/io/github/haperwu/modernqq/ui/MainActivity.kt`：
+  - 新增导入 `androidx.lifecycle.Lifecycle`、`androidx.lifecycle.LifecycleEventObserver`、`androidx.lifecycle.compose.LocalLifecycleOwner`。
+  - `MainScreenBackHandler` 中新增 `DisposableEffect(lifecycleOwner)`，监听生命周期 `ON_PAUSE` / `ON_STOP` 时把 `lastExitBackAt = 0L`。
+  - 新增 `LaunchedEffect(mainState.selectedPage, enableDoubleBackExit) { lastExitBackAt = 0L }`，切根 Tab 或开关状态变化后重置计时。
+  - 原有逻辑未动：首页第一次返回记录 `SystemClock.uptimeMillis()` 并 Toast `double_back_exit_hint`，`DOUBLE_BACK_EXIT_WINDOW_MS = 2000L` 内第二次返回 `moveTaskToBack(true)`；非首页返回仍先 `animateToPage(0)` 并清计时；默认关闭。
+- 构建验证：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 3s（8 tasks: 1 executed, 7 up-to-date）；`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 13s（44 tasks: 8 executed, 36 up-to-date）。无错误，无新警告。
+- 产物：当前工作树 release APK 4,897,325 B，sha256 `392f73092ce5ddcf58138a015bb526a8e8536df845d2adeb2d9722504599e769`。
+- 未完成：尚未装机、未重注册 LSPosed、未做真机点按验收；测试机当前仍为官方 v1.1.3 包（4,896,225 B / `4e509ffb…`）。人工验收步骤见 TODO 的 P1 项。
+
+### 19:10 接手 AI 完成 v1.1.3 装机与冷启验证
+
+- 设备/基线：`7d047e79`（OnePlus 9 Pro LE2120，Android 16，QQ 9.2.55 / 12840）；安装前模块为 v1.1.2 / versionCode 35。
+- 备份：`/tmp/modernqq-lspd-20261231-190754/current/` 保存 LSPosed `modules_config.db`、`-wal`、`-shm`（db sha256 `261548a18123868a33d582bf987f02eec047ba8b1b5633fce83e37f43c52898e`）。`adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` 成功；安装后核对 `versionCode=36 / versionName=1.1.3`，APK 路径为 `/data/app/~~9eeFXOkLqY-6B7vA8CaPFg==/io.github.haperwu.modernqq-8V4WRBY9SeUdG7I1wzeLgw==/base.apk`。
+- LSPosed 重注册：在备份副本上运行 `python3 tools/lspd_enable.py ... io.github.haperwu.modernqq <新APK路径> com.tencent.mobileqq`（`enabled=1`、`scope_request_blocked=0`、scope=`com.tencent.mobileqq`，`wal checkpoint: ok`）；再用 SQLite backup API 生成一致性单文件并推回，设备端校验 `sha256sum = b042bd05514d8f0c2a188ca269f3cca296c6c9f48faf2daabf9bc3b1d5498bf4`，删除旧 WAL/SHM 后重启，`sys.boot_completed=1`。本轮按更稳流程操作，避开 `tools/install_and_enable.sh` 只推主库并删除 WAL/SHM 的丢配置风险。
+- 冷启验收（`am force-stop com.tencent.mobileqq` 后由用户从桌面点开 QQ）：`topResumedActivity=com.tencent.mobileqq/.activity.SplashActivity`；截图 `/tmp/modernqq-v113.png` 显示 ModernQQ 会话列表（9 个会话）；`ModernQQ` 日志 `loadRecentChats: 9 conversations, avatars=8, c2cAvatars=6/7, groupAvatars=2/2`；`FATAL EXCEPTION` 未命中，crash buffer 中 QQ 记录 0 条。启动期 `onPackageReady` 行未出现在当前 256 KiB logcat 缓冲中，但 UI 与 `loadRecentChats` 桥日志证明模块已生效。
+- 通知链路观察：19:50:33 收到 QQ游戏中心公共服务消息后，`ModernQQ` 记录两次 `notify: post`（count=1 id=-253658895；count=2 id=-253658896），同时 QQ 自身 `BaseAIOUtils [checkUinValid]: java.lang.Throwable: uin invalid 0` 经 `QqBridge.ensureConversationUi` 反射链打出 info 堆栈；无崩溃，通知正常弹出。记录为观察项，不据此判定回归失败。
+- 仍未验证：真实 HMS/OPush 推送不重复、通知小图标、通知内群聊昵称、三方 ARK 卡片跳转；这些需要真实消息触发。前序 v1.1.2/35 上的「两次返回退出」、群昵称、图片左右滑/画廊已有 HANDOFF 17:12/17:52 的设备验证记录，本轮未重复点按。
+
 ### 18:20 发布 v1.1.3（versionCode 36）
 
 - 包含内容：设置「两次返回退出」（HANDOFF 17:12）与 issue #1/#2/#7 修复（HANDOFF 17:52）。

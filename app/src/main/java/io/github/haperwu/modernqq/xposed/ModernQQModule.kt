@@ -111,8 +111,8 @@ class ModernQQModule : XposedModule() {
     }
 
     /**
-     * 把宿主版本打到日志：`host com.tencent.mobileqq 9.3.75 (16920)`（TAG 补上前缀后即
-     * `ModernQQ host com.tencent.mobileqq 9.3.75 (16920)`）。
+     * 把宿主版本打到日志：`host com.tencent.mobileqq 9.3.75 (16580)`（TAG 补上前缀后即
+     * `ModernQQ host com.tencent.mobileqq 9.3.75 (16580)`）。
      *
      * `onPackageReady` 阶段 `ActivityThread.currentApplication()` 常常为 null（Application
      * 还没 attach），这时既没有 PackageManager 也没有 Context。退化策略：主线程 Handler
