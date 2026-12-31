@@ -13319,11 +13319,16 @@ internal object QqBridge {
                 "卡片",
             )
         }
-        val desc = if (miniAppBrand != null) {
+        val rawDesc = if (miniAppBrand != null) {
             ""
         } else {
             arkFirstNonBlank(metaDescRaw, linkDesc)
         }
+        // 部分卡片（如 QQ 群相册）的 meta 里 desc 与 title 完全相同，直接渲染会重复两行同文案；
+        // 与原卡片语义一致：描述与标题/来源重复时不再单独展示。
+        val desc = rawDesc.takeUnless {
+            it.trim().equals(title.trim(), ignoreCase = false)
+        }.orEmpty()
         val previewUrl = arkNormalizeUrl(
             arkFirstNonBlank(
                 candidates.firstNotNullOfOrNull { candidate ->
