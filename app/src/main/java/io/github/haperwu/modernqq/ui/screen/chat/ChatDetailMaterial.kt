@@ -3249,6 +3249,10 @@ private fun ArkCardBubbleMaterial(
                         if (message.arkGroupNotice) {
                             // 群公告 ARK 卡片：进入本群群公告页，不按外部链接打开。
                             onArkGroupNoticeClick(message)
+                        } else if (isFeedTofu &&
+                            openTofuFeedCard(context, jumpUrl, message.arkCandidateUrls)
+                        ) {
+                            // QQ 空间动态豆腐块：已按原生 QZoneFeedResponder 路由打开。
                         } else if (jumpUrl.isNotBlank() && message.arkApp == "com.tencent.miniapp.lua" &&
                             ExternalLink.openInQq(context, jumpUrl)
                         ) {
