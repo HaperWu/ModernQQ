@@ -435,6 +435,9 @@ interface MessageSource {
     /** 打开 QQ 群相册卡片的原生 QZone 页面（IQZoneGroupAlbumArkUtil / IQZoneRouteApi）；已拉起返回 true。 */
     fun openNativeGroupAlbum(url: String): Boolean = false
 
+    /** 用 QZone 原生路由（IQZoneRouteApi.launchQZoneScheme）打开 mqzone:// 链接（空间动态详情等）。 */
+    fun openQZoneScheme(url: String): Boolean = false
+
     /** 触发文件下载（非阻塞，仅发内核 richmedia 请求）；返回是否已发出。 */
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean = false
 

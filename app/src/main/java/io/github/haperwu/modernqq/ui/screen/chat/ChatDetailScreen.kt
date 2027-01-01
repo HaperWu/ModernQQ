@@ -3320,6 +3320,38 @@ internal fun openArkCardFallback(
     DiagLog.record(null, "arkCard: all failed urls=${urls.map { it.take(120) }}")
 }
 
+/**
+ * QQ 空间动态豆腐块（TofuRecordElement）点击：镜像 QQ 9.3.90 原生 QZoneFeedResponder
+ * （busiid 2/20，反编译试验确认）：`busiExtra.jump_schema` 非空时
+ * `Intent(context, JumpActivity).setData(Uri.parse(schema))` 拉起空间动态详情；
+ * 原生注释/通用兜底还有 `jump_h5`（QQ 内置浏览器）。
+ * mqzone:// 先走已实测可用的 IQZoneRouteApi.launchQZoneScheme（与群相册同一条 QZone 原生路由），
+ * 再走 JumpActivity；http(s)（jump_h5）返回 false 交回 openArkCard 按原流程打开。
+ */
+internal fun openTofuFeedCard(context: Context, url: String, candidateUrls: List<String>): Boolean {
+    val urls = (listOf(url) + candidateUrls)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    if (urls.isEmpty()) return false
+    DiagLog.record(null, "arkCard: tofu click url=${urls.first().take(160)} cands=${urls.size}")
+    for (u in urls) {
+        val lower = u.lowercase(Locale.ROOT)
+        if (lower.startsWith("http://") || lower.startsWith("https://")) continue
+        if (lower.startsWith("mqzone://") || lower.startsWith("mqqzone://")) {
+            if (AppDataSources.messageSource?.openQZoneScheme(u) == true) {
+                DiagLog.record(null, "arkCard: opened tofu url=${u.take(160)} via=QZoneScheme")
+                return true
+            }
+        }
+        if (AppDataSources.hostPageSource?.openArkJumpUrl(u) == true) {
+            DiagLog.record(null, "arkCard: opened tofu url=${u.take(160)} via=JumpActivity")
+            return true
+        }
+    }
+    return false
+}
+
 private fun tryOpenArkUrl(
     context: Context,
     url: String,

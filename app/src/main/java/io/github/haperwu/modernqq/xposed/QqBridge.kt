@@ -8946,11 +8946,25 @@ internal object QqBridge {
         return false
     }
 
+    /** 直接用 QZone 原生路由打开 mqzone:// 链接（如空间动态详情 mqzone://arouse/feeddetail?...）。 */
+    fun openQZoneScheme(url: String): Boolean {
+        if (!isHost || url.isBlank()) return false
+        val ctx = hostActivity() ?: appContext() ?: hostContext() ?: run {
+            DiagLog.record(null, "tofuFeed: no context scheme=${url.take(100)}")
+            return false
+        }
+        return launchQZoneScheme(ctx, url, "tofuFeed")
+    }
+
     /** 调用 QZone 原生路由 IQZoneRouteApi.launchQZoneScheme(Context, scheme)。 */
-    private fun launchQZoneScheme(context: Context, schemeUrl: String): Boolean {
+    private fun launchQZoneScheme(
+        context: Context,
+        schemeUrl: String,
+        diagTag: String = "native groupAlbum",
+    ): Boolean {
         val route = qrouteApiClass("com.tencent.qzonehub.api.IQZoneRouteApi")
         if (route == null) {
-            DiagLog.record(null, "native groupAlbum: routeApi=null scheme=${schemeUrl.take(100)}")
+            DiagLog.record(null, "$diagTag: routeApi=null scheme=${schemeUrl.take(100)}")
             return false
         }
         val r = runCatching {
@@ -8960,7 +8974,7 @@ internal object QqBridge {
         }
         DiagLog.record(
             null,
-            "native groupAlbum: launchQZoneScheme ok=${r.isSuccess} scheme=${schemeUrl.take(100)} " +
+            "$diagTag: launchQZoneScheme ok=${r.isSuccess} scheme=${schemeUrl.take(100)} " +
                 "err=${r.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(80) }}",
         )
         return r.isSuccess
@@ -13699,6 +13713,7 @@ internal object QqBridge {
      *  之前只取了标题，导致动态消息被渲染成一条纯文本气泡。 */
     private val tofuEmCodeCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val loggedTofuFeeds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val loggedTofuJumps = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     private fun decodeTofuEmCode(busiid: Long, raw: String): String {
         val text = raw.trim()
@@ -13785,9 +13800,44 @@ internal object QqBridge {
             return if (url.startsWith("http", true)) url else if (url.startsWith("//")) "https:$url" else ""
         }
         val coverUrl = pickCover(background).ifBlank { pickCover(busiExtra) }
-        val candidates = arkExtractCandidateUrls(busiExtra, "").distinct()
-            .filterNot { it == coverUrl }
-        val jumpUrl = candidates.firstOrNull().orEmpty()
+        // QQ 9.3.90 原生点击链路（反编译 QZoneFeedResponder，busiid=2/20）：
+        //   busiExtra 是一个 JSON，点击整个豆腐块时 QZoneFeedResponder 用
+        //   new JSONObject(busiExtra).optString("jump_schema")，非空则
+        //   Intent(context, JumpActivity).setData(Uri.parse(schema)) 拉起原生空间动态页；
+        //   通用 BaseResponder 再兜底读 "jump_h5"（QQ 内置浏览器）。
+        // 之前只用通用正则抽 http 链接，既拿不到 jump_schema（多为 mqzone/mqqapi scheme），
+        // 也常常抽成封面图，导致卡片点不动。
+        fun busiExtraField(raw: String, key: String): String {
+            if (raw.isBlank()) return ""
+            val normalized = raw.trim()
+            val root = runCatching { org.json.JSONObject(normalized) }.getOrNull()
+            val direct = root?.optString(key)?.trim().orEmpty()
+            if (direct.isNotEmpty() && direct != "null") return direct.replace("\\/", "/")
+            val m = Regex("""(?:^|[{,\s])"$key"\s*:\s*"((?:\\.|[^"\\])*)"""").find(normalized)
+            return m?.groupValues?.getOrNull(1)?.let { v ->
+                v.replace("\\/", "/")
+                    .replace("\\u0026", "&", ignoreCase = true)
+                    .replace("\\u002F", "/", ignoreCase = true)
+                    .replace("\\u003D", "=", ignoreCase = true)
+                    .replace("\\u003F", "?", ignoreCase = true)
+            }?.trim().orEmpty()
+        }
+        val jumpSchema = busiExtraField(busiExtra, "jump_schema")
+        val jumpH5 = busiExtraField(busiExtra, "jump_h5")
+        val candidates = (listOf(jumpSchema, jumpH5) + arkExtractCandidateUrls(busiExtra, ""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .filterNot { it == coverUrl || it == background }
+        val jumpUrl = jumpSchema.ifBlank { jumpH5 }
+            .ifBlank { candidates.firstOrNull().orEmpty() }
+        if (isFeed && loggedTofuJumps.size <= 6 && loggedTofuJumps.add(msgId)) {
+            DiagLog.record(
+                null,
+                "tofuFeedJump: msg=$msgId jumpSchema=${jumpSchema.take(260)} " +
+                    "jumpH5=${jumpH5.take(200)} chosen=${jumpUrl.take(260)}",
+            )
+        }
         val previewPath = arkPreviewPath(coverUrl)
         if (previewPath == null && coverUrl.isNotBlank()) {
             Log.i(TAG, "tofuFeed: cover pending msg=$msgId url=${coverUrl.take(120)}")
@@ -34261,6 +34311,7 @@ internal class QqMessageSource : MessageSource {
     override fun openArkUrl(url: String): Boolean = QqBridge.openArkUrl(url)
 
     override fun openNativeGroupAlbum(url: String): Boolean = QqBridge.openNativeGroupAlbum(url)
+    override fun openQZoneScheme(url: String): Boolean = QqBridge.openQZoneScheme(url)
 
 
     override fun openRedPacketMsg(chatId: String, msgId: Long): Boolean =
