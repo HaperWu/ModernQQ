@@ -1,6 +1,16 @@
-## 发布：v1.2.1（versionCode 40，准备提交）
+## 发布：v1.2.1（versionCode 40，已发布）
 
-- 范围：v1.2.0 之后的未提交改动——设管理员/取消管理员同步修复（弹层协程作用域 + 成员角色缓存），群主/管理员徽标参考 QQ 原生色（`#FFC62E` / `#4FD6C8`），群公告页 Material/Miuix 下拉刷新。
+- **提交与 tag**：`1afc0ca release: v1.2.1 (versionCode 40)`，tag `40-1.2.1`，已 push `origin main` 与 tag；本文件与 TODO 随后的发布记录单独以 `docs: v1.2.1 发布记录` 提交。
+- **发布范围**：设管理员/取消管理员同步修复（弹层协程作用域 + 5 分钟成员角色缓存失效与乐观更新），群主/管理员徽标按 QQ 原生参考色（`#FFC62E` 金黄 / `#4FD6C8` 青绿），群公告列表页 Material/Miuix 下拉刷新（新 `refreshGroupNotices` 绕过 5 分钟缓存）。
+- **产物与 digest（主仓与远端一致）**：
+  - `ModernQQ-v1.2.1.apk`：4,926,309 B，sha256 `36eadb7bd837190d81952ec744abd4bda4f458979ab135bd529978b39e808eb7`；
+  - `ModernQQ-v1.2.1-zygisk.zip`：9,436,016 B，sha256 `5afb340da6ae2ab75db430c280ec2fdfcfd27770d2411ec9da637b5a11040530`（内含 `module.prop` `version=v1.2.1` / `versionCode=40`）；
+  - `dexdump` 检查 release APK `Lio/github/libxposed/api/` 类数 = `0`。
+- **Release 链接**：
+  - 主仓 https://github.com/HaperWu/ModernQQ/releases/tag/40-1.2.1 （含 APK + Zygisk ZIP，远端 sha256 与本地一致）；
+  - 镜像仓 https://github.com/Xposed-Modules-Repo/io.github.haperwu.modernqq/releases/tag/40-1.2.1 （`ModernQQ v1.2.1`，APK 自动同步，远端 sha256 `36eadb7b…` 一致）。
+- **验证**：`./gradlew :app:compileDebugKotlin --console=plain` 与 `python3 tools/package_zygisk.py` 均 `BUILD SUCCESSFUL`。测试机 `7d047e79` 已 `pm install -r` 正式 v1.2.1 APK（`versionName=1.2.1` / versionCode 40）、`ksud module install` 正式 ZIP 并同步原子替换当前生效 payload 文件（QQ 处于 force-stop 状态，待用户从桌面点开 QQ 验收）。
+- **未自动关闭 issue**：#16–#19 在 v1.2.0 已标 `needs-verification` 并评论，本轮小版本未逐个发评论；如需在 #13 或相关 issue 补充 v1.2.1 链接可后续再做。
 
 ## 未提交功能：群公告列表页支持下拉刷新（2027-01-01 14:05，待用户点按验收）
 

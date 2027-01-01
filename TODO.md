@@ -8,6 +8,7 @@
 - 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。
 
 ### 待办（按优先级）
+- [x] 发版 v1.2.1（versionCode 40）：提交 `1afc0ca`、tag `40-1.2.1`；主仓与 Xposed-Modules-Repo 镜像仓 Release 均已创建，APK/ZIP sha256 与远端 digest 一致；测试机模块 App 已安装 `versionName=1.2.1`（versionCode 40），Zygisk 模块文件已同步到正式 v1.2.1。
 - [x] 群公告列表页增加下拉刷新（Material `PullToRefreshBox` + Miuix `PullToRefresh` Topology A，新 `refreshGroupNotices` 绕过 5 分钟缓存同步拉网络；已编译打包并热替换装机，详见 HANDOFF 顶部）。
 - [ ] **用户点按验收群公告页下拉刷新**（QQ 已 force-stop，请从桌面点开 QQ → 群公告页下拉验证）。
 - [x] 修复设管理员内核成功但成员角色不同步：弹层 `onDismiss` 取消本地 `rememberCoroutineScope` 导致 `onSuccess` 不执行，且 `invalidateChatInfoCache` 未刷 5 分钟 `groupMembersCache`；已修两套 UI 与桥缓存并装机（详见 HANDOFF 顶部）。
