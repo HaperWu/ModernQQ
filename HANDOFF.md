@@ -3839,7 +3839,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 - `RecentContactInfo` 除标准 getter 外还有 `getId(): String`、`getContactId(): Long`、`getNestedSortedContactList(): ArrayList`。
 - 上次诊断误插进了群助手/群列表 mapper（`s` 4282 行，不进主消息列表），已移除并移到真正的 `mapRecentContact`（4933 行起，`chatType == 30` 时打 `subscribeFolder info: cls=... id=... contactId=... nestedSize=... first=[ct=... uid=... ...]`）。下次 QQ 启动加载会话列表会自动打这条日志（约 10s 周期刷新也会打），拿到字段后再定具体跳转实现（Material/Miuix 同步）。
 
-## 未提交新功能：原生动 态入口搬到「服务」页（含 QQ 农场，关联 issue #8，2027-01-01 15:10）
+## 原生动 态入口搬到「服务」页实现记录（含 QQ 农场，关联 issue #8，已随 v1.2.2 发布）
 
 > 代码在本地工作区（叠加在「群公告确认收到」「我在群里的昵称」之上，均未 commit），versionCode 40 / versionName 1.2.1。已通过 `pm install -r` + 原子替换 Zygisk `payload/` 装机并 force-stop QQ，等用户从桌面打开验收。
 
@@ -3865,7 +3865,22 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 - 已在 GitHub issue #8 发表评论（说明农场小程序 appid/schema 与服务页整合，说明随下一版发布请楼主复测），标签由 `needs-info` 改为 `needs-verification`。
 - 附带好消息：14:53 用户已实测「群公告确认收到」成功，logcat 显示两条公告（fid `5decc243...61b05` 与 `...6fa50900`）在 bkn 取 `p_skey` 前 10 位后最终返回 `retcode=0`！
 
-## 未提交新功能：群公告「确认收到」（2027-01-01 14:30，v1.2.1 基础上，已装机待验收）
+## 最新发布：v1.2.2（versionCode 41，2027-01-01 17:35 已发布）
+
+- **提交与标签**：release commit `068067f`（`release: v1.2.2 (versionCode 41)`），tag `41-1.2.2` 已推送 `HaperWu/ModernQQ`，`origin/main` 同步至 `068067f`（发布记录 docs 提交见 git log）。
+- **GitHub Release**：<https://github.com/HaperWu/ModernQQ/releases/tag/41-1.2.2>
+  - `ModernQQ-v1.2.2.apk`（4,951,209 B，sha256 `e5f3ed68fe83a175f8e316ba28fccf5e07950310a62d2b18e1bb4c80b5465689`）
+  - `ModernQQ-v1.2.2-zygisk.zip`（9,475,757 B，sha256 `77c0b51f019a621ac7824fe3dd06cff6afaf880e16dc94435fb5dc7a569c7820`）
+  - 远端 API 核对 `digest=sha256:...` 与本地完全一致；LSPosed 官方镜像仓库 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 已自动同步 tag `41-1.2.2` 与 `ModernQQ-v1.2.2.apk`（大小一致 4,951,209 B）。
+- **构建与检查**：`./gradlew :app:compileDebugKotlin` BUILD SUCCESSFUL；`python3 tools/package_zygisk.py` 成功（内部含 `assembleRelease`）；`module.prop` 已同步 `version=v1.2.2` / `versionCode=41`（模块 App `module.prop` 为 `version=1.2.2`/`versionCode=41`）；`dexdump` 检查 `Lio/github/libxposed/api/` 类数为 `0`。
+- **本版包含内容**：此前 v1.2.1 后全部未提交工作均已包含并推送：
+  - 群公告「确认收到」（`announce_setread` + `p_skey` 计算 `bkn`，详情页确认按钮与确认状态，Material/Miuix 同步）。
+  - 「我在群里的昵称」查看与修改入口（`my_group_card_*` strings，`ChatInfoMaterial`/`ChatInfoMiuix` + `QqBridge`）。
+  - 「我的 → 服务」顶部「动态」分组（空间动态、小游戏、QQ经典农场 appid `1112386029`、小说与动漫），游戏中心改原生路由；已在 issue #8 回帖并把标签从 `needs-info` 改为 `needs-verification`（提醒下一版可测，现在随 v1.2.2 已发布）。
+  - 腾讯会议恢复原 `mqqapi://miniapp/open` 小程序跳转；腾讯文档（`1108338344`）/ 微云（`1107999468`）主线程 MiniSDK 直启 + `https://m.q.qq.com/a/p/{appId}` 官方短链回退。
+  - 公众号文件夹（`chatType=30`）：名称「公众号」、`#0088FE` 蓝圆底白方页双横线图标（`PublicAccountAvatar.kt` / `ChatAvatar` `public_account` 分支）、点击进 `QPublicFragmentActivity`（带 `public_fragment_class=...ServiceAccountFolderListFragment`，回退 `ServiceAccountFolderActivityNew`）、长按标已读跳过防崩。
+
+## 群公告「确认收到」实现记录（已随 v1.2.2 发布）
 
 > 代码在本地工作区，**未 commit / 未 push**。versionCode 40 / versionName 1.2.1。测试机 `7d047e79` 已通过 `pm install -r` + 原子替换 Zygisk `payload/` 方式装机，QQ 已 `force-stop`，等用户从桌面打开 QQ 验收（未模拟点击）。
 

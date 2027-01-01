@@ -10,10 +10,10 @@
 ### 待办（按优先级）
 - [ ] **公众号文件夹原生页与改名已装机待用户验收**（列表 `chatType=30` 名称已改为「公众号」，16:37 重新装机）（16:34 已 `pm install -r` + 替换 Zygisk payload + force-stop QQ）：直启 `com.tencent.mobileqq.activity.QPublicFragmentActivity`（17:24 更新装机，加 `public_fragment_class=ServiceAccountFolderListFragment`，失败回退 `ServiceAccountFolderActivityNew`）；公众号名称与图标（`#0088FE` 蓝圆底白方页双横线）已同步改并装机；请用户从桌面打开 QQ 验证图标与点击进原生公众号页。
 - [ ] 验收小程序与订阅号修复（未提交，已装机）：腾讯会议恢复原小程序跳转；腾讯文档（1108338344）/微云（1107999468）小程序主线程 MiniSDK 直启 + m.q.qq.com 短链兜底；订阅号聚合项（chatType=30）点击进原生 `mqqapi://qsubscribe` 页、标已读不崩。
-- [ ] 小程序 schema 签名校验失败修复（改 `MiniSDK.startMiniApp(appId)` 直启，已装机）：请用户从桌面开 QQ 后分别点腾讯文档、微云、腾讯会议验收；同时「订阅号」（`tim_30_0`，chatType=30 聚合文件夹）`mapRecentContact` 诊断日志已装机，等 `subscribeFolder info:` 日志后完成跳转修复（未提交）。
+- [ ] 小程序 schema 签名校验失败修复（改 `MiniSDK.startMiniApp(appId)` 直启，已装机）：请用户从桌面开 QQ 后分别点腾讯文档、微云、腾讯会议验收；同时「订阅号」（`tim_30_0`，chatType=30 聚合文件夹）`mapRecentContact` 诊断日志已装机，等 `subscribeFolder info:` 日志后完成跳转修复（已随 v1.2.2 发布）。
 - [ ] 效率组「腾讯文档/腾讯会议/微云」已改接小程序（腾讯文档 1108338344、微云 1107999468 原生数字 appid；腾讯会议用 `_miniapptype=2` 拉官方小程序 wx33fd6cdc62520063，失败回退 H5，未提交）：已装机并 force-stop QQ，等用户从桌面打开后逐项点击验收（重点看腾讯会议能否在 QQ 小程序运行时正常登录进入）。
 - [x] 修复「更多服务」跳腾讯客服问题：`"more"` 原先硬编码 `https://kf.qq.com/`，现改为打开 QQ 原生「更多」服务聚合页 `LebaMoreFragment`（已装机待用户打开点按确认）。
-- [ ] 原生动 态入口（空间动态/小游戏/QQ经典农场/小说与动漫）已搬到「服务」页顶部「动态」分组，游戏中心改原生路由（未提交）：已装机、已在 issue #8 回帖并改 `needs-verification`；等用户从桌面打开 QQ → 我的 → 服务 点「QQ经典农场」等格子验收能否进入对应原生页。
+- [x] 原生动 态入口（随 v1.2.2 发布，issue #8 已回帖改 `needs-verification`；用户本机验收）（空间动态/小游戏/QQ经典农场/小说与动漫）已搬到「服务」页顶部「动态」分组，游戏中心改原生路由（已随 v1.2.2 发布）：已装机、已在 issue #8 回帖并改 `needs-verification`；等用户从桌面打开 QQ → 我的 → 服务 点「QQ经典农场」等格子验收能否进入对应原生页。
 - [ ] 群公告确认收到 bkn bug 已修（官方 bkn = `skey || p_skey.take(10)`，Cookie 用完整 `p_skey`，query+form 双带 bkn，已装机清日志）：请用户从桌面打开 QQ，在群 `1136847965` 对「群公告测试」点「确认收到」复测。
 - [ ] 「我在群里的昵称」新功能已本地实现并装机（未提交；群信息页群公告上方新增条目，Material/Miuix 同步弹窗，走 `setGroupMemberCard` → 内核 `modifyMemberCardName`，支持留空清除名片）：等用户从桌面打开 QQ 到群信息页验收（查看当前群昵称、改名后名片/成员列表同步、留空恢复 QQ 昵称）。
 - [ ] 群公告「确认收到」新功能已本地实现并装机（未提交；列表卡片 + 详情页 Material/Miuix 同步按钮，走 QQ 官方 `announce_setread` CGI）：等用户从桌面打开 QQ 到公告页验收，验收后再决定是否发下一版或 commit。
@@ -93,7 +93,7 @@
 
 - [x] 发布 v1.1.3（versionCode 36）：包含「两次返回退出」与 issue #1/#2/#7 修复；APK sha256 `4e509ffb…`；tag `36-1.1.3`；两仓库 release 已发（HANDOFF 18:20）
 - [x] v1.1.3 真机装机与冷启验证：2026-12-31 19:07–19:10 `7d047e79` 安装 versionCode 36 / 1.1.3，LSPosed DB 重注册并重启，ModernQQ 会话列表 9 个会话、QQ FATAL 0（HANDOFF 19:10）
-- [x] issue #1/#2/#7（未提交）：推送 channel `CHANNEL_ID_THIRD_PUSH_MSG` 纳入原生通知压制/清理，通知小图标改用宿主包资源；`resolveSenderDisplayName` 修群聊发送者显示 QQ 号（聊天与通知预览）；`openArkCard` 普通 http(s) 卡片优先 ExternalLink；#1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对已在 v0.9.6+ 实现，真机复测群昵称、左右滑图、画廊按钮通过（HANDOFF 17:52）
+- [x] issue #1/#2/#7（已随 v1.2.2 发布）：推送 channel `CHANNEL_ID_THIRD_PUSH_MSG` 纳入原生通知压制/清理，通知小图标改用宿主包资源；`resolveSenderDisplayName` 修群聊发送者显示 QQ 号（聊天与通知预览）；`openArkCard` 普通 http(s) 卡片优先 ExternalLink；#1-2/#1-4/#1-5/#1-6/#7-1/#2-2/#7-2/#7-3 核对已在 v0.9.6+ 实现，真机复测群昵称、左右滑图、画廊按钮通过（HANDOFF 17:52）
 - [ ] 待用户验收：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方卡片跳转（已随 v1.1.3 发布，待真实消息触发）
 - [x] 设置新增「两次返回退出」开关（主题设置页，Material + Miuix 双 UI）：消息首页返回第一次 Toast、2 秒内再按一次退出（`moveTaskToBack`）；构建与真机验证通过（HANDOFF 17:12，未提交）
 - [x] issue #12：Miuix iOS-like 悬浮底栏「我的」点不到 —— 已修（复制层 isSample 不挂 longPressTab 指针输入），编译/构建/真机点击验证通过，随 v1.1.2 发布（HANDOFF 15:58 / 16:10）
