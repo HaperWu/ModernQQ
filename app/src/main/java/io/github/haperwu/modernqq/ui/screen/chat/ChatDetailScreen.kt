@@ -3214,6 +3214,9 @@ private fun tryOpenArkUrl(
     forceExternal: Boolean,
 ): Boolean {
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    // 群相册卡片（md/lua）：原生点击走 QZone 的 IQZoneGroupAlbumArkUtil / IQZoneRouteApi，
+    // 不是普通 JumpAction/浏览器；这两类链接先试原生路由。
+    if (AppDataSources.messageSource?.openNativeGroupAlbum(url) == true) return true
     val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
     if (isHttp) {

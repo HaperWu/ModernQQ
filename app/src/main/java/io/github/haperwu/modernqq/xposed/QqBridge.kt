@@ -8735,6 +8735,69 @@ internal object QqBridge {
     }
 
     /**
+     * QQ 群相册卡片的原生点击链路（QQ 9.3.90 反编译确认）：
+     * - `h5.qzone.qq.com/groupphoto/inqq/photo/{groupid}/{albumid}/...`（md 群相册卡片）→
+     *   `IQZoneGroupAlbumArkUtil.handleGroupArkUrl(context, url)`：内部解析 group/album 后走
+     *   `IQZoneRouteApi.launchQZoneScheme` 打开原生相册详情/上传页；直接丢浏览器会一直转圈。
+     * - `mqzone://arouse/groupalbum/...`（lua 群相册卡片）→ `IQZoneRouteApi.launchQZoneScheme`。
+     * 每一步结果都写 DiagLog（native groupAlbum: ...），失败返回 false 继续原兜底流程。
+     */
+    fun openNativeGroupAlbum(url: String): Boolean {
+        if (!isHost || url.isBlank()) return false
+        val isScheme = url.startsWith("mqzone://", true) || url.startsWith("mqqzone://", true)
+        val isGroupPhoto = url.contains("h5.qzone.qq.com/groupphoto/inqq/", ignoreCase = true)
+        if (!isScheme && !isGroupPhoto) return false
+        val context = hostActivity() ?: appContext() ?: hostContext() ?: run {
+            DiagLog.record(null, "native groupAlbum: no context url=${url.take(80)}")
+            return false
+        }
+        if (isGroupPhoto) {
+            val util = qrouteApiClass("com.tencent.qzonehub.api.utils.IQZoneGroupAlbumArkUtil")
+            if (util == null) {
+                DiagLog.record(null, "native groupAlbum: arkUtil api=null")
+            } else {
+                val r = runCatching {
+                    util.first.javaClass.getMethod(
+                        "handleGroupArkUrl", Context::class.java, String::class.java,
+                    ).invoke(util.first, context, url) as? Boolean == true
+                }
+                DiagLog.record(
+                    null,
+                    "native groupAlbum: arkUtil=${r.getOrNull()} " +
+                        "err=${r.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(80) }}",
+                )
+                if (r.getOrNull() == true) return true
+            }
+        }
+        val route = qrouteApiClass("com.tencent.qzonehub.api.IQZoneRouteApi")
+        if (route == null) {
+            DiagLog.record(null, "native groupAlbum: routeApi=null")
+            return false
+        }
+        // 抽取要拉起原生页的 mqzone scheme：lua 卡片本身就是；md 卡片从路径拼相册详情。
+        val schemeUrl = if (isScheme) {
+            url
+        } else {
+            Regex("""groupphoto/inqq/photo/([^/?#]+)/([^/?#]+)""").find(url)?.let { m ->
+                "mqzone://arouse/groupalbum/albumdetail?groupid=${m.groupValues[1]}" +
+                    "&albumid=${m.groupValues[2]}&action=0"
+            }.orEmpty()
+        }
+        if (schemeUrl.isEmpty()) return false
+        val r = runCatching {
+            route.first.javaClass.getMethod(
+                "launchQZoneScheme", Context::class.java, String::class.java,
+            ).invoke(route.first, context, schemeUrl)
+        }
+        DiagLog.record(
+            null,
+            "native groupAlbum: routeScheme=${r.isSuccess} scheme=${schemeUrl.take(100)} " +
+                "err=${r.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(80) }}",
+        )
+        return r.isSuccess
+    }
+
+    /**
      * 用 QQ 自己的 GrabHbViewModel 走原生红包领取（和 AIO 点击完全一致）：
      * 内部会先取 pskey → 发 hb_pre_grap 预领取请求拿到 hb_pre_data → 再开 PayBridgeActivity。
      * 直接用 MsgRecord 是为了让 QQ 自己序列化 protobuf/解密，避免手抄参数导致
@@ -13256,6 +13319,47 @@ internal object QqBridge {
      * （如「发布了动态」），若不先处理就会只显示成纯文本气泡。
      * 返回 null 表示没有结构消息或 XML 里解析不出任何卡片字段（调用方继续原逻辑）。
      */
+    /** 是否 QQ 空间动态类占位文本（与卡片元素同发时优先显示卡片，与原生 QQ 一致）。 */
+    private fun isFeedPlaceholderText(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty() || t.length > 14) return false
+        return t == "发布了动态" || t == "更新了动态" || t == "分享了动态" ||
+            t == "发布了一条动态" || t == "更新了一条动态" || t == "发表了动态" ||
+            t == "发表了说说" || t == "发布了说说" || t == "发布了新动态" ||
+            t.endsWith("发布了动态") || t.endsWith("更新了动态")
+    }
+
+    /** 诊断：动态占位文本消息只取样前几条，把每个元素的原始载荷打出来（定位卡片数据在哪）。 */
+    private val loggedFeedDumps = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    private fun dumpFeedMessage(elements: List<*>, msgId: Long) {
+        if (!loggedFeedDumps.add(msgId) || loggedFeedDumps.size > 8) return
+        val sb = StringBuilder("feedDump: msg=$msgId count=${elements.size}")
+        for ((i, element) in elements.withIndex()) {
+            if (element == null) continue
+            val type = (invokeGetter(element, "getElementType") as? Number)?.toInt()
+            sb.append(" | [").append(i).append("] type=").append(type)
+            (invokeGetter(element, "getTextElement")?.let { invokeGetter(it, "getContent") } as? String)
+                ?.let { sb.append(" text=").append(it.replace(Regex("\\s+"), " ").take(80)) }
+            (invokeGetter(element, "getArkElement")?.let { invokeGetter(it, "getBytesData") } as? String)
+                ?.let {
+                    sb.append(" ark=").append(it.replace(Regex("\\s+"), " ").take(1500))
+                }
+            (invokeGetter(element, "getStructMsgElement")?.let { invokeGetter(it, "getXmlContent") } as? String)
+                ?.let {
+                    sb.append(" struct=").append(it.replace(Regex("\\s+"), " ").take(1500))
+                }
+            (invokeGetter(element, "getMarkdownElement")?.let { invokeGetter(it, "getContent") } as? String)
+                ?.let {
+                    sb.append(" md=").append(it.replace(Regex("\\s+"), " ").take(600))
+                }
+            invokeGetter(element, "getRecommendedMsgElement")?.let {
+                sb.append(" recommended=").append(runCatching { it.toString() }.getOrDefault("").take(300))
+            }
+        }
+        DiagLog.record(null, sb.toString().take(3800))
+    }
+
     private fun describeStructMsgElement(elements: List<*>, msgId: Long): ElementInfo? {
         for (element in elements) {
             if (element == null) continue
@@ -13265,9 +13369,18 @@ internal object QqBridge {
             val elementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
             val info = describeStructMsgXml(xml, elementId, msgId)
             if (info != null) return info
+            // 有结构消息但没被识别（非动态卡片或被过滤）：留一条诊断，避免再次盲猜。
+            if (loggedStructMsgUnparsed.add(msgId) && loggedStructMsgUnparsed.size <= 8) {
+                DiagLog.record(
+                    null,
+                    "structMsgUnparsed: msg=$msgId xml=${xml.replace(Regex("\\s+"), " ").take(2200)}",
+                )
+            }
         }
         return null
     }
+
+    private val loggedStructMsgUnparsed = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     /**
      * 解析 structmsg XML（`<msg brief url serviceID><item><title/><summary/><picture cover/> ...`）。
@@ -15281,10 +15394,34 @@ internal object QqBridge {
     }
 
     private fun describeElements(elements: List<*>, msgId: Long): ElementInfo {
-        // 旧版结构消息（QQ空间「发布了动态」等，MsgElement.structMsgElement 承载 XML）：
-        // 这类消息常与一条「发布了动态」的 TextElement 同时下发，若按顺序遍历会先命中纯文本，
-        // 因此先整体扫一遍，有可解析的结构消息就直接按卡片展示。
+        // QQ 空间动态推送（「发布了动态」）可能同时下发一条文本元素 + 一条卡片元素（ARK/结构消息），
+        // 且文本元素排在前面；按顺序遍历会先命中纯文本，只显示一个「发布了动态」气泡。
+        // 这里先记录首条文本：若它是动态占位文案，则先找同消息里的结构消息/ARK 卡片，
+        // 找到就按卡片展示，并把整条消息的元素（含原始 ARK/XML）打进诊断日志便于后续核对。
+        val firstText = elements.firstNotNullOfOrNull { element ->
+            if (element == null) return@firstNotNullOfOrNull null
+            if ((invokeGetter(element, "getElementType") as? Number)?.toInt() != ELEMENT_TYPE_TEXT) {
+                return@firstNotNullOfOrNull null
+            }
+            val text = invokeGetter(element, "getTextElement")
+            (text?.let { invokeGetter(it, "getContent") } as? String)?.trim()
+        }.orEmpty()
+        val feedPlaceholder = isFeedPlaceholderText(firstText)
+        if (feedPlaceholder) dumpFeedMessage(elements, msgId)
+        // 旧版结构消息（QQ空间「发布了动态」等，MsgElement.structMsgElement 承载 XML）。
         describeStructMsgElement(elements, msgId)?.let { return it }
+        if (feedPlaceholder) {
+            // ARK 卡片元素排在文本元素之后的情况：先整体扫一遍 ARK，能解析出卡片就优先展示。
+            for (element in elements) {
+                if (element == null) continue
+                if ((invokeGetter(element, "getElementType") as? Number)?.toInt() != ELEMENT_TYPE_ARK) {
+                    continue
+                }
+                val ark = invokeGetter(element, "getArkElement") ?: continue
+                val arkElementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+                describeArkElement(ark, msgId, arkElementId)?.let { return it }
+            }
+        }
         for ((index, element) in elements.withIndex()) {
             if (element == null) continue
             // 聊天记录（合并转发）：elementType 不固定，直接用 multiForwardMsgElement 判断
@@ -32518,6 +32655,8 @@ internal class QqMessageSource : MessageSource {
     override fun openLocalFile(path: String): Boolean = QqBridge.openLocalFile(path)
 
     override fun openArkUrl(url: String): Boolean = QqBridge.openArkUrl(url)
+
+    override fun openNativeGroupAlbum(url: String): Boolean = QqBridge.openNativeGroupAlbum(url)
 
 
     override fun openRedPacketMsg(chatId: String, msgId: Long): Boolean =
