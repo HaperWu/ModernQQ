@@ -204,3 +204,13 @@
   2. 渲染在 `grayTipText` 最前（早于 `decodeGrayTipWithTim`）调 `gtipXmlGrayText`：解析 `<gtip>` 内 `<qq>`/`<img>`/`<nor>`，`<img>` 映射为 `👉`，`<qq>` 仅在 `uin == myUid` 时显示「你」（`tp="0"` 只是普通用户类型标记，不代表自己），其余按 `groupMembersCache` / C2C `chatMeta` / `nm` 解析昵称。`isNudgeGrayTip` 命中的消息设 `systemPlain=true`，Material/Miuix 两套 `SystemMessage*` 同步以无胶囊底色纯居中文字展示。
 - **原因**：`OidbSvc.0xed3` 是 QQ 官方双击头像/拍一拍协议入口，服务端广播 `busiId=1061` XML 灰条，在原生 QQ 与本模块表现完全一致，且不再产生 `faceType=5` 表情气泡。
 - **影响文件**：`xposed/QqBridge.kt`（`sendPokeToUser`、`grayTipText`、`gtipXmlGrayText`、`isNudgeGrayTip`、`describeElementsWithParts`/`describeElements` 传递 `chatId`）、`data/model/Message.kt`（`ChatMessage.systemPlain`）、`ui/screen/chat/ChatDetailMaterial.kt` 与 `ui/screen/chat/ChatDetailMiuix.kt`（`SystemMessageMaterial`/`SystemMessageMiuix` 增加 `plain` 参数）。
+
+## 决策 13：防 QQ 焦点恢复误删模块通知用 `ThirdPushProcessorImpl` 线程局部作用域保留 `m3tim_messages`，不改全局 `cancel(int)` 语义（2027-01-01）
+
+- **背景**：用户下拉打开通知栏再关闭，焦点回到 QQ 底层 Activity 触发 `QQAppInterface.removeNotification()` → `ThirdPushProcessorImpl.d(Context, e)` 清理 `id !in [378,477]` 的通知（或云控 `cancelAll`），模块 `m3tim_messages` 通知被 reason=8 清掉且不补发。`QQNotificationManager.cancel(String,int)` 忽略 tag 调框架 `cancel(int)`，`cancelUseTag` 调 `cancel(String,int)`，底层查无 tag。
+- **选择**：在 `NativeNotifyHook` 中 hook `ThirdPushProcessorImpl` 的 `d(2参)`/`e(1参)`，用 `ThreadLocal<Int>`（`tpushCleanScope`）标记同线程清理窗口；窗口内拦截 `NotificationManager.cancel(int)` 与 `cancel(String,int)` 及 `cancelAll` 时额外保留 `channelId == "m3tim_messages"` 的通知，其余放行。`QqBridge.NOTIFY_CHANNEL_ID` 改为 `internal const` 供复用。
+- **原因**：
+  1. 作用域精确限定在 QQ TPUSH 清理线程的调用栈内，不依赖 tag 也不依赖脆弱字段；模块自身「标为已读」/`ReplyReceiver`/`previousId` 替换等取消发生在其它线程，天然不进入窗口，无需在 8 处取消点手动包 bypass（也彻底消除漏包或异常忘恢复导致通知残留的风险）。
+  2. `d` 在 QQ 9.2.55 DEX 里同步直调 `e`（无 Handler 跨线程投递，已由字节码确认），`ThreadLocal` 深度计数 + `try/finally` 恢复安全无泄漏；云控 `cancelAll` 分支也在同一 `d` 调用窗口内被覆盖。
+  3. 基于 `Notification.channelId` 判断而非通知对象内容字段，不干扰 `[378,477]` 与 QQ 原生通知清理，气泡保留逻辑在非 TPUSH 场景保持原样；所有 hook 异常均放行 `chain.proceed()` 并打 `ModernQQ` 日志。
+- **影响文件**：`xposed/NativeNotifyHook.kt`、`xposed/QqBridge.kt`（仅 `NOTIFY_CHANNEL_ID` 可见性改 `internal`）。

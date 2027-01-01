@@ -304,6 +304,7 @@
 - [x] P2-4 TimBridge 渐进拆分设计文档（`392e71f`，新增 `docs/QqBridge渐进拆分.md`）
 
 ## 语音（进行中）
+- [ ] 真机验收：下拉打开通知栏看一眼再关闭后，模块 `m3tim_messages` 通知仍在（不被 QQ 焦点恢复时的 TPUSH 清理误删）；且「标为已读」、新消息 `previousId` 替换仍能正常消掉旧通知。已在 `NativeNotifyHook.kt` 加 `tpushCleanScope`（`ThirdPushProcessorImpl.d/e` 线程局部作用域）保留 `m3tim_messages`，已随 v1.2.5（versionCode 44）发布并安装到测试机 `7d047e79`（LSPosed）；注意此前 22:20 旧进程未被首次 force-stop 终止导致测试未覆盖新代码，现已确认终止，等用户桌面点开 QQ 验收。
 
 - 已修：QQ 9.2.55 的两个入口变更 —— 播放方法 `A(String,int)` → `z(String,int)`（fallback `v`/`u`，封装在 `QqBridge.invokePlay`）；设备 helper 初始化 `L()` 不存在导致 `audioplayer.e` 为 null → 新增 `ensureVoiceDevice()`（实测 `H()` 生效）。
 - 已验：播放 / 暂停 / 继续 / 拖动 seek 全部 ok（`voicePlay ok=true via=z`、`voicePause positionMs=520`、`voiceResume ok=true`、`voiceSeek positionMs=1361`），FATAL 0。

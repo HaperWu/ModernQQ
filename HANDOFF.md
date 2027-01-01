@@ -1,4 +1,18 @@
 
+## 当前最新：下拉通知栏再关闭后模块通知被 QQ TPUSH 清理误删的修复（随 v1.2.5 发布，versionCode 44）
+
+- **测试机模式**：`7d047e79` 为 **LSPosed 模式**（`modernqq_zygisk/disable` 保留，`zygisk_lsposed` 启用），APK `pm install -r` 生效，不改 Zygisk 目录。已随 v1.2.5（versionCode 44）发布。注意：22:48 测试装机后 QQ 旧主进程 PID 20429（22:20 启动）未被当次 force-stop 终止，22:58–22:59 仍跑旧代码导致 reason=8 取消；23:00 已二次 force-stop 确认进程退出。v1.2.5 正式包装机后仍需用户桌面点开 QQ 做最终验收。
+- **根因**：关通知栏焦点回 QQ `SplashActivity` → `QQAppInterface.removeNotification` → `ThirdPushProcessorImpl.d`（`classes.dex` `com/tencent/mobileqq/pushnotice/proxy/ThirdPushProcessorImpl;`，`d(Context, Filter)` 同线程同步调私有 `e(Filter)` 或云控分支 `QQNotificationManager.cancelAll()`）→ `e` 遍历活跃通知清 `id<378 || id>477`（`QQNotificationManager.cancel("TPUSH", id)` 底层即 `NotificationManager.cancel(int)`，`cancelUseTag` 底层是 `NotificationManager.cancel(String,int)`）→ 模块 `m3tim_messages` 通知 id 不在 `[378,477]` 被 reason=8 清掉且无重发。
+- **改动**（最小窄拦截，不动 `QqBridge` 各取消点）：
+  - `NativeNotifyHook.kt` 新增 `tpushCleanScope = ThreadLocal<Int>()`：只 hook `ThirdPushProcessorImpl` 的 `d(2参)` 和 `e(1参)` 进入时 +1、`finally` 恢复原值。
+  - 在 `tpushCleanScope > 0` 的同线程窗口内：拦截 `NotificationManager.cancel(int)` 与 `cancel(String,int)`，若该 id 对应活跃通知 `channelId == QqBridge.NOTIFY_CHANNEL_ID`（`QqBridge.NOTIFY_CHANNEL_ID` 改为 `internal const`）则保留（不 proceed，日志 `keep module notification from TPUSH clear id=...`），其余 id 放行；`cancelAll` 在原有保留 `FLAG_BUBBLE` 基础上额外保留 `m3tim_messages`，作用域外行为不变。异常均 fail-open `chain.proceed()` + `Log.w(TAG,...)`。
+  - 模块自己的「标为已读」(`ReplyReceiver` → `clearModuleNotification`)、`previousId` 替换、切换模式等 `manager.cancel` 发生在模块自身线程，不在 `tpushCleanScope` 内，旧通知照常真正取消。新 hook 统一在 `installTpushKeepProtection` 由 `NativeNotifyHook.install` 调用（主进程已装，`HookHost` 中立接口，LSPosed/Zygisk 通用）。
+- **构建与静态验证**（22:47）：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL in 13s。
+  - `./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 14s。
+  - `python3 tools/package_zygisk.py` → 成功（sha256 `194e77b3c148b09e9374d3f3ad81ffd23ad660d2828f6323aa78f0fbf697c94b`）；release APK 与 Zygisk `payload/classes.dex` 按 `Class descriptor` 统计 `Lio/github/libxposed/api/` 类定义均为 `0`。
+- **验收步骤**：v1.2.5 正式包安装并 force-stop 后由用户桌面点开 QQ → 收测试消息 → 下拉通知栏看一眼关闭确认模块通知仍在 → 点「标为已读」确认能消掉；随后取证 `logcat -b events -d | grep notification_canceled`（过滤模块 ID）与 `logcat -d | grep ModernQQ`（应含 `tpush clear keep-module-notify cancelHooked=2 scopeHooked=2` 与 `keep module notification from TPUSH clear`）。
+
 ### v1.2.4 发布与同步结果（22:40 完成）
 - 提交与 tag：`7eb0aae release: v1.2.4 (versionCode 43)`，tag `43-1.2.4` 均在 `HaperWu/ModernQQ`（本地与远端 commit SHA 完全一致）。
 - 版本号：`app/build.gradle.kts` `versionCode = 43` / `versionName = "1.2.4"`；`app/src/main/resources/META-INF/xposed/module.prop` 与 Zygisk ZIP 内 `module.prop`（`version=v1.2.4` / `versionCode=43`）均已同步。

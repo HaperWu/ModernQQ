@@ -28737,7 +28737,7 @@ internal object QqBridge {
         return QQ_FACE_UNICODE[name] ?: token
     }
 
-    private const val NOTIFY_CHANNEL_ID = "m3tim_messages"
+    internal const val NOTIFY_CHANNEL_ID = "m3tim_messages"
     private const val NOTIFY_EXTRA_CONVERSATION = "modernqq.notify.conversation"
     private const val NOTIFY_EXTRA_REVISION = "modernqq.notify.revision"
     private const val NOTIFY_EXTRA_SENDER_UID = "modernqq.notify.sender_uid"

@@ -30,6 +30,13 @@ internal object NativeNotifyHook {
     private val loggedChannels = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val holdHandler = Handler(Looper.getMainLooper())
     private val holdBypass = ThreadLocal<Boolean>()
+
+    /**
+     * QQ 窗口获焦时的 TPUSH 通知清理（ThirdPushProcessorImpl.d/e）同线程调用作用域深度。
+     * 仅保护模块 `m3tim_messages` 通知不被 TPUSH 清理顺带清掉；模块自身在其它线程发起的
+     * `manager.cancel`（标为已读、previousId 替换等）不经过此作用域，照常真正取消。
+     */
+    private val tpushCleanScope = ThreadLocal<Int>()
     private val held = java.util.concurrent.ConcurrentHashMap<String, HeldNotification>()
 
     private class HeldNotification(
@@ -183,15 +190,15 @@ internal object NativeNotifyHook {
                 module.hook(cancelAll).intercept { chain ->
                     val manager = chain.thisObject as? NotificationManager
                     val active = manager?.activeNotifications.orEmpty()
-                    val keep = active.filter {
-                        (it.notification.flags and Notification.FLAG_BUBBLE) != 0
-                    }
-                    if (manager == null || keep.isEmpty()) {
+                    val keepModuleNotify = (tpushCleanScope.get() ?: 0) > 0
+                    val keepKeys = active.filter {
+                        (it.notification.flags and Notification.FLAG_BUBBLE) != 0 ||
+                            (keepModuleNotify && it.notification.channelId == QqBridge.NOTIFY_CHANNEL_ID)
+                    }.mapTo(HashSet()) { "${it.tag}:${it.id}" }
+                    if (manager == null || keepKeys.isEmpty()) {
                         chain.proceed()
                     } else {
-                        active.filterNot {
-                            (it.notification.flags and Notification.FLAG_BUBBLE) != 0
-                        }.forEach { item ->
+                        active.filterNot { "${it.tag}:${it.id}" in keepKeys }.forEach { item ->
                             runCatching {
                                 if (item.tag == null) {
                                     manager.cancel(item.id)
@@ -202,8 +209,8 @@ internal object NativeNotifyHook {
                         }
                         Log.i(
                             TAG,
-                            "notify: cancelAll keep bubbles=${keep.size} " +
-                                "canceled=${active.size - keep.size}",
+                            "notify: cancelAll keep=${keepKeys.size} (module=$keepModuleNotify) " +
+                                "canceled=${active.size - keepKeys.size}",
                         )
                         null
                     }
@@ -212,5 +219,93 @@ internal object NativeNotifyHook {
                 Log.w(TAG, "notify: hook cancelAll failed: ${it.message}")
             }
         }
+
+        installTpushKeepProtection(module, classLoader, clazz)
+    }
+
+    /**
+     * 防止 QQ 窗口重新获得焦点时清第三方推送通知把模块 `m3tim_messages` 通知当 TPUSH 通知一起清掉：
+     * QQ `QQAppInterface.removeNotification` → `ThirdPushProcessorImpl.d`（同线程同步调 `e`）
+     * 按 `id !in [378,477]` 逐个调 `QQNotificationManager.cancel("TPUSH", id)` / `cancelUseTag`
+     * （底层即 `NotificationManager.cancel(int)` / `cancel(String,int)`），云控分支/异常走 `cancelAll`。
+     * 这里仅在 `ThirdPushProcessorImpl.d/e` 同线程窗口内保留 `m3tim_messages` 通知，其余通知
+     * 清理语义原样放行；模块自己的取消发生在其它线程，不受影响。异常一律放行原方法。
+     */
+    private fun installTpushKeepProtection(
+        module: HookHost,
+        classLoader: ClassLoader,
+        nmClass: Class<*>,
+    ) {
+        val cancelMethods = nmClass.declaredMethods.filter { method ->
+            method.name == "cancel" && (
+                method.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) ||
+                    method.parameterTypes.contentEquals(
+                        arrayOf(String::class.java, Int::class.javaPrimitiveType),
+                    )
+                )
+        }
+        var cancelHooked = 0
+        cancelMethods.forEach { method ->
+            runCatching {
+                module.hook(method).intercept { chain ->
+                    if ((tpushCleanScope.get() ?: 0) <= 0) return@intercept chain.proceed()
+                    val id = chain.args.filterIsInstance<Int>().lastOrNull()
+                        ?: return@intercept chain.proceed()
+                    val keep = runCatching {
+                        val manager = chain.thisObject as? NotificationManager
+                            ?: return@runCatching false
+                        manager.activeNotifications.orEmpty().any {
+                            it.id == id &&
+                                it.notification.channelId == QqBridge.NOTIFY_CHANNEL_ID
+                        }
+                    }.onFailure {
+                        Log.w(TAG, "notify: tpush keep check failed: ${it.javaClass.simpleName}")
+                    }.getOrDefault(false)
+                    if (keep) {
+                        Log.i(TAG, "notify: keep module notification from TPUSH clear id=$id")
+                        return@intercept null
+                    }
+                    chain.proceed()
+                }
+                cancelHooked++
+            }.onFailure {
+                Log.w(TAG, "notify: hook cancel/${method.parameterCount} failed: ${it.message}")
+            }
+        }
+
+        val tpushClass = runCatching {
+            Class.forName(
+                "com.tencent.mobileqq.pushnotice.proxy.ThirdPushProcessorImpl",
+                false,
+                classLoader,
+            )
+        }.onFailure {
+            Log.w(TAG, "notify: ThirdPushProcessorImpl not found: ${it.message}")
+        }.getOrNull() ?: return
+
+        var scopeHooked = 0
+        tpushClass.declaredMethods.forEach { method ->
+            if ((method.name != "d" || method.parameterCount != 2) &&
+                (method.name != "e" || method.parameterCount != 1)
+            ) return@forEach
+            runCatching {
+                module.hook(method).intercept { chain ->
+                    val prev = tpushCleanScope.get() ?: 0
+                    tpushCleanScope.set(prev + 1)
+                    try {
+                        chain.proceed()
+                    } finally {
+                        if (prev == 0) tpushCleanScope.remove() else tpushCleanScope.set(prev)
+                    }
+                }
+                scopeHooked++
+            }.onFailure {
+                Log.w(TAG, "notify: hook ThirdPushProcessorImpl.${method.name} failed: ${it.message}")
+            }
+        }
+        Log.i(
+            TAG,
+            "notify: tpush clear keep-module-notify cancelHooked=$cancelHooked scopeHooked=$scopeHooked",
+        )
     }
 }
