@@ -7,6 +7,7 @@ import android.widget.Toast
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -40,6 +41,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Modifier
@@ -407,6 +411,8 @@ internal fun ChatInfoAvatarPreview(
     val failedText = stringResource(R.string.chat_avatar_save_failed)
     val hintText = stringResource(R.string.chat_avatar_long_press_hint)
     val scope = rememberCoroutineScope()
+    // 预览方形原图（与长按保存/QQ 原生一致）：qlogo 640 方图优先，加载中/失败退回圆形占位。
+    val squareBitmap = rememberSquareAvatarBitmap(context, avatarPath, avatarUin, avatarGroupCode)
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true),
@@ -442,14 +448,23 @@ internal fun ChatInfoAvatarPreview(
                     },
                 ),
             ) {
-                ChatAvatar(
-                    name = name,
-                    seed = seed,
-                    size = 240.dp,
-                    isOnline = isOnline,
-                    isGroup = isGroup,
-                    avatarPath = avatarPath,
-                )
+                if (squareBitmap != null) {
+                    Image(
+                        bitmap = squareBitmap,
+                        contentDescription = name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(240.dp),
+                    )
+                } else {
+                    ChatAvatar(
+                        name = name,
+                        seed = seed,
+                        size = 240.dp,
+                        isOnline = isOnline,
+                        isGroup = isGroup,
+                        avatarPath = avatarPath,
+                    )
+                }
             }
             Spacer(Modifier.height(24.dp))
             Text(
@@ -532,15 +547,20 @@ private fun saveAvatarToGallery(
     }.getOrDefault(false)
 }
 
-/** 抓 QQ 头像 CDN 的方形原图：好友 `q1.qlogo.cn/g?b=qq&nk=<uin>&s=640`，群 `p.qlogo.cn/gh/<g>/<g>/640`。 */
-private fun downloadSquareAvatarBytes(uin: String?, groupCode: String?): ByteArray? {
+/** 头像 CDN 方形原图地址：好友 `q1.qlogo.cn/g?b=qq&nk=<uin>&s=640`，群 `p.qlogo.cn/gh/<g>/<g>/640`。 */
+private fun squareAvatarUrl(uin: String?, groupCode: String?): String? {
     val u = uin?.trim().orEmpty()
     val g = groupCode?.trim().orEmpty()
-    val url = when {
+    return when {
         g.isNotEmpty() && g.all(Char::isDigit) -> "https://p.qlogo.cn/gh/$g/$g/640"
         u.isNotEmpty() && u.all(Char::isDigit) -> "https://q1.qlogo.cn/g?b=qq&nk=$u&s=640"
-        else -> return null
+        else -> null
     }
+}
+
+/** 抓 QQ 头像 CDN 的方形原图字节（校验为真图片）。 */
+private fun downloadSquareAvatarBytes(uin: String?, groupCode: String?): ByteArray? {
+    val url = squareAvatarUrl(uin, groupCode) ?: return null
     return runCatching {
         val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         connection.connectTimeout = 8_000
@@ -559,3 +579,73 @@ private fun downloadSquareAvatarBytes(uin: String?, groupCode: String?): ByteArr
         }
     }.getOrNull()
 }
+
+
+/** 预览用方形头像 Bitmap：CDN 方图（内存/磁盘缓存）→ 失败回退本地头像文件。 */
+private fun loadSquareAvatarBitmap(
+    context: Context,
+    avatarPath: String?,
+    avatarUin: String?,
+    avatarGroupCode: String?,
+): ImageBitmap? {
+    val url = squareAvatarUrl(avatarUin, avatarGroupCode)
+    if (url != null) {
+        val cacheFile = runCatching {
+            File(File(context.cacheDir, "modernqq_avatar_square"), md5Hex(url) + ".img")
+        }.getOrNull()
+        if (cacheFile != null && cacheFile.isFile && cacheFile.length() > 128L) {
+            decodeBitmapBytes(runCatching { cacheFile.readBytes() }.getOrNull())?.let { return it }
+        }
+        val bytes = downloadSquareAvatarBytes(avatarUin, avatarGroupCode)
+        if (bytes != null) {
+            if (cacheFile != null) {
+                runCatching {
+                    cacheFile.parentFile?.mkdirs()
+                    val tmp = File(cacheFile.absolutePath + ".part")
+                    tmp.writeBytes(bytes)
+                    tmp.renameTo(cacheFile)
+                }
+            }
+            decodeBitmapBytes(bytes)?.let { return it }
+        }
+    }
+    val local = avatarPath?.takeIf { it.isNotBlank() }
+        ?.let { File(it) }
+        ?.takeIf { it.isFile }
+        ?: return null
+    return decodeBitmapBytes(runCatching { local.readBytes() }.getOrNull())
+}
+
+@Composable
+private fun rememberSquareAvatarBitmap(
+    context: Context,
+    avatarPath: String?,
+    avatarUin: String?,
+    avatarGroupCode: String?,
+): ImageBitmap? {
+    val key = "${avatarUin.orEmpty()}|${avatarGroupCode.orEmpty()}|${avatarPath.orEmpty()}"
+    var bitmap by remember(key) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(key) {
+        bitmap = withContext(Dispatchers.IO) {
+            loadSquareAvatarBitmap(context, avatarPath, avatarUin, avatarGroupCode)
+        }
+    }
+    return bitmap
+}
+
+private fun decodeBitmapBytes(bytes: ByteArray?): ImageBitmap? {
+    if (bytes == null || bytes.isEmpty()) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / sample > 1280) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    }.getOrNull()
+}
+
+private fun md5Hex(text: String): String = java.security.MessageDigest.getInstance("MD5")
+    .digest(text.toByteArray())
+    .joinToString("") { "%02x".format(it) }

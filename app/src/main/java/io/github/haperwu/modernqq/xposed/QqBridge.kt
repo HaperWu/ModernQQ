@@ -23355,6 +23355,35 @@ internal object QqBridge {
         return false
     }
 
+    /**
+     * 打开指定好友的 QQ 空间主页（资料页「QQ空间」入口）。
+     * 反编译 QQ 资料页：拼 `mqzone://arouse/homepage?uin=<uin>&feed_action_domain_type=1`，
+     * 再包一层 `mqqapi://qzoneschema/?schema=<urlencode>` 走宿主分发。
+     * 这里优先直接走 QZone 原生路由（与空间动态/群相册同一链路），失败再退回同款包装 scheme，
+     * 最后 QQ 内置浏览器打开 H5 空间兜底。
+     */
+    fun openUserQzone(uin: String): Boolean {
+        if (!isHost) return false
+        val u = uin.trim().filter(Char::isDigit)
+        if (u.isBlank()) return false
+        val ctx = hostActivity() ?: appContext() ?: hostContext() ?: return false
+        val scheme = "mqzone://arouse/homepage?uin=$u&feed_action_domain_type=1"
+        if (launchQZoneScheme(ctx, scheme, "userQzone")) return true
+        val wrapped = runCatching {
+            "mqqapi://qzoneschema/?schema=" + java.net.URLEncoder.encode(scheme, "UTF-8")
+        }.getOrNull()
+        if (wrapped != null && openArkUrlOnMain(wrapped)) {
+            DiagLog.record(null, "userQzone: via=qzoneschema uin=$u")
+            return true
+        }
+        if (openInTimBrowserOnMain("https://user.qzone.qq.com/$u")) {
+            DiagLog.record(null, "userQzone: via=h5 uin=$u")
+            return true
+        }
+        DiagLog.record(null, "userQzone: all routes failed uin=$u")
+        return false
+    }
+
     /** 打开宿主「我的关联QQ账号」页。 */
     fun openNativeAssociatedAccounts(): Boolean {
         if (!isHost) return false
@@ -33852,6 +33881,7 @@ internal class QqHostPageSource : io.github.haperwu.modernqq.data.source.HostPag
     override fun openNativeGuildHome(): Boolean = QqBridge.openNativeGuildHome()
 
     override fun openNativeQzone(): Boolean = QqBridge.openNativeQzone()
+    override fun openUserQzone(uin: String): Boolean = QqBridge.openUserQzone(uin)
 
     override fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? =
         QqBridge.loadJoinedGuilds()

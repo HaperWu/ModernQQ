@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -123,6 +124,8 @@ internal fun ContactDetailMaterial(
     showGroupPicker: Boolean = false,
     onDismissGroupPicker: () -> Unit = {},
     onPickGroup: (io.github.haperwu.modernqq.data.model.TagGroup) -> Unit = {},
+    showQzoneEntry: Boolean = false,
+    onOpenQzone: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -240,51 +243,61 @@ internal fun ContactDetailMaterial(
                 )
             }
             item(key = "info") {
-                SegmentedColumn(
-                    content = listOf(
-                        {
+                val infoRows: List<@Composable () -> Unit> = buildList {
+                    add {
+                        ContactInfoRowMaterial(
+                            icon = Icons.Filled.Person,
+                            label = stringResource(R.string.contact_remark),
+                            value = infoValue(detail.remark),
+                            onClick = if (showRemarkEntry && !isSelfProfile) {
+                                { showRemarkDialog = true }
+                            } else null,
+                        )
+                    }
+                    add {
+                        ContactInfoRowMaterial(
+                            icon = Icons.Filled.Phone,
+                            label = stringResource(R.string.contact_phone),
+                            value = infoValue(detail.phone),
+                        )
+                    }
+                    add {
+                        ContactInfoRowMaterial(
+                            icon = Icons.Filled.Email,
+                            label = stringResource(R.string.contact_email),
+                            value = infoValue(detail.email),
+                        )
+                    }
+                    add {
+                        ContactInfoRowMaterial(
+                            icon = Icons.Filled.Place,
+                            label = stringResource(R.string.contact_region),
+                            value = infoValue(detail.region),
+                        )
+                    }
+                    add {
+                        ContactInfoRowMaterial(
+                            icon = Icons.Filled.Groups,
+                            label = stringResource(R.string.contact_group),
+                            value = infoValue(
+                                detail.tags.firstOrNull()
+                                    ?: stringResource(R.string.contact_group_default),
+                            ),
+                        )
+                    }
+                    // 好友 QQ 空间入口：点击进入对方空间主页。
+                    if (showQzoneEntry) {
+                        add {
                             ContactInfoRowMaterial(
-                                icon = Icons.Filled.Person,
-                                label = stringResource(R.string.contact_remark),
-                                value = infoValue(detail.remark),
-                                onClick = if (showRemarkEntry && !isSelfProfile) {
-                                    { showRemarkDialog = true }
-                                } else null,
+                                icon = Icons.Filled.Public,
+                                label = stringResource(R.string.profile_qzone),
+                                value = stringResource(R.string.contact_qzone_view),
+                                onClick = onOpenQzone,
                             )
-                        },
-                        {
-                            ContactInfoRowMaterial(
-                                icon = Icons.Filled.Phone,
-                                label = stringResource(R.string.contact_phone),
-                                value = infoValue(detail.phone),
-                            )
-                        },
-                        {
-                            ContactInfoRowMaterial(
-                                icon = Icons.Filled.Email,
-                                label = stringResource(R.string.contact_email),
-                                value = infoValue(detail.email),
-                            )
-                        },
-                        {
-                            ContactInfoRowMaterial(
-                                icon = Icons.Filled.Place,
-                                label = stringResource(R.string.contact_region),
-                                value = infoValue(detail.region),
-                            )
-                        },
-                        {
-                            ContactInfoRowMaterial(
-                                icon = Icons.Filled.Groups,
-                                label = stringResource(R.string.contact_group),
-                                value = infoValue(
-                                    detail.tags.firstOrNull()
-                                        ?: stringResource(R.string.contact_group_default),
-                                ),
-                            )
-                        },
-                    )
-                )
+                        }
+                    }
+                }
+                SegmentedColumn(content = infoRows)
             }
             if (isFriend && !isSelfProfile && !isGroupMemberProfile && !isProfileLoading && !isProfileLoadFailed) item(key = "danger") {
                 TonalCard(

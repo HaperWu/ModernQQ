@@ -211,6 +211,7 @@
     <string name="settings_native_album_picker_summary">聊天「相册」使用参考原版样式的内置半屏相册面板，关闭则回退系统相册</string>
     <string name="chat_flash_pic_badge">闪照</string>
     <string name="profile_qzone">QQ 空间</string>
+    <string name="contact_qzone_view">查看空间</string>
     <string name="profile_qzone_open_failed">无法打开 QQ 空间</string>
 
     <!-- ========== 关于页 ========== -->

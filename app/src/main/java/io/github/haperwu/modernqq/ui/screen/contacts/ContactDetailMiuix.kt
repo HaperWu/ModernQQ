@@ -119,6 +119,8 @@ internal fun ContactDetailMiuix(
     showGroupPicker: Boolean = false,
     onDismissGroupPicker: () -> Unit = {},
     onPickGroup: (io.github.haperwu.modernqq.data.model.TagGroup) -> Unit = {},
+    showQzoneEntry: Boolean = false,
+    onOpenQzone: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -256,6 +258,8 @@ internal fun ContactDetailMiuix(
                         onEditRemark = { showRemarkDialog = true },
                         canEditGroup = remarkUid.isNotBlank(),
                         onEditGroup = onEditGroup,
+                        showQzoneEntry = showQzoneEntry,
+                        onOpenQzone = onOpenQzone,
                     )
                 }
                 if (isFriend && !isSelfProfile && !isGroupMemberProfile &&
@@ -597,6 +601,8 @@ private fun ContactInfoCardMiuix(
     onEditRemark: () -> Unit = {},
     canEditGroup: Boolean = false,
     onEditGroup: () -> Unit = {},
+    showQzoneEntry: Boolean = false,
+    onOpenQzone: () -> Unit = {},
 ) {
     val notSet = stringResource(R.string.contact_not_set)
     val loadingText = stringResource(R.string.user_profile_loading)
@@ -633,6 +639,13 @@ private fun ContactInfoCardMiuix(
             ),
             onClick = if (canEditGroup) onEditGroup else null,
         )
+        if (showQzoneEntry) {
+            BasicComponent(
+                title = stringResource(R.string.profile_qzone),
+                summary = stringResource(R.string.contact_qzone_view),
+                onClick = onOpenQzone,
+            )
+        }
     }
 }
 
