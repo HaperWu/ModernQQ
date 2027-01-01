@@ -191,18 +191,17 @@ fun ServiceFolderScreen() {
                 avatarSeed = chat.avatarSeed,
                 avatarPath = chat.avatarPath,
                 isReminder = false,
-                // 除「QQ邮箱提醒」外，其余服务号/通知会话（订阅号/公众号、游戏消息、
-                // 我的关联QQ账号、其他服务号）在模块聊天页里没有可渲染的消息，直接打开宿主
-                // 对应原生界面：订阅号走原生聊天跳转（就是 QQ 的「公众号」页面），其余走
-                // 原生最近会话点击路由（RecentUtil.g，和 QQ 原生点击一致）；都失败才回退模块聊天页。
+                // 「QQ邮箱提醒」保留模块内聊天页（邮件卡片渲染和点击正常）；其余入口直接打开
+                // 宿主对应的原生页面：30=公众号（ServiceAccountFolderActivityNew）、
+                // 116=游戏消息（IGameMsgBoxApi.openGameMsgBox）、131=关联QQ账号
+                // （AssociatedAccountActivity）；其他服务号走原生会话跳转；全失败才回退模块聊天页。
                 onClick = {
                     val mailReminder = chat.id.startsWith("tim_103_") && chat.name.contains("邮箱")
-                    val openedNative = !mailReminder && if (chat.id == QqBridge.SUBSCRIPTION_CHAT_ID) {
-                        QqBridge.openNativeChatById(chat.id, chat.name)
-                    } else {
-                        QqBridge.openNativeRecent(chat.id, chat.name) ||
-                            QqBridge.openNativeChatById(chat.id, chat.name)
-                    }
+                    val openedNative = !mailReminder && (
+                        QqBridge.openNativeServiceEntry(chat.id) ||
+                            QqBridge.openNativeChatById(chat.id, chat.name) ||
+                            QqBridge.openNativeRecent(chat.id, chat.name)
+                        )
                     if (!openedNative) navigator.push(Route.ChatDetail(chat.id))
                 },
             )

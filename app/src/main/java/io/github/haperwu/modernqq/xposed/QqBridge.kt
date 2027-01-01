@@ -21980,12 +21980,99 @@ internal object QqBridge {
      * 这些会话在模块聊天页里大多没有可渲染的消息，除了 QQ 邮箱提醒外都直接交给宿主原生页面，
      * 和原生 QQ 最近会话点击行为保持一致（与 [openNativeQQReminder] 同样属于原生跳转）。
      */
+    /** 启动宿主原生 Activity（显式组件），统一记诊断日志。 */
+    private fun launchHostActivity(className: String, tag: String, configure: (android.content.Intent) -> Unit = {}): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(context.packageName, className)
+                configure(this)
+                if (activity == null) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (activity != null) activity.startActivity(intent) else context.startActivity(intent)
+            Log.i(TAG, "native $tag: launched $className")
+            DiagLog.record(null, "native $tag: launched")
+            true
+        }.getOrElse { e ->
+            val msg = "native $tag failed: ${e.javaClass.simpleName} ${e.message}"
+            Log.w(TAG, msg)
+            DiagLog.record(null, msg)
+            false
+        }
+    }
+
+    /**
+     * 服务号聚合页各通知入口的原生跳转。
+     *
+     * - 30（订阅号/公众号，tim_30_0）：`ServiceAccountFolderActivityNew`，即 QQ 的「公众号」页
+     *   （已关注 + 发现更多 + 文章卡片流）；旧的 `SubscriptFeedsActivity` 不是这个页面。
+     * - 116（游戏消息，folder:game_message）：QQ 游戏消息盒子
+     *   `IGameMsgBoxApi.openGameMsgBox(context, false, Bundle())`。
+     * - 131（我的关联QQ账号）：`AssociatedAccountActivity`。
+     *
+     * 其余类型返回 false，由调用方回退到原生聊天/模块聊天页。
+     */
+    fun openNativeServiceEntry(chatId: String): Boolean {
+        if (!isHost || !chatId.startsWith("tim_")) return false
+        val type = chatId.removePrefix("tim_").substringBefore('_').toIntOrNull() ?: return false
+        return when (type) {
+            30 -> launchHostActivity(
+                "com.tencent.biz.pubaccount.serviceAccountFolder.ServiceAccountFolderActivityNew",
+                "subscriptionFolder",
+            )
+            131 -> launchHostActivity(
+                "com.tencent.mobileqq.activity.AssociatedAccountActivity",
+                "associatedAccount",
+            )
+            116 -> openNativeGameMsgBox()
+            else -> false
+        }
+    }
+
+    /** 打开宿主原生「游戏消息」盒子（GameMsgBoxFragment 所在页面）。 */
+    private fun openNativeGameMsgBox(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity: android.content.Context = lastResumedActivity.get() ?: context
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val apiClass = Class.forName(
+                "com.tencent.mobileqq.activity.recent.gamemsgbox.api.IGameMsgBoxApi",
+                false,
+                cl,
+            )
+            val api = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+                .getMethod("api", Class::class.java)
+                .invoke(null, apiClass) ?: return@runCatching false
+            val method = api.javaClass.methods.firstOrNull {
+                it.name == "openGameMsgBox" && it.parameterCount == 3
+            } ?: run {
+                DiagLog.record(null, "native gameMsgBox: openGameMsgBox missing")
+                return@runCatching false
+            }
+            method.invoke(api, activity, false, android.os.Bundle())
+            Log.i(TAG, "native gameMsgBox: launched via IGameMsgBoxApi")
+            DiagLog.record(null, "native gameMsgBox: launched")
+            true
+        }.getOrElse { e ->
+            val msg = "native gameMsgBox failed: ${e.javaClass.simpleName} ${e.message}"
+            Log.w(TAG, msg)
+            DiagLog.record(null, msg)
+            false
+        }
+    }
+
     fun openNativeRecent(chatId: String, title: String): Boolean {
         if (!isHost) return false
         if (!chatId.startsWith("tim_")) return false
         val rest = chatId.removePrefix("tim_")
         val type = rest.substringBefore('_').toIntOrNull() ?: return false
         val peer = rest.substringAfter('_', "")
+        if (type == 30 || type == 116 || type == 131) return openNativeServiceEntry(chatId)
         val context = appContext() ?: return false
         ensureCallActivityTracker()
         val activity: android.content.Context = lastResumedActivity.get() ?: context
@@ -22013,7 +22100,9 @@ internal object QqBridge {
             val ret = method.invoke(null, activity, runtime, peer, type, title, false)
             Log.i(TAG, "openNativeRecent: type=$type peer=${peer.take(32)} ret=$ret")
             DiagLog.record(null, "openNativeRecent: type=$type peer=${peer.take(32)} ret=$ret")
-            true
+            // RecentUtil.g 返回 0 表示未处理/未跳转，不能当作成功，否则后面的原生聊天回退
+            // 和模块聊天页都不会执行，表现就是点了没反应。
+            (ret as? Int) != 0
         }.getOrElse { e ->
             val msg = "openNativeRecent failed type=$type peer=${peer.take(24)}: " +
                 "${e.javaClass.simpleName} ${e.message}"
