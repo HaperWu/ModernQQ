@@ -50,6 +50,9 @@ interface ChatSource {
     /** 阻塞加载群公告历史（按时间倒序）；失败返回 null。 */
     fun loadGroupNotices(chatId: String): List<GroupNotice>? = null
 
+    /** 下拉刷新群公告：忽略 5 分钟 TTL 立即走完整网络/本地刷新并写缓存；成功返回最新列表，失败返回 null。 */
+    fun refreshGroupNotices(chatId: String): List<GroupNotice>? = loadGroupNotices(chatId)
+
     /**
      * 群助手（QQ「群助手」二级页数据）：收进群助手的群列表 + 是否显示列表入口卡片。
      * 独立 App 默认 null（安全）。

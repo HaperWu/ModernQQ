@@ -334,6 +334,7 @@ internal fun ContactDetailMaterial(
             onDismiss = { showManageSheet = false },
             onKick = { kickTarget = it },
             onEditCard = { cardTarget = it },
+             actionScope = scope,
         )
     }
     kickTarget?.let { member ->

@@ -3631,16 +3631,9 @@ private fun ChatFloatingActionsMaterial(
 @Composable
 private fun SenderRoleBadgeMaterial(role: GroupMemberRole) {
     val owner = role == GroupMemberRole.OWNER
-    val container = if (owner) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
-    }
-    val content = if (owner) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    }
+    // 参考 QQ 原生徽标：群主金黄 #FFC62E、管理员青绿 #4FD6C8，均白字
+    val container = if (owner) Color(0xFFFFC62E) else Color(0xFF4FD6C8)
+    val content = Color.White
     Surface(
         color = container,
         contentColor = content,

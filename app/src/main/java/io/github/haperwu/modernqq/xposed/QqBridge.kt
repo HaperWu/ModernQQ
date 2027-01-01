@@ -15092,7 +15092,13 @@ internal object QqBridge {
     /** 清掉某会话的群资料/成员列表缓存，下一次 loadChatInfo 会重新拉取。 */
     fun invalidateChatInfoCache(chatId: String) {
         chatInfoCache.remove(chatId)
-        Log.i(TAG, "chatInfo: invalidate cache chat=$chatId")
+        // 群资料成员列表还单独缓存在 groupMembersCache（5 分钟 TTL）：不清它，invalidate 后
+        // loadChatInfoFast/loadChatInfo 仍读旧的 isAdmin/isOwner。触发后台重拉并靠 MEMBERS 事件刷新。
+        val groupCode = groupCodeFor(chatId)
+            ?: chatMeta[chatId]?.groupCode
+            ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
+        if (groupCode != null && groupCode != 0L) scheduleGroupMembersRefresh(groupCode)
+        Log.i(TAG, "chatInfo: invalidate cache chat=$chatId group=$groupCode")
     }
 
     fun loadChatInfo(chatId: String): ChatInfoData? {
@@ -16037,6 +16043,18 @@ internal object QqBridge {
                 "web=${fromWeb.size} 48=${from48.size} captured=${captured.size} raw=${notices.size})",
         )
         return mergeNoticeHistory(groupCode, cleaned)
+    }
+
+    /** 下拉刷新入口（在 IO 线程调用）：同步跑完整公告刷新并更新缓存，不依赖 TTL。 */
+    fun refreshGroupNoticesNow(chatId: String): List<GroupNotice>? {
+        if (!isHost || !ensureServices()) return null
+        return runCatching {
+            val fresh = refreshGroupNoticesBlocking(chatId)
+            groupNoticeCache[chatId] = CachedNotices(fresh, perfUptime())
+            fresh
+        }.onFailure {
+            Log.w(TAG, "refreshGroupNoticesNow failed chat=$chatId: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrNull()
     }
 
     private fun scheduleGroupNoticesRefresh(chatId: String) {
@@ -27108,9 +27126,33 @@ internal object QqBridge {
             ) ?: return@groupManageOp null
             arrayOf(groupCodeArg, uid, role)
         }
-        if (kernelOk) return true
+        if (kernelOk) {
+            onGroupAdminChangedLocally(chatId, groupCode, uid, admin)
+            return true
+        }
         Log.i(TAG, "groupManage: $op attempt=kernel failed -> fallback legacy-oidb 0x55c_1")
-        return groupManageAdminViaOidb(op, chatId, groupCode, uid, admin)
+        val fallbackOk = groupManageAdminViaOidb(op, chatId, groupCode, uid, admin)
+        if (fallbackOk) onGroupAdminChangedLocally(chatId, groupCode, uid, admin)
+        return fallbackOk
+    }
+
+    /** 设为/取消管理员成功后立即同步本地角色缓存，避免 5 分钟旧 isAdmin 继续覆盖新状态。 */
+    private fun onGroupAdminChangedLocally(chatId: String, groupCode: Long, uid: String, admin: Boolean) {
+        groupMembersCache[groupCode]?.let { cached ->
+            val updated = cached.list.map { member ->
+                if (member.uid == uid) member.copy(isAdmin = admin) else member
+            }.sortedWith(compareBy({ !it.isOwner }, { !it.isAdmin }, { !it.isMe }, { it.name }))
+            groupMembersCache[groupCode] = CachedGroupMembers(updated, perfUptime())
+        }
+        chatInfoCache.remove(chatId)
+        // 稍后重拉内核成员列表，与服务器确认的角色收敛；拉完由 scheduleGroupMembersRefresh 发 MEMBERS。
+        perfRefreshExecutor.execute {
+            runCatching {
+                Thread.sleep(800L)
+                scheduleGroupMembersRefresh(groupCode)
+            }
+        }
+        LiveEvents.emitDataUpdate(DataUpdate(chatId = chatId, kind = DataUpdate.Kind.MEMBERS))
     }
 
     fun setGroupMemberCard(chatId: String, uid: String, card: String): Boolean {
@@ -30503,6 +30545,9 @@ internal class QqChatSource : ChatSource {
 
     override fun loadGroupNotices(chatId: String): List<GroupNotice>? =
         QqBridge.loadGroupNotices(chatId)
+
+    override fun refreshGroupNotices(chatId: String): List<GroupNotice>? =
+        QqBridge.refreshGroupNoticesNow(chatId)
 
     override fun loadGroupAssistant(): GroupAssistantData? = QqBridge.loadGroupAssistant()
 

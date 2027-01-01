@@ -3699,8 +3699,9 @@ private fun ForwardMenuMiuix(
 @Composable
 private fun SenderRoleBadgeMiuix(role: GroupMemberRole) {
     val owner = role == GroupMemberRole.OWNER
-    val container = if (owner) colorScheme.primary else colorScheme.secondaryContainer
-    val content = if (owner) colorScheme.onPrimary else colorScheme.onSecondaryContainer
+    // 参考 QQ 原生徽标：群主金黄 #FFC62E、管理员青绿 #4FD6C8，均白字
+    val container = if (owner) Color(0xFFFFC62E) else Color(0xFF4FD6C8)
+    val content = Color.White
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))

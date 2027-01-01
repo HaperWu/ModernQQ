@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -667,12 +669,16 @@ internal fun MemberActionsDialogMiuix(
     onDismiss: () -> Unit,
     onKick: (ChatMember) -> Unit,
     onEditCard: (ChatMember) -> Unit,
+    actionScope: CoroutineScope,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val source = AppDataSources.groupManageSource
+    // 用页面级 actionScope 跑群管理异步动作：onDismiss() 会立即把本弹层移出组合，
+    // 若用弹层自己的 rememberCoroutineScope()，IO 调用返回后恢复主线程时 Job 已取消，
+    // Toast 与 onSuccess() 都不会执行（真机日志：modifyMemberRole 成功但无 invalidate cache）。
     val perform: (() -> Boolean) -> Unit = { call ->
-        scope.performGroupManageAction(
+        actionScope.performGroupManageAction(
             context = context,
             noPermissionMessage = noPermission,
             successMessage = successMessage,
@@ -891,7 +897,7 @@ private fun ChatMemberCardMiuix(
                             if (member.isOwner) R.string.chat_info_owner else R.string.chat_info_admin,
                         ),
                         fontSize = 12.sp,
-                        color = colorScheme.primary,
+                        color = if (member.isOwner) Color(0xFFD99800) else Color(0xFF2EB5A8),
                     )
                 }
             }

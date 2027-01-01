@@ -39,6 +39,8 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopAppBar
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.PullToRefresh
+import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.basic.Icon
 import android.widget.Toast
 import androidx.compose.runtime.getValue
@@ -74,6 +76,8 @@ internal fun ChatNoticeMiuix(
     onBack: () -> Unit,
     onOpenNotice: (GroupNotice) -> Unit,
     onRefresh: () -> Unit,
+    isRefreshing: Boolean,
+    onPullRefresh: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -131,10 +135,22 @@ internal fun ChatNoticeMiuix(
                     },
                 ),
         ) {
+            val refreshTexts = listOf(
+                stringResource(R.string.chat_refresh_pulling),
+                stringResource(R.string.chat_refresh_release),
+                stringResource(R.string.chat_refresh_refreshing),
+                stringResource(R.string.chat_refresh_complete),
+            )
+            PullToRefresh(
+                isRefreshing = isRefreshing,
+                pullToRefreshState = rememberPullToRefreshState(),
+                onRefresh = onPullRefresh,
+                refreshTexts = refreshTexts,
+                topAppBarScrollBehavior = scrollBehavior,
+                contentPadding = PaddingValues(top = innerPadding.calculateTopPadding()),
+            ) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
@@ -230,6 +246,7 @@ internal fun ChatNoticeMiuix(
                         }
                     }
                 }
+            }
             }
         }
     }

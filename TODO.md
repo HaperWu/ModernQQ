@@ -8,6 +8,12 @@
 - 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。
 
 ### 待办（按优先级）
+- [x] 群公告列表页增加下拉刷新（Material `PullToRefreshBox` + Miuix `PullToRefresh` Topology A，新 `refreshGroupNotices` 绕过 5 分钟缓存同步拉网络；已编译打包并热替换装机，详见 HANDOFF 顶部）。
+- [ ] **用户点按验收群公告页下拉刷新**（QQ 已 force-stop，请从桌面点开 QQ → 群公告页下拉验证）。
+- [x] 修复设管理员内核成功但成员角色不同步：弹层 `onDismiss` 取消本地 `rememberCoroutineScope` 导致 `onSuccess` 不执行，且 `invalidateChatInfoCache` 未刷 5 分钟 `groupMembersCache`；已修两套 UI 与桥缓存并装机（详见 HANDOFF 顶部）。
+- [x] 徽标按 QQ 原生参考色调整（群主 #FFC62E / 管理员 #4FD6C8 白字，参考 /tmp/gr.jpg 与 /tmp/gm.jpg；成员列表文字用加深同色系），Material/Miuix 同步，已随管理员同步修复一并热替换装机。
+- [x] **用户点按验收 `569146273`（群 `1136847965`）管理员徽标同步**（顺带看青色徽标效果）（QQ 已 force-stop，请从桌面点开 QQ 验收）。
+- [x] 第三轮 Open issues 整理（2027-01-01 13:28）：14 个 open issue 标签/标题/交叉引用已收敛（详见 HANDOFF「第三轮 Open issues 整理」节）；对应 HANDOFF/TODO 文档改动保留在本地工作区，未 git commit。
 - [x] v1.2.0（versionCode 39）已发版：`1198ce6` + tag `39-1.2.0`；主仓 APK/ZIP 与镜像仓 APK 均已发布且 digest 与本地一致；测试机已装正式 v1.2.0；#16–#19 加 `needs-verification` 并评论，#15 评论自救方案保留 `needs-info`，#13 汇总回链。
 - [x] 本地完成 issue #16/#17/#18/#19 共 18 项代码修复（18 项明细与文件清单见 HANDOFF 顶部「未提交修复批次」），两套 UI 同步改，`compileDebugKotlin` / `assembleRelease` / `package_zygisk.py` 全过。
 - [ ] **用户点按验收 #16–#19 修复**（测试机当前 Zygisk-only、本批 APK 已装并冒烟通过）：按 HANDOFF「下一步」三组清单验收；验收后再决定 bump 版本、commit/push、发 Release 及在 GitHub #16–#19 评论更新。
@@ -42,7 +48,7 @@
 - [P0] 等待真实消息触发：HMS/OPush 推送与模块通知不再重复、通知小图标为 QQ 图标、通知内群聊发送者显示昵称、三方 ARK 卡片跳转（安装与冷启已验证，真实推送/卡片尚无实机触发证据）。
 - [P0] 补点按回归：主题设置「两次返回退出」开关（开启→首页返回一次 Toast，2 秒内再按退出；验收后恢复关闭）、群聊发送者昵称、图片左右滑 + 宫格画廊（前序 v1.1.2/35 已验证，36 版本轮未重复点按）。
 - [P1] 验收 v1.1.4 双返回计时器修复（已安装到 `7d047e79` 并重启，versionCode 37，APK sha256 `e1434378…`；QQ 已 force-stop，请从桌面打开）：开启开关→首页第一次返回 Toast→切到联系人再回消息页（2 秒内）按返回应再次 Toast 而非退出；首页第一次返回 Toast 后按 Home 回桌面再回来（2 秒内）按返回应再次 Toast；正常连续两次返回仍退出；验收后开关恢复关闭。
-- [P1] Open issues 整理完成（20:19 首轮 + 21:40 #13 拆分）：#1/#2/#7 标 `needs-verification`，等 reporter 用 v1.1.3 或最新 v1.1.4 复测；#13 拆分出 #16 聊天与消息、#17 图片/文件/表情、#18 通知、#19 联系人/搜索/群助手，并回链 #13；w6 归 #1 验证；#5 返回手势并入 #6，群管/等级头衔/Zygisk 留 #5；#8 通知重复归 #1，只留农场入口；#6/#9/#10/#15 等补信息。详见「Open issues 整理」。
+- [x] Open issues 第三轮整理完成（2027-01-01 13:28，v1.2.0 发布后）：#2 补维护者复测指引；#5 收束为「群成员等级/头衔/铭牌显示」（Zygisk 与大部分群管已完成，去 needs-info）；#8 补 needs-info；#9 需求已补齐去掉 needs-info（双击头像戳一戳，未实现）；#18/#19 发更正说明对齐 #13 编号与实际代码；#13 发全量第三轮索引表。其余 #1/#6/#7/#10/#15 等报告者回复不刷评论，全部保持 open。
 - [P1] QQ 9.3.95 其它桥接功能回归（聊天收发/群文件/群管理/通知跳转），设备 `3B164300U8A00000`。
 - [P2] 群公告次级数据源：SSO 0x852_48 的 auth 反射（`I0(long)` 返回空）与本地 `TroopNotificationCache` 混淆字节仍待适配（H5 可用后优先级低）。
 

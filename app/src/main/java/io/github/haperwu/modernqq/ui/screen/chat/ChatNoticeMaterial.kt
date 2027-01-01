@@ -33,6 +33,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.material3.Icon
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -62,6 +65,8 @@ internal fun ChatNoticeMaterial(
     onBack: () -> Unit,
     onOpenNotice: (GroupNotice) -> Unit,
     onRefresh: () -> Unit,
+    isRefreshing: Boolean,
+    onPullRefresh: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,10 +108,24 @@ internal fun ChatNoticeMaterial(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
         ),
     ) { innerPadding ->
-        LazyColumn(
+        val pullToRefreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+            isRefreshing = isRefreshing,
+            onRefresh = onPullRefresh,
+            state = pullToRefreshState,
+            indicator = {
+                PullToRefreshDefaults.LoadingIndicator(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    isRefreshing = isRefreshing,
+                    state = pullToRefreshState,
+                )
+            },
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -189,6 +208,7 @@ internal fun ChatNoticeMaterial(
                     }
                 }
             }
+        }
         }
     }
 

@@ -1,3 +1,56 @@
+## 发布：v1.2.1（versionCode 40，准备提交）
+
+- 范围：v1.2.0 之后的未提交改动——设管理员/取消管理员同步修复（弹层协程作用域 + 成员角色缓存），群主/管理员徽标参考 QQ 原生色（`#FFC62E` / `#4FD6C8`），群公告页 Material/Miuix 下拉刷新。
+
+## 未提交功能：群公告列表页支持下拉刷新（2027-01-01 14:05，待用户点按验收）
+
+- **范围**：群公告列表页（`Route.ChatNotice` → `ChatNoticeScreen` + `ChatNoticeMaterial.kt` + `ChatNoticeMiuix.kt`），两套 UI 同步加下拉刷新。
+- **数据链路**：
+  - `AppDataSources.kt` 的 `ChatSource` 新增默认方法 `refreshGroupNotices(chatId)`（默认委托 `loadGroupNotices`，其它实现不受影响）；`QqBridge` 新增 `refreshGroupNoticesNow(chatId)`，在 IO 线程同步执行完整公告慢路径 `refreshGroupNoticesBlocking`（H5 CGI / 0x852_48 SSO / hook 捕获 / 本地 DB），写入 `groupNoticeCache` 覆盖 5 分钟 TTL 旧缓存，并在 `ChatDataSource` 适配器 override。
+  - `ChatNoticeScreen` 新增 `isPullRefreshing` 与 `onPullRefresh`：下拉时 `Dispatchers.IO` 调 `refreshGroupNotices`，`withTimeoutOrNull(25_000L)` 兜底避免转圈卡死；拿到最新列表直接替换 `notices`，结束后收起下拉动画并触发一次缓存重读同步群名与发布权限（此时 `loadGroupNotices` 读到的已是刚更新的缓存，不会回退成旧列表）。独立 App（无数据源）退化为 bump `refreshTick`。
+- **UI 实现**：
+  - Material：外层包 M3 `PullToRefreshBox`（带 `PullToRefreshDefaults.LoadingIndicator`），`innerPadding` 移到 `PullToRefreshBox`。
+  - Miuix：外层包 Miuix `PullToRefresh`（复用消息页同款 `chat_refresh_pulling/release/refreshing/complete` 四段文案），按 `miuix-components` 技能参考用 **Topology A**（传 `topAppBarScrollBehavior = scrollBehavior` 与 `contentPadding = PaddingValues(top = innerPadding.calculateTopPadding())`，内部 `LazyColumn` 移除重复的 `nestedScroll(scrollBehavior.nestedScrollConnection)`，避免双重挂载）。
+- **构建与装机**：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 13s`（首次编译即通过）。
+  - `python3 tools/package_zygisk.py` → 成功（`assembleRelease` 内含）。
+  - 测试机 `7d047e79`：`pm install -r` 成功 + `ksud module install` 暂存 + 原子 `mv` 替换当前 `payload/{modernqq.apk,classes.dex}`（未动 `.so`，不重启手机）+ `am force-stop com.tencent.mobileqq`。未 bump 版本、未 git commit。
+  - **待用户验收**：从桌面点开 QQ → 群聊详情 → 群公告 → 顶部下拉（非模拟点击，由用户手势验收）：出现加载动画，转完公告列表为最新远端数据。
+
+## 未提交修复：设管理员成功后未同步显示（2027-01-01 13:45，待用户点按验收）
+
+- **现象与取证**：用户在群 `1136847965` 把成员 `569146273`（`u_ZMgijubPO7KsigerDPkUUg`）设为管理员。设备日志显示：
+  - `13:32:05.110 groupManage: setAdmin start ...` → `13:32:05.252 rsp code=0 msg=success ok=true`（内核/服务端**已成功**）；
+  - 但之后没有任何 `chatInfo: invalidate cache` 日志，且 `13:32:26` 之后多次 `userProfile ... myRole=OWNER`（`targetMember.isAdmin` 仍是旧值）。
+- **两个叠加根因**：
+  1. **UI 弹层协程随关闭被取消**：`MemberActionsSheetMaterial` / `MemberActionsDialogMiuix` 里 `onClick` 先 `onDismiss()` 再 `perform { ... }`，`perform` 用的是弹层自己的 `rememberCoroutineScope()`。`onDismiss` 立即销毁弹层组合并取消 Job；IO 上的 `setGroupMemberAdmin` 跑完了，回到主线程 `withContext` 恢复时抛取消异常，后面的 Toast 与 `onSuccess()` 全被跳过。调用方在用户资料页（`ContactDetailMaterial` / `ContactDetailMiuix`）传 `onRefresh = onProfileRefresh` 因此从没执行。
+  2. **成员缓存未失效**：`invalidateChatInfoCache` 原先只删 `chatInfoCache`，而群成员列表 `loadGroupChatInfo` 实际读 `groupMembersFast`（`groupMembersCache`，**5 分钟 TTL**）；`setGroupMemberAdmin` 成功后本身也不更新/失效成员缓存。
+- **改动**（Material/Miuix 同步）：
+  - `ChatMembersMaterial.kt` / `ChatMembersMiuix.kt`：`MemberActionsSheetMaterial` / `MemberActionsDialogMiuix` 新增 `actionScope: CoroutineScope` 参数，`perform` 改用 `actionScope.performGroupManageAction`（UI 动画仍用弹层本地 scope）。
+  - `ContactDetailMaterial.kt` / `ContactDetailMiuix.kt`：调用处传 `actionScope = scope`（页面级 `rememberCoroutineScope()`，弹层关闭不会取消它）。
+  - `QqBridge.kt`：`invalidateChatInfoCache` 同时触发 `scheduleGroupMembersRefresh(groupCode)` 重拉成员；`setGroupMemberAdmin` 内核/兜底成功后调 `onGroupAdminChangedLocally` 立即乐观更新 `groupMembersCache` 里该成员的 `isAdmin` 并重新排序、清 `chatInfoCache`、800ms 后补拉一次内核列表，并发出 `DataUpdate(MEMBERS)`。
+- **构建与装机**：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 12s`。
+  - `python3 tools/package_zygisk.py` → 成功（本地 release APK 4,925,481 B，Zygisk zip sha256 `4917f6eaebbc9c2eaed6cd19bfdd34ab08922780fc5ea8cd85d5e2b9723eb9e6`；本地未 bump 版本号，versionCode 仍为 39 / versionName 1.2.0）。
+  - 测试机 `7d047e79`：`pm install -r` + `ksud module install`（已暂存到重启）+ 对当前生效 `/data/adb/modules/modernqq_zygisk/payload/{modernqq.apk,classes.dex}` 用 `mv` **原子换 inode** 热替换（未触碰 mmap 中的 `zygisk/arm64-v8a.so`，无需重启手机），随后 `am force-stop com.tencent.mobileqq` 确认进程为空。
+  - **待用户验收**：按规则 10 不代开 QQ，请用户从桌面点开 QQ → 进群 `1136847965` → 查看成员列表/资料页 `569146273` 是否已显示「管理员」徽标；若之前已设成功则现在会直接显示，再次设置/取消管理员也应即时生效并弹 Toast。未 git commit/push。
+
+- 13:47 追加小修（未提交）：应用户「管理员徽标改为青色」，将气泡发送者管理员徽标（`SenderRoleBadgeMaterial` / `SenderRoleBadgeMiuix`）底色由 `secondaryContainer` 改为青色 `#FF0097A7`（Cyan 600）、文字白色（群主保留主题色）；成员列表右侧管理员标签文字也由 `primary` 改为 `#FF0097A7`（`ChatMembersMaterial.kt` / `ChatMembersMiuix.kt`，群主仍为主题色）。已 `compileDebugKotlin`（BUILD SUCCESSFUL in 6s）与 `package_zygisk.py` 通过，并同样 `pm install -r` + `ksud` 暂存 + 原子替换 payload + `force-stop` QQ（APK sha256 `9f7bde91e4817ce090b8d5a2fab7e6f4c6f0ec7778571cd669678a6cb95a4818`），待用户从桌面打开 QQ 验收管理员徽标与颜色。
+- 13:58 徽标参考色调整（未提交）：按用户提供的 QQ 原生徽标参考图 `/tmp/gr.jpg`（群主）与 `/tmp/gm.jpg`（管理员）取样，气泡徽标改为精确参考底色——**群主 `#FFC62E` 金黄、管理员 `#4FD6C8` 青绿，均白字**（`SenderRoleBadgeMaterial` / `SenderRoleBadgeMiuix`）；成员列表纯文字标签因白底可读性用同色系加深色 `#D99800` / `#2EB5A8`。`compileDebugKotlin`（5s 成功）与 `package_zygisk.py`（ZIP sha256 `88631d1bad7e07bdc980f9eb7b5d986c273dbbba7df900f809cb726b764deb3f`）通过；已 `pm install -r` + `ksud` 暂存 + 原子替换 payload + `force-stop` QQ（APK sha256 `707f58cf992627624bb3166d72423832ce4c14b3b27beb9e8d40b1293e840dab`），待用户从桌面打开 QQ 验收。
+
+## 第三轮 Open issues 整理（v1.2.0 发布后，2027-01-01 13:28）
+
+本轮只整理 GitHub 上 14 个 open issue 的标题、标签、互相关联与口径；对已经追问且报告者未回复的 issue **不重复刷评论**。全部操作经 `gh` 返回 URL 成功，未执行 git commit/push。
+
+- **#2**（`bug` + `needs-verification`）：原先只有标签、无维护者文字说明，补上维护者评论：说明三方 ARK 卡片跳转与左右滑已在 v1.1.3/v1.2.0 实现，图片左右滑与 #7 第 2 项为同一项（串页衍生问题归 #17 w13），楼内「莫名通知」归 #1。
+- **#5**：标题改为 `[Feature] 群成员等级、头衔与铭牌显示`，标签 `enhancement`（去掉 `needs-info`）。评论收束范围：Zygisk 已随 v1.1.5 发布；群管（踢人/禁言/设管理员/群名片/全员禁言/群名/公告）大部分已实现（部分受宿主降级限制）；返回敏感子项归 #6；剩余未实现仅群等级/头衔/铭牌（代码中 `ChatMember` 无 level/title 字段，气泡只有群主/管理员徽标）。
+- **#8**（QQ 农场入口）：补 `needs-info`（现 `enhancement` + `needs-info`），标签口径与 #10 一致；通知重复早已归 #1，农场入口未实现、报告者未回复入口位置追问，不发新评论。
+- **#9**（支持戳一戳）：去掉 `needs-info`（现 `enhancement`）。报告者 12-31 已补齐全部细节（双击头像戳一戳、QQ 9.2.55、双 UI、文案随原生）但维护者未回。已发确认评论记录需求；代码核查确认目前只有单击头像进资料页和气泡 `+1` 复读，无双击头像手势与 GroupNudge 桥接，属未实现新功能。
+- **#18 / #19 更正评论**：核对 #13 原文与实际提交 `1198ce6` 后发现发版时手写的 #18/#19 评论把编号对应的文字写偏了（代码本身改的是对的！），已各发一条更正说明：
+  - #18：`H3` = 频道（chatType=16）免打扰弹通知（`resolveGuildNotifyMute`）；`H10` = 断网标为已读失败仍清通知（`ReplyReceiver` 仅 `ok==true` 清）；`H-03` = 非会话推送变私聊样式（过滤非 1/2 chatType）。先前评论写的待机替换/正文重发属同版本额外增强。
+  - #19：`w2` = Miuix 联系人搜索无结果；`w8` = 非联系人入口无备注；`w10` = 群助手在原生查看后消失。
+- **#13**（`bug` + `tracking`）：发布「维护者第三轮索引整理」表格，列全 17 项原编号 + 频道入口 → 子 issue 映射与状态（w6 归 #1、频道入口为有意调整非 bug、其余归 #16–#19 或外部关联 #1/#2/#7/#15/#6/#5/#9/#8/#10）。
+- **未动的 open issue**（避免重复催促刷屏）：#1（通知重复/图标等，`needs-verification`，#8 与 #13 w6 归口处）、#6（返回直退，`needs-info`，#5 返回敏感已并入）、#7（超长图/左右滑/画廊，`needs-verification`）、#10（QQ 空间/半屏选图，`needs-info`）、#15（iOS-like 崩溃，`needs-info` 等 native tombstone）、#16/#17（保持 v1.2.0 评论与 `needs-verification`）。全部保持 open，等报告者复测回复后再逐项关闭。
 ## 当前版本状态：v1.2.0（versionCode 39）已发布（2027-01-01）
 
 - 本批已将此前未提交的 #15、#16–#19 修复及后续真机回归发现的通知修复（图片内嵌大图、原生 `id=517` 双通知、无头 `m3tim` 替代 `push_oplus` 裸通知）一并纳入 v1.2.0。
@@ -116,9 +169,9 @@
 
 ### 代码改动（Material / Miuix 同步）
 - **#19（w2 / w8 / w10，联系人/搜索/群助手）**：
-  - `ContactsPager.kt`、`ContactsMiuix.kt`、`ContactDetailScreen.kt`、`GroupAssistantScreen.kt`、`QqBridge.kt`：好友空态/资料相关兜底（w2）、搜索上限与分页超时回退（w8）、群助手列表分页与缓存状态（w10）。注：先前误把 `UiAppearanceRecovery.kt` 归入 w2，它实际归属 issue #15（见下节）。
+  - `ContactsPager.kt`、`ContactsMiuix.kt`、`ContactDetailScreen.kt`、`GroupAssistantScreen.kt`、`QqBridge.kt`：联系人搜索任意关键词搜不到结果（仅 Miuix，`ContactsPager.kt` resultStatus 推导 + `ContactsMiuix.kt`）（w2）、非联系人入口打开资料页无备注（`ContactDetailScreen.kt` 回填 loaded.remark 与 remarkUid）（w8）、群助手列表分页与缓存状态（w10）。注：先前误把 `UiAppearanceRecovery.kt` 归入 w2，它实际归属 issue #15（见下节）。
 - **#18（H10 / H-03 / H3，通知）**：
-  - `QqBridge.kt`：H10 修复通知频道注册状态与设置页打开目标 channel；H-03 新消息到达时用 `repostActiveNotifications` 按最新正文原地重发已有活跃通知（替代只追加截断摘要），DELETE 自广播、`clearModuleNotification` 同步取消注册表通知；`ReplyReceiver.kt` 同步广播/刷新参数。
+  - `QqBridge.kt` + `ReplyReceiver.kt`：H10 标为已读仅在 `setChatUnread` 返回 `ok=true` 时清通知（失败保留可重试）；H-03 过滤非 1/2 会话类型推送避免渲染成私聊；H3 新增 `resolveGuildNotifyMute` 处理 chatType=16 频道免打扰（未知不弹）；另含通知正文覆盖重发、图片通知内嵌等增强。
   - `NativeNotifyHook.kt`、`MiPushHook.kt`、`QqBridge.buildStandbyNotification`：H3 在 `:MSF` 待机通知构建后投递到主进程（`MainNotifyRegistry`）统一替换样式并走 `remoteService`/模块点击入口，保留原生 tag/id/channel。
 - **#16（w3 / w4 / w5 / w9 / w11，聊天与消息）**：
   - `Message.kt`、`QqBridge.kt`：w3 首帧头像兜底 `selfAvatarPath`/`SelfAvatar.resolve`（`Message.kt` 字段与 `ChatDetailScreen` 同步）；w9 图文混排 `+1` 走消息元素（不再把 `[图片]` 当纯文本重发）。

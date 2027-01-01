@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.github.haperwu.modernqq.data.model.GroupNotice
 import io.github.haperwu.modernqq.data.repository.ChatRepository
@@ -21,6 +22,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -37,6 +39,30 @@ fun ChatNoticeScreen(chatId: String) {
     var loading by remember(chatId) { mutableStateOf(AppDataSources.hasLiveDataSource) }
     var canManage by remember(chatId) { mutableStateOf(false) }
     var refreshTick by remember(chatId) { mutableStateOf(0) }
+    var isPullRefreshing by remember(chatId) { mutableStateOf(false) }
+    val pullScope = rememberCoroutineScope()
+    val onPullRefresh: () -> Unit = {
+        if (!isPullRefreshing) {
+            if (!AppDataSources.hasLiveDataSource) {
+                refreshTick += 1
+            } else {
+                isPullRefreshing = true
+                pullScope.launch {
+                    val fresh = withTimeoutOrNull(25_000L) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                AppDataSources.chatSource?.refreshGroupNotices(chatId)
+                            }.getOrNull()
+                        }
+                    }
+                    if (fresh != null) notices = fresh
+                    isPullRefreshing = false
+                    // 同步群名/权限（若 refresh 返回 null 也顺带走一次缓存重读）
+                    refreshTick += 1
+                }
+            }
+        }
+    }
 
     // 首屏快路径：公告列表 loadGroupNotices（bridge 现在缓存优先、后台刷新）立即返回，
     // 先渲染列表/空态，不再等成员角色重试 6×1s；角色由 fast 资料 + dataUpdates 稍后补齐。
@@ -169,6 +195,8 @@ fun ChatNoticeScreen(chatId: String) {
             onBack = onBack,
             onOpenNotice = onOpenNotice,
             onRefresh = { refreshTick += 1 },
+            isRefreshing = isPullRefreshing,
+            onPullRefresh = onPullRefresh,
         )
         UiMode.Material -> ChatNoticeMaterial(
             groupName = groupName,
@@ -180,6 +208,8 @@ fun ChatNoticeScreen(chatId: String) {
             onBack = onBack,
             onOpenNotice = onOpenNotice,
             onRefresh = { refreshTick += 1 },
+            isRefreshing = isPullRefreshing,
+            onPullRefresh = onPullRefresh,
         )
     }
 }

@@ -297,6 +297,7 @@ internal fun ContactDetailMiuix(
             onDismiss = { showManageSheet = false },
             onKick = { kickTarget = it },
             onEditCard = { cardTarget = it },
+             actionScope = scope,
         )
     }
     // 踢出群成员确认：HyperOS4 玻璃确认对话框（危险项；必须常驻组合，show 控制显隐）。
