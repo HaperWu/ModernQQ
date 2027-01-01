@@ -50,7 +50,7 @@ data class ChatItem(
     val isOnline: Boolean = false,
     /** 机器人会话（私聊 bot；IRobotServiceApi.isRobotUin）：名称旁显示机器人图标。 */
     val isRobot: Boolean = false,
-    /** 服务号 / 公众号会话（chatType=30/103/118/201/1008/1030）；在联系人「其他」页按服务号分组展示。 */
+    /** 服务号 / 公众号会话（chatType=30/103/116/118/131/201/1008/1030）；在联系人「其他」页按服务号分组展示。 */
     val isServiceAccount: Boolean = false,
     /** 「服务号」聚合目录伪会话（chatType=60，tim_60_0）：点击进入服务号/通知聚合页，而不是空白聊天页。 */
     val isServiceFolder: Boolean = false,

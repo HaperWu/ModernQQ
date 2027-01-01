@@ -21972,6 +21972,42 @@ internal object QqBridge {
         }
     }
 
+    /**
+     * 打开宿主原生「订阅号 / 公众号」页面（`SubscriptFeedsActivity`）。
+     *
+     * 订阅号（chatType=30、tim_30_0）里不是普通聊天消息，而是公众号文章卡片流
+     * （已关注 + 发现更多，见用户截图）；模块自绘聊天页只渲染消息列表，无法呈现
+     * 这种卡片流，所以点击订阅号直接进宿主原生页面，由 QQ 自己渲染卡片并处理点击。
+     */
+    fun openNativeSubscription(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val clazz = Class.forName(
+                "com.tencent.biz.pubaccount.subscript.SubscriptFeedsActivity",
+                false,
+                cl,
+            )
+            val intent = android.content.Intent().apply {
+                setClassName(context.packageName, clazz.name)
+                if (activity == null) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (activity != null) activity.startActivity(intent) else context.startActivity(intent)
+            Log.i(TAG, "openNativeSubscription: launched " + clazz.name +
+                " via=" + (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            DiagLog.record(null, "openNativeSubscription: launched")
+            true
+        }.getOrElse { e ->
+            val msg = "openNativeSubscription failed: ${e.javaClass.simpleName} ${e.message}"
+            Log.w(TAG, msg)
+            DiagLog.record(null, msg)
+            false
+        }
+    }
+
     fun openNativeWallet(): Boolean {
         if (!isHost) return false
         val context = appContext() ?: return false
@@ -29026,6 +29062,9 @@ internal object QqBridge {
     /** 「QQ提醒」伪会话 id（chatType=132、peerUin=9973）：旧版插件/入口可能仍按这个 id 跳转。 */
     const val QQ_REMINDER_CHAT_ID = "tim_132_9973"
 
+    /** 「订阅号」会话 id（chatType=30）：内容为公众号文章卡片流，点击后进宿主原生公众号页面。 */
+    const val SUBSCRIPTION_CHAT_ID = "tim_30_0"
+
     /** 是否「服务号」聚合目录会话（chatType=60）。 */
     fun isServiceFolderChat(chatType: Int): Boolean = chatType == 60
 
@@ -29042,18 +29081,20 @@ internal object QqBridge {
      * QQ 旧版 UinType 里 SERVICE_ACCOUNT=1008、PUBLIC_ACCOUNT=1030；NT 的 RecentContactInfo
      * 继续沿用这套 chatType；30/103/118/201 是 QQ 9.3.90 `chats.biz.publicaccount.a.a(I)Z`
      * 判定的服务号类型（201 此前漏判，导致该类型会话没被归进服务号）。
-     * 100=订阅号 / 订阅号消息、116=游戏消息（folder:game_message）、131=我的关联QQ账号：
-     * 这些同样是宿主注入的通知/功能会话，统一收进「服务号」聚合页，不在首页单独占行。
+     * 30=订阅号、116=游戏消息（folder:game_message）、131=我的关联QQ账号：
+     * 这些是宿主注入的通知/功能会话，统一收进「服务号」聚合页，不在首页单独占行。
+     * 注意：100 是临时会话（群临时会话等普通 C2C 会话），不是服务号，不能收进来，
+     * 否则首页会把临时会话过滤掉，还会把联系人混进服务号聚合页。
      */
     fun isServiceAccountChat(chatType: Int, peerUid: String, peerUin: Long): Boolean {
         if (chatType == 1008 || chatType == 1030 || chatType == 30 || chatType == 103 ||
             chatType == 118 || chatType == 201 || chatType == 60 ||
-            chatType == 100 || chatType == 116 || chatType == 131
+            chatType == 116 || chatType == 131
         ) {
             return true
         }
         if (chatType == 1 || chatType == 2 || chatType == 7 || chatType == 8 || chatType == 16 ||
-            chatType == 132
+            chatType == 100 || chatType == 132
         ) {
             return false
         }

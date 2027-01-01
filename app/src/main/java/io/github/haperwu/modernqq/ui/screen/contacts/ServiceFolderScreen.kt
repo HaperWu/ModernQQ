@@ -121,7 +121,7 @@ private fun formatReminderTime(timeMs: Long): String {
  * 宿主把「QQ提醒」等系统通知以会话形式（chatType=132）注入最近会话，点进聊天页没有消息可渲染；
  * 这里统一收进服务号聚合页：
  * - 通知区：QQ提醒（好友生日等）入口，点击进入 [ReminderListScreen] 查看提醒正文；
- * - 服务号区：其余真实服务号会话（chatType=30/103/118/201/1008/1030）。
+ * - 服务号区：其余真实服务号会话（chatType=30/103/116/118/131/201/1008/1030）；其中 30 订阅号点击直接进宿主原生公众号页面。
  */
 @Composable
 fun ServiceFolderScreen() {
@@ -191,10 +191,14 @@ fun ServiceFolderScreen() {
                 avatarSeed = chat.avatarSeed,
                 avatarPath = chat.avatarPath,
                 isReminder = false,
-                // 统一在模块内聊天页打开：之前优先跳宿主原生聊天页（startChatAndRecordTask），
-                // 对订阅号(100)/服务号等类型原生页会变成空白黑屏，而且模块覆盖层不在原生页上，
-                // 相当于「点开又回到了 QQ 原来的界面」。模块自绘聊天页已支持卡片点击。
-                onClick = { navigator.push(Route.ChatDetail(chat.id)) },
+                // 订阅号（chatType=30）里是公众号文章卡片流，模块聊天页渲染不了，
+                // 直接打开宿主原生「公众号」页面（已关注 + 发现更多），由 QQ 原生处理卡片点击；
+                // 其余服务号/通知仍在模块聊天页打开。
+                onClick = {
+                    val openedNative = chat.id == QqBridge.SUBSCRIPTION_CHAT_ID &&
+                        QqBridge.openNativeSubscription()
+                    if (!openedNative) navigator.push(Route.ChatDetail(chat.id))
+                },
             )
         }
     }
