@@ -1,3 +1,8 @@
+## GitHub Issue 整理（2027-01-02 01:26，当前 open 4 个）
+
+- 本轮关闭 4 个：#17（图片/文件/表情 w13/w7/H5/w1/w12）、#18（通知 H3/H10/H-03）、#19（联系人/搜索/群助手 w2/w8/w10）——对应修复均自 v1.2.0 起发布，已清理 `needs-verification` 并留言说明最新版（v1.3.2）可 reopen；#13 总跟踪单在正文末尾追加最终收口表后关闭（去掉 `bug` 保留 `tracking`），其中 #16 此前已由 @taoxike 复测通过关闭。
+- #10 收束标题为「[Feature] 增加原版半屏图片选择」并去掉 `needs-info`（QQ 空间入口已完成：`ProfileMaterial`/`ProfileMiuix` 的 `profile_qzone` 走 `openNativeQzone()` 跳原生空间，另「我的 → 服务 → 空间动态」也有）。
+- 仍 open 的 4 个：#15（iOS-like 崩溃需 native 堆栈，`bug, needs-info`）、#6（个别环境聊天返回退出 QQ，已留言请用 v1.3.2 复测，`bug, needs-info`）、#10（原版半屏选图，`enhancement`）、#5（群成员等级/头衔/铭牌显示，`enhancement`）。
 
 ## 已发版 v1.3.2（versionCode 84，2027-01-02 01:24）
 
