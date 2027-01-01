@@ -3236,6 +3236,7 @@ private fun ArkCardBubbleMaterial(
         TextBubbleMaterial(message, container, content, position)
         return
     }
+    val isFeedTofu = message.arkApp == "com.tencent.qzone.tofu"
     val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
     val jumpUrl = message.arkJumpUrl
     val clickable = message.arkGroupNotice || jumpUrl.isNotBlank() || message.arkCandidateUrls.isNotEmpty()
@@ -3267,7 +3268,7 @@ private fun ArkCardBubbleMaterial(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 预览图（有本地缓存才显示，不占位空白）
-            if (previewBitmap != null) {
+            if (!isFeedTofu && previewBitmap != null) {
                 Image(
                     bitmap = previewBitmap,
                     contentDescription = message.arkTitle.ifBlank { null },
@@ -3281,8 +3282,8 @@ private fun ArkCardBubbleMaterial(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // 来源 + 右上角标签
-                if (message.arkSource.isNotBlank() || message.arkTag.isNotBlank()) {
+                // 来源 + 右上角标签（QQ空间动态卡片按原生样式不显示来源行）
+                if (!isFeedTofu && (message.arkSource.isNotBlank() || message.arkTag.isNotBlank())) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = message.arkSource,
@@ -3325,8 +3326,20 @@ private fun ArkCardBubbleMaterial(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // QQ空间动态卡片：正文下方展示封面大图（与原生卡片一致），不显示页脚
+                if (isFeedTofu && previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = message.arkTitle.ifBlank { null },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
                 // 页脚：prompt（与 source 重复时用 source/app 短名）+ 箭头
-                val footer = when {
+                val footer = if (isFeedTofu) "" else when {
                     message.arkPrompt.isNotBlank() &&
                         message.arkPrompt != message.arkSource -> message.arkPrompt
                     message.arkSource.isNotBlank() -> message.arkSource

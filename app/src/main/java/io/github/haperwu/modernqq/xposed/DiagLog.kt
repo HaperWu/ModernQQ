@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 internal object DiagLog {
 
     private const val FILE_NAME = "modernqq-diag.log"
-    private const val MAX_BYTES = 128L * 1024L
+    private const val MAX_BYTES = 512L * 1024L
 
     private val timeFormat = ThreadLocal.withInitial {
         SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
@@ -33,7 +33,7 @@ internal object DiagLog {
 
     /** 记录一条诊断事件；[activity] 用来定位可写目录。 */
     fun record(activity: Activity?, event: String) {
-        val line = "${timeFormat.get()!!.format(Date())} $event"
+        val line = "${timeFormat.get()!!.format(Date())} ${event.take(8000)}"
         Log.i("ModernQQ", "diag: $event")
         val dir = logDir ?: runCatching { activity?.getExternalFilesDir(null) }.getOrNull()
             ?: runCatching { activity?.filesDir }.getOrNull()

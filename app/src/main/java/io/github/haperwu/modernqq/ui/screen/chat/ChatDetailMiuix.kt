@@ -3189,6 +3189,7 @@ private fun ArkCardBubbleMiuix(
         return
     }
     val context = LocalContext.current
+    val isFeedTofu = message.arkApp == "com.tencent.qzone.tofu"
     val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
     val jumpUrl = message.arkJumpUrl
     val clickable = message.arkGroupNotice || jumpUrl.isNotBlank() || message.arkCandidateUrls.isNotEmpty()
@@ -3212,7 +3213,7 @@ private fun ArkCardBubbleMiuix(
         colors = CardDefaults.defaultColors(color = container, contentColor = content),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (previewBitmap != null) {
+            if (!isFeedTofu && previewBitmap != null) {
                 Image(
                     bitmap = previewBitmap,
                     contentDescription = message.arkTitle.ifBlank { null },
@@ -3226,7 +3227,7 @@ private fun ArkCardBubbleMiuix(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (message.arkSource.isNotBlank() || message.arkTag.isNotBlank()) {
+                if (!isFeedTofu && (message.arkSource.isNotBlank() || message.arkTag.isNotBlank())) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = message.arkSource,
@@ -3270,7 +3271,18 @@ private fun ArkCardBubbleMiuix(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val footer = when {
+                if (isFeedTofu && previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = message.arkTitle.ifBlank { null },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
+                val footer = if (isFeedTofu) "" else when {
                     message.arkPrompt.isNotBlank() &&
                         message.arkPrompt != message.arkSource -> message.arkPrompt
                     message.arkSource.isNotBlank() -> message.arkSource

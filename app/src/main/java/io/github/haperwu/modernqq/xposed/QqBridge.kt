@@ -12649,6 +12649,21 @@ internal object QqBridge {
             )
         }
         val (described, parts) = describeElementsWithParts(elements, msgId)
+        if (described.type == ChatMessageType.TEXT && isFeedPlaceholderText(described.content)) {
+            // 兜底诊断：仍是纯文本动态占位时，把整条 MsgRecord（含 feedId/扩展字段/所有元素）打出来。
+            if (loggedFeedRecords.add(msgId) && loggedFeedRecords.size <= 6) {
+                val feedId = (invokeGetter(record, "getFeedId") as? String).orEmpty()
+                val ext = (invokeGetter(record, "getExtInfoForUI") as? ByteArray)
+                    ?.let { runCatching { String(it, Charsets.UTF_8) }.getOrNull() }
+                    .orEmpty()
+                val raw = runCatching { record.toString() }.getOrDefault("")
+                DiagLog.record(
+                    null,
+                    "feedRecord: msg=$msgId feedId=${feedId.take(80)} ext=${ext.replace(Regex("\\s+"), " ").take(600)} " +
+                        "record=${raw.replace(Regex("\\s+"), " ").take(2400)}",
+                )
+            }
+        }
         val replyInfo = extractReplyInfo(elements)
         val timeMillis = if (msgTime < 10_000_000_000L) msgTime * 1000L else msgTime
         val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMillis))
@@ -13358,6 +13373,7 @@ internal object QqBridge {
 
     /** 诊断：动态占位文本消息只取样前几条，把每个元素的原始载荷打出来（定位卡片数据在哪）。 */
     private val loggedFeedDumps = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private val loggedFeedRecords = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     private fun dumpFeedMessage(elements: List<*>, msgId: Long) {
         if (!loggedFeedDumps.add(msgId) || loggedFeedDumps.size > 8) return
@@ -13386,6 +13402,121 @@ internal object QqBridge {
             }
         }
         DiagLog.record(null, sb.toString().take(3800))
+    }
+
+    /** Tofu（QQ「豆腐块」卡片，26 号元素）在 QQ 空间动态里承载整张动态卡片：
+     *  descriptionContent.title = 「发布了动态」，contentlist = 昵称/正文/表情，background = 封面图，
+     *  icon = 右上角图标，busiExtra = 业务扩展 JSON（可能带跳转链接）。
+     *  之前只取了标题，导致动态消息被渲染成一条纯文本气泡。 */
+    private val tofuEmCodeCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val loggedTofuFeeds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun decodeTofuEmCode(busiid: Long, raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        val key = "$busiid|$text"
+        tofuEmCodeCache[key]?.let { return it }
+        val parsed = runCatching {
+            val api = qrouteApiClass("com.tencent.qqnt.aio.api.IQzoneEMCodeApi") ?: return@runCatching text
+            api.second.getMethod(
+                "parseTofuContent", java.lang.Long.TYPE, String::class.java,
+            ).invoke(api.first, busiid, text) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: text
+        // parseTofuContent 可能返回带标签的富文本（<img>/<font> 等）；卡片纯文本展示时剥掉标签，
+        // 只保留可读文本和 [表情] 占位，避免把 HTML 原样显示出来。
+        val cleaned = if (parsed.contains('<') && parsed.contains('>')) {
+            parsed.replace(Regex("(?i)<img[^>]*>"), "[表情]")
+                .replace(Regex("<[^>]+>"), "")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        } else {
+            parsed.trim()
+        }.ifBlank { text }
+        if (tofuEmCodeCache.size < 200) tofuEmCodeCache[key] = cleaned
+        return cleaned
+    }
+
+    private fun describeTofuElement(element: Any, msgId: Long, elementId: Long): ElementInfo? {
+        val tofu = invokeGetter(element, "getTofuRecordElement") ?: return null
+        val busiid = (invokeGetter(tofu, "getBusiid") as? Number)?.toLong() ?: 0L
+        val busiuuid = (invokeGetter(tofu, "getBusiuuid") as? String).orEmpty()
+        val style = (invokeGetter(tofu, "getBeancurstyle") as? Number)?.toInt() ?: 0
+        val desc = invokeGetter(tofu, "getDescriptionContent")
+        val descTitle = (desc?.let { invokeGetter(it, "getTitle") } as? String)
+            ?.trim().orEmpty()
+        val contentItems = (invokeGetter(tofu, "getContentlist") as? List<*>).orEmpty()
+        val rawTitles = contentItems.mapNotNull { item ->
+            (item?.let { invokeGetter(it, "getTitle") } as? String)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        }
+        val decodedTitles = rawTitles.map { decodeTofuEmCode(busiid, it) }
+            .filter { it.isNotBlank() }.distinct()
+        val background = (invokeGetter(tofu, "getBackground") as? String).orEmpty().trim()
+        val icon = (invokeGetter(tofu, "getIcon") as? String).orEmpty().trim()
+        val busiExtra = (invokeGetter(tofu, "getBusiExtra") as? String).orEmpty().trim()
+        val uinlist = (invokeGetter(tofu, "getUinlist") as? List<*>)?.mapNotNull { it?.toString() }
+            ?.take(3).orEmpty()
+        val buttons = (invokeGetter(tofu, "getActionButtons") as? List<*>)?.mapNotNull { btn ->
+            (btn?.let { invokeGetter(it, "getTitle") } as? String)
+                ?: btn?.let { invokeGetter(it, "getText") } as? String
+        }?.filter { it.isNotBlank() }?.take(6).orEmpty()
+        val isFeed = descTitle.contains("动态") ||
+            decodedTitles.any { it.contains("发布了动态") || it.contains("更新了动态") } ||
+            rawTitles.any { it.contains("动态") }
+        if (isFeed && loggedTofuFeeds.add("$msgId|$busiid|${descTitle.take(20)}") &&
+            loggedTofuFeeds.size <= 6
+        ) {
+            DiagLog.record(
+                null,
+                "tofuFeed: msg=$msgId elem=$elementId busiid=$busiid uuid=${busiuuid.take(80)} " +
+                    "style=$style desc=$descTitle color=${(desc?.let { invokeGetter(it, "getColor") } as? String).orEmpty()} " +
+                    "raw=${rawTitles.map { it.take(160) }} decoded=${decodedTitles.map { it.take(160) }} " +
+                    "bg=${background.take(200)} icon=${icon.take(160)} uins=$uinlist " +
+                    "extra=${busiExtra.take(600)} buttons=$buttons",
+            )
+        }
+        if (!isFeed) return null
+        val descText = decodedTitles
+            .filterNot { it == descTitle }
+            .joinToString("\n")
+        // 封面：background 字段通常是动态配图 URL；若它不是 http 链接，再从 busiExtra 的
+        // cover/pic/image 字段兜底。
+        fun pickCover(raw: String): String {
+            val normalized = raw.replace("\\/", "/").replace("\\u0026", "&", true)
+            val direct = normalized.trim()
+            if (direct.startsWith("http://", true) || direct.startsWith("https://", true)) return direct
+            val m = Regex(
+                """(?i)"(?:cover|coverUrl|pic|picUrl|image|imageUrl|img|background)"\s*:\s*"(https?://[^"]+)"""",
+            ).find(normalized)
+            val url = m?.groupValues?.getOrNull(1).orEmpty()
+            return if (url.startsWith("http", true)) url else if (url.startsWith("//")) "https:$url" else ""
+        }
+        val coverUrl = pickCover(background).ifBlank { pickCover(busiExtra) }
+        val candidates = arkExtractCandidateUrls(busiExtra, "").distinct()
+            .filterNot { it == coverUrl }
+        val jumpUrl = candidates.firstOrNull().orEmpty()
+        val previewPath = arkPreviewPath(coverUrl)
+        if (previewPath == null && coverUrl.isNotBlank()) {
+            Log.i(TAG, "tofuFeed: cover pending msg=$msgId url=${coverUrl.take(120)}")
+        }
+        return ElementInfo(
+            type = ChatMessageType.ARK,
+            content = descTitle.ifBlank { "发布了动态" },
+            elementId = elementId,
+            arkApp = "com.tencent.qzone.tofu",
+            arkSource = "",
+            arkTitle = descTitle.ifBlank { "发布了动态" },
+            arkDesc = descText.take(300),
+            arkPreviewUrl = coverUrl,
+            arkPreviewPath = previewPath,
+            arkJumpUrl = jumpUrl,
+            arkCandidateUrls = candidates,
+            arkPrompt = "QQ空间",
+        )
     }
 
     private fun describeStructMsgElement(elements: List<*>, msgId: Long): ElementInfo? {
@@ -15313,7 +15444,7 @@ internal object QqBridge {
                     val raw = (md?.let { invokeGetter(it, "getContent") } as? String).orEmpty()
                     val headerless = raw.replace(Regex("^\\s*\\[\\]\\([^)]*\\)\\s*\\n?"), "")
                     if (headerless.contains("mqqapi://") && mdSampleCount.getAndIncrement() < 3) {
-                        DiagLog.record(null, "mdSample: ${raw.replace("\n", "\\n").take(1500)}")
+                        DiagLog.record(null, "mdSample: ${raw.replace("\n", "\\n").take(600)}")
                     }
                     markdownRaw = if (markdownRaw.isBlank()) headerless else markdownRaw + "\n" + headerless
                     val plain = headerless
@@ -15757,7 +15888,7 @@ internal object QqBridge {
                     // 官方客户端渲染/预览时剥掉，不剥会显示整串转义。
                     val headerless = raw.replace(Regex("^\\s*\\[\\]\\([^)]*\\)\\s*\\n?"), "")
                     if (headerless.contains("mqqapi://") && mdSampleCount.getAndIncrement() < 3) {
-                        DiagLog.record(null, "mdSample: ${raw.replace("\n", "\\n").take(1500)}")
+                        DiagLog.record(null, "mdSample: ${raw.replace("\n", "\\n").take(600)}")
                     }
                     qqSingleLinkMarkdownCard(headerless)?.let { return it }
                     val plain = headerless
@@ -15811,6 +15942,9 @@ internal object QqBridge {
                 }
 
                 ELEMENT_TYPE_TOFU_RECORD -> {
+                    val tofuElementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+                    // QQ 空间动态使用 26 号「豆腐块」元素承载整张卡片，优先按卡片解析。
+                    describeTofuElement(element, msgId, tofuElementId)?.let { return it }
                     val tofu = invokeGetter(element, "getTofuRecordElement")
                     val desc = tofu?.let { invokeGetter(it, "getDescriptionContent") }
                     val title = (desc?.let { invokeGetter(it, "getTitle") } as? String)
