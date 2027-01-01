@@ -3865,6 +3865,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 - 已在 GitHub issue #8 发表评论（说明农场小程序 appid/schema 与服务页整合，说明随下一版发布请楼主复测），标签由 `needs-info` 改为 `needs-verification`。
 - 附带好消息：14:53 用户已实测「群公告确认收到」成功，logcat 显示两条公告（fid `5decc243...61b05` 与 `...6fa50900`）在 bkn 取 `p_skey` 前 10 位后最终返回 `retcode=0`！
 
+- **测试机 Zygisk 模块显示版本未变已修正（18:03）**：原因：日常验证只原子替换了 `/data/adb/modules/modernqq_zygisk/{payload,zygisk}`，漏改同目录 `module.prop`（停留在 `version=v1.2.1` / `versionCode=40`），KernelSU/Magisk 列表正是读 `module.prop`。**运维教训**：热替换 payload 时必须连同 `module.prop` 一起同步（或直接 `ksud module install`）。现已从发布的 `ModernQQ-v1.2.2-zygisk.zip` 同步 `module.prop` + `payload/` + `zygisk/` 并重装发布版 `ModernQQ-v1.2.2.apk` + force-stop QQ：设备上 `module.prop` 为 `v1.2.2`/`41`，`classes.dex`、`arm64-v8a.so` 与 APK 的 sha256 均与发布 ZIP/APK 逐字节一致。
+
 ## 最新发布：v1.2.2（versionCode 41，2027-01-01 17:35 已发布）
 
 - **提交与标签**：release commit `068067f`（`release: v1.2.2 (versionCode 41)`），tag `41-1.2.2` 已推送 `HaperWu/ModernQQ`，`origin/main` 同步至 `068067f`（发布记录 docs 提交见 git log）。

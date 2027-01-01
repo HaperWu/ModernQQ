@@ -25,6 +25,7 @@
 - [x] **用户点按验收 `569146273`（群 `1136847965`）管理员徽标同步**（顺带看青色徽标效果）（QQ 已 force-stop，请从桌面点开 QQ 验收）。
 - [x] 第三轮 Open issues 整理（2027-01-01 13:28）：14 个 open issue 标签/标题/交叉引用已收敛（详见 HANDOFF「第三轮 Open issues 整理」节）；对应 HANDOFF/TODO 文档改动保留在本地工作区，未 git commit。
 - [x] v1.2.0（versionCode 39）已发版：`1198ce6` + tag `39-1.2.0`；主仓 APK/ZIP 与镜像仓 APK 均已发布且 digest 与本地一致；测试机已装正式 v1.2.0；#16–#19 加 `needs-verification` 并评论，#15 评论自救方案保留 `needs-info`，#13 汇总回链。
+- [x] 同步测试机 Zygisk `module.prop` 到 `v1.2.2`（40→41），payload/so/APK 均与发布版哈希一致。
 - [x] 本地完成 issue #16/#17/#18/#19 共 18 项代码修复（18 项明细与文件清单见 HANDOFF 顶部「未提交修复批次」），两套 UI 同步改，`compileDebugKotlin` / `assembleRelease` / `package_zygisk.py` 全过。
 - [ ] **用户点按验收 #16–#19 修复**（测试机当前 Zygisk-only、本批 APK 已装并冒烟通过）：按 HANDOFF「下一步」三组清单验收；验收后再决定 bump 版本、commit/push、发 Release 及在 GitHub #16–#19 评论更新。
 - [x] 本地完成 #15 iOS-like 崩溃自救/撤回通道并真机验证（详见 HANDOFF 顶部 #15 节）：手动 flag `cache/modernqq_safe_ui.flag`、崩溃循环计数自动回滚、首帧前早期检查、防 `commit()` 重入 StackOverflow、setter 即时 arm；`compileDebugKotlin` 与 `package_zygisk.py` 通过。
