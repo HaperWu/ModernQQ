@@ -1,4 +1,14 @@
 
+## 当前最新：发布 v1.3.0（versionCode 82）正式版（2027-01-02）
+
+- 版本 `versionCode = 82` / `versionName = "1.3.0"`（`module.prop` 同步 `1.3.0 / 82`）。
+- tag 采用合规名 `82-1.3.0`，GitHub Release 标题 `v1.3.0 (versionCode 82)`，资产 `ModernQQ-v1.3.0.apk` 与 `ModernQQ-v1.3.0-zygisk.zip`。`release` published 事件会自动触发 `sync-module-repo.yml` 同步到 `Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+
+## 当前最新：本地版本改为 1.3.0 并安装到测试机（2027-01-01）
+
+- 用户指定版本名改为 `1.3.0`，保留 `versionCode = 82`；`build.gradle.kts` 与 `module.prop` 已同步（本地修改，未 commit/push）。
+- 验证与安装：`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 25s`；测试机 `7d047e79`（LSPosed 模式）`adb install -r` 安装 `Success`，`dumpsys` 确认 `versionCode=82 versionName=1.3.0`，已 `am force-stop com.tencent.mobileqq`，等用户从桌面点开 QQ 验收。
+
 ## 当前最新：合并 PR #14（taoxike:fix/feedback-20261227）到 main（2027-01-01）
 
 - **合并方式**：本地 `git merge --no-ff pr-14`（PR head `c0a8003`，25 个提交，分叉自旧 `main` `afa1809`），解完 16 个冲突文件（44 处冲突块）+ 4 处编译期重复符号后提交 merge commit 并推 `main`，GitHub 自动将 PR #14 标为 Merged。
