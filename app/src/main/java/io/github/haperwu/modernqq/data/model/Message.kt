@@ -118,6 +118,8 @@ data class ChatMessage(
     val systemRaw: String = "",
     /** 系统消息属于「未能识别」的类型：此时 [content] 是兜底文案，界面要引导用户看原文。 */
     val systemUnknown: Boolean = false,
+    /** 拍一拍/戳一戳等灰条按原版纯居中文字展示，不套灰底胶囊。 */
+    val systemPlain: Boolean = false,
     /** 气泡下方/时间分隔条上的时间文本 */
     val timeLabel: String = "",
     /** 对方是否已读（仅自己发出的消息） */

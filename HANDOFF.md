@@ -1,3 +1,55 @@
+
+## 当前最新：戳一戳按 c1/c2.jpg 原版灰条对齐（2027-01-01 22:24，已装机自测，待用户确认）
+
+- **测试机模式**：`7d047e79` 为 **LSPosed 模式**（`modernqq_zygisk` 保持 `disable` 不动），`./gradlew :app:assembleRelease --console=plain` 后 `adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` 生效。
+- **根因与定案**：原版 `c1.jpg`（`Haper👉戳了戳你`）/ `c2.jpg`（`你👉戳了戳Haper`）是服务端下发的 `busiId=1061` XML 灰条（`<gtip>` 内两个 `<qq>` + `<img>` 手指图 + `<nor txt="戳了戳"/>`），不是 `faceType=5` 的 `PokeMsgItem` 表情气泡（后者由 `AIOPokeContentComponent` 渲染为表情动画）。官方发送入口为拍一拍/双击头像 `PaiYiPaiHandler` 的 `OidbSvc.0xed3`。
+- **改动**（未 commit/push，versionCode 42 不变）：
+  - `QqBridge.kt` `sendPokeToUser`：改调 `getBusinessHandler(BusinessHandlerFactory.PAI_YI_PAI_HANDLER).C2(chatType, 0, targetUinStr, groupCodeOrPeerUinStr)`（`nudgeType=0`）。
+  - `QqBridge.kt` 灰条解析：`grayTipText(gray, chatId)` 最前优先 `gtipXmlGrayText`（避免 TIM 解码器只出 `戳了戳`），`<qq>` 以 `uin == myUid` 判「你」（不可判 `tp="0"`），`<img>` 输出 `👉`；`isNudgeGrayTip` 标 `systemPlain=true`。已清理临时 `pokeDiag`/`gtipDbg` 日志。
+  - UI 同步：`Message.kt` 加 `systemPlain`（默认 false）；`ChatDetailMaterial.kt` `SystemMessageMaterial` 与 `ChatDetailMiuix.kt` `SystemMessageMiuix` 加 `plain` 参数，纯居中文字不套胶囊底色。
+- **构建与真机自测**：
+  - `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 16s`。
+  - 真机 `tim_2_1136847965`：19:26 显示 `Haper👉戳了戳你`，20:33/22:10 显示 `你👉戳了戳Haper`；双击头像新戳（logcat `sendPokeToUser: C2 sent chat=tim_2_1136847965 chatType=2 toUin=569146273 peer=1136847965`）后收到 `22:23 你👉戳了戳Haper` 灰条，无 `[表情]` 气泡。截图 `/tmp/inchat_final1.png`、`/tmp/inchat_poked2.png`。
+- **注意**：Kotlin 普通字符串里正则单词边界要写 `"\b"`（写 `""` 会变成退格字符导致匹配 0 次）。
+## 未提交对齐修复（第 2 轮）：戳一戳走 QQ 原版完整转换链 `AIOElementType$b` → `b.g` → `f.d` → `z.sendMsg(preMsgId)`（2027-01-01 21:05，已装机待验收）
+
+> 第 1 轮（20:05）只手工填了 `FaceElement` 5 个字段 + `sendElements`（`msgId=0L`），用户实测（参考 `/sdcard/c1.jpg`、`/sdcard/c2.jpg` 原版居中灰字「Haper👉戳了戳你」）反馈（m06439）发出的仍是普通表情而非原版戳一戳。本轮用 JADX 完整反编译 QQ 9.2.55 原生链并逐行复刻。
+
+### 根因（JADX 定案）
+1. 原版聊天里居中的「昵称 + 手指 + 戳了戳 + 昵称」（如 `c1.jpg` / `c2.jpg`）由 `AIOMsgItemFactoryExtProvider` 在 **`msgRecord.msgType == 2` 且 `com.tencent.qqnt.msg.i.C(msgRecord)` 为 true** 时创建 `PokeMsgItem`（`i.B(faceElement)` 判 `faceElement.faceType == 5`）。第 1 轮发出的 `faceType=5` 却因元素其余字段缺失被服务端/内核当作普通表情。
+2. 手工 `new FaceElement()` 只设了 `faceType`/`faceText`/`pokeType`/`pokeStrength`/`oldVersionStr` 5 个字段，其余 `Integer`（尤其 **`msgType`**、`pokeFlag`、`faceIndex`、`doubleHit` 等）和 String（`packId`、`spokeSummary`、`stickerId` 等）全为 `null`；而官方 `f.d` 转换出的 `FaceElement` 这些字段是**非空 `0` 和 `""`**（只有 `spokeSummary` 等在官方默认下也显式置 `""`）。
+3. 官方发送用 `msgService.t0(chatType)` 预分配非零 `msgId` 再调 `z.sendMsg(msgId, contact, elements, HashMap, callback)`，第 1 轮复用的 `sendElements` 传的是 `msgId=0L`。
+
+### 官方原版链路（逐字节/反编译核实）
+`pluspanel/processor/x.a` → `new AIOElementType$b()`（默认 int=0、String=`""`）→ `E(1)`（pokeType=1）、`B(res.getString(0x7f125802))`（`oldVersionStr`）→ `PokeSendHelperImpl.sendPokeMsg` 里 `A(5)`（faceType=5）、`D(getStrengthStatus(runtime, peerUid, pokeType, -1))` → `AIOSendMsgVMDelegate` 事件消费：`com.tencent.mobileqq.aio.msg.data.b.a.g(item)`（包 `a(6,0,2,null)`）→ `com.tencent.mobileqq.aio.utils.f.a.d(1, list)` 生成填满全部默认字段的 `MsgElement`（`faceType=5`、`faceText=""`、`pokeType=1`、`msgType=0`、`packId=""`、`spokeSummary=""` 等）→ `z.t0(chatType)` 取 `preMsgId` → `z.sendMsg(preMsgId, contact, elements, HashMap<Int,Any>(), callback)`。
+
+### 改动文件与验证
+- 仅改 `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt` 的 `sendPokeToUser(chatId, targetUid, targetUin)`：完整走上述官方转换链（反射 `b.a` / `f.a` 单例、`MobileQQ.sMobileQQ` 读 `2131908610` 字符串、`QRoute` `IPokeSendHelper` 单例 `getStrengthStatus`（fallback `PokeSendHelperImpl` 直接实例）、`t0` 预分配 msgId），发到当前会话 `chatId`。所有反射包 `try/catch` + `Log.w`，失败返回 `false` 不抛 UI。日志关键字：`sendPokeToUser: chat=... msgId=... strength=... code=... msg=... ok=true`。
+- 未改两套 UI（手势与开关上轮已同步），未 bump 版本、未 git commit。
+- **构建**：`export JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 && ./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 15s`。APK sha256：`91def57f3bfe6738ac026f8cbf2a6110b8f1c0eeab38184624e8745d5e997518`。
+- **装机**：测试机 `7d047e79`（当前 **LSPosed 模式**，`modernqq_zygisk/disable` 标记存在保留不动）已 `adb -s 7d047e79 install -r app-release.apk`（`Success`）+ `am force-stop com.tencent.mobileqq`。按规则未模拟点击，待用户从桌面点开 QQ 验收。
+
+## 未提交对齐修复：戳一戳改为 QQ 原版发送方式（2027-01-01 20:05，已被上方第 2 轮取代）
+
+> 用户反馈（m06187）「戳一戳和原版方式不一样 请对齐原版」。保留「支持戳一戳」开关与头像手势，重写发出的消息本体与目标会话。
+
+### 原版差异根因（对照 QQ DEX 字节码）
+1. 初版强制发到私聊 `tim_1_$targetUid`：在群聊里点群友头像，戳一戳被发到了私聊窗口，群里没反应。原版 `PokeSendHelperImpl.sendPokeMsg` 取当前 `AIOContact`（当前打开的会话）发送，群聊戳一戳发在当前群。
+2. `FaceElement` 字段不对齐原版：
+   - 官方 `pluspanel/processor/x.a` + `PokeSendHelperImpl.sendPokeMsg` + `com.tencent.mobileqq.aio.utils.f.d` 转换器：默认 `faceText=""`（空串）、`faceType=5`、`pokeType=1`、`oldVersionStr="[戳一戳]请使用最新版手机QQ体验新功能。"`，`pokeStrength` 由 `getStrengthStatus` 计算（首次为 0/小整数，`-1` 是参数占位而非字段值）；
+   - 初版传了 `faceText="[戳一戳]"`、`pokeStrength=-1` 且缺 `oldVersionStr`，内核把它当普通小黄脸表情发送，气泡不是原版戳一戳样式。
+
+### 改动文件
+- `app/src/main/java/io/github/haperwu/modernqq/data/source/AppDataSources.kt`：`MessageSource.sendPoke(chatId, targetUid, targetUin)`。
+- `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：`sendPokeToUser(chatId, targetUid, targetUin)` 发进当前 `chatId` 会话；`pokeStrength` 反射调用官方 `PokeSendHelperImpl.getStrengthStatus(runtime, peerUid, 1, -1)`（`coerceIn(0,3)`，异常兜底 0）；设置 `faceText=""`、`faceType=5`、`pokeType=1`、`oldVersionStr="[戳一戳]请使用最新版手机QQ体验新功能。"`；`MsgElement.elementType=6`。
+- `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatDetailScreen.kt`：双击对方头像（500ms 内第二次点击）调 `sendPoke(chat.id, uid, uin)`。
+- `app/src/main/res/values/strings_settings.xml`：开关说明更新为「开启后在当前群聊/私聊内双击对方头像发送原版戳一戳（单击头像停留 500ms 未再次点击则打开资料页）」。
+
+### 验证与装机
+- `./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL（33s）；`python3 tools/package_zygisk.py` → 成功；`dexdump` `Lio/github/libxposed/api/` 类数 = 0。versionCode 保持 42 / versionName 1.2.3。
+- APK sha256 `efc112c830fc9ad7a49f49db7969ac8a4490436940615367ef1c3fe85ed0950d`；Zygisk ZIP sha256 `405347ecb9eae0f2ec03984dd23184b2d832d2dcdc757ec05b899c6ab8e3e945`。
+- 重要环境事实：测试机 `7d047e79` 自 18:13 起为 **LSPosed 模式**（`modernqq_zygisk` 有 `disable`，`zygisk_lsposed` 启用，不要删 `modernqq_zygisk/disable`）。已通过 `pm install -r` 安装上述 APK（远端 base.apk sha256 校验一致）并 `am force-stop com.tencent.mobileqq`（`QQ_STOPPED_OK`），待用户从桌面打开 QQ 验收。
+
 ## 发布：v1.2.1（versionCode 40，已发布）
 
 - **提交与 tag**：`1afc0ca release: v1.2.1 (versionCode 40)`，tag `40-1.2.1`，已 push `origin main` 与 tag；本文件与 TODO 随后的发布记录单独以 `docs: v1.2.1 发布记录` 提交。
@@ -19,6 +71,29 @@
 - 17:24 补上 Fragment 参数进入公众号页（用户反馈 m05670「请启动到公众号页」）：单独裸启 `QPublicFragmentActivity` 缺 fragment extra 会空白。DEX 核对 `public_fragment_class` 是标准 extra key，宿主对应列表 Fragment 为 `com.tencent.biz.pubaccount.serviceAccountFolder.fragment.ServiceAccountFolderListFragment`（继承 `QIphoneTitleBarFragment`）；同时确认完整原生聚合页 Activity 为已注册在 manifest 的 `com.tencent.biz.pubaccount.serviceAccountFolder.ServiceAccountFolderActivityNew`（内含 `FolderFollowTabFragment`/`FolderRecommendTabFragment`）。现 `openNativeQsubscribeFeeds()` 主路径为 `QPublicFragmentActivity` + `putExtra("public_fragment_class", "...ServiceAccountFolderListFragment")`，失败回退直启 `ServiceAccountFolderActivityNew`。已编译、打包并装机（APK sha256 `371006777cf7d8fbe71acccc17ff3064b677b9960614710545108188c53fa61c`，ZIP sha256 `edafec589b8dc006823b73b08e1eada9c48e115400c9a536ae199bf5fed8d33e`）+ force-stop QQ，待用户从桌面打开验收。
 
 - 17:30 公众号图标按参考图重绘（用户提供 `/sdcard/gzh.jpg`，已 pull 到 `/tmp/gzh.jpg`）：PIL 取样参考图蓝色主色精确为 `#0088FE`（QQ 品牌蓝），结构为纯蓝圆底 + 白色圆角方页 + 两条长短蓝色横线（几何比例从像素实测换算）。新增共享组件 `ui/component/PublicAccountAvatar.kt`（纯 Canvas，Material/Miuix 通用），在 `ChatAvatar` 里 `avatarIcon == "public_account"` 短路绘制（不触网解码头像）；`QqBridge.mapRecentContact` 对 `chatType == 30` 设 `avatarPath=null` 和 `avatarIcon="public_account"`。`compileDebugKotlin`（12s）与 `package_zygisk.py` 通过；已 `pm install -r` + 原子替换 Zygisk payload + force-stop QQ（APK sha256 `ff3c865fdd7f0ab3576304b1d6ec1e0e00e76bc58440464fe10f77fd907c150b`，ZIP sha256 `cb01fc3d43b32014fe0e06740000c82f0d66ccbd6e41d1bcdc3a7ed1c7b16a62`），待用户从桌面打开验收。
+
+## 未提交新功能：设置「支持戳一戳」（2027-01-01 19:23，已装机待用户验收）
+
+> 当前本地工作区版本 `versionCode 42 / versionName 1.2.3`（GitHub 上 v1.2.3 已发布，本改动未 commit）。已 `pm install -r` + 原子替换 Zygisk `payload`/`zygisk`/`module.prop` + force-stop QQ。测试机 `7d047e79` Zygisk-only。
+
+### 需求与交互逻辑
+- 设置项：「我的 → 设置」→「支持戳一戳」（`enable_poke_avatar` 存 `prefs`，**默认 false**；Material `SegmentedSwitchItem` 与 Miuix `CardItem`+`SwitchPreference` 同步）。
+- 点击聊天页对方消息头像：
+  - 开关关闭（或 DataLine 设备会话 / 系统消息 / `senderUid` 空）：直接打开用户资料页（不变）。
+  - 开关开启：第一次点击取消上一个未完成的延迟任务并启动 **500ms** 协程 `delay(500L)` 后才 `navigator.push(Route.ContactDetail(...))` 打开资料页；在这 500ms 内**再次点击同一个发送者（`senderUid`）的头像**，取消延迟任务（不再打开资料页）并对该用户发送**私聊戳一戳**（`"tim_1_$senderUid"`），Toast 提示「已戳一戳」/「戳一戳发送失败」。离开聊天页 `DisposableEffect` 自动取消未触发任务；连续两次戳同一人的最小间隔保护 1200ms。
+
+### 技术实现（NT 内核消息直发，不依赖原生 AIOContext）
+- DEX 定案依据（QQ 9.2.55 `/tmp/qq-dex`，用修正宽度后的 `/tmp/dexutil.py` 核对）：
+  - `AIOMsgPokeProcessor.n` 与 `PokeSendHelperImpl.sendPokeMsg`：戳一戳 `MsgElement.elementType = 6`（`ELEMENT_TYPE_FACE`），内嵌 `FaceElement` 的 `faceType = 5`（普通小黄脸为 1/2），带 `pokeType`（默认取 1）与 `pokeStrength`（默认 -1）。走 QQ 原生 AIO EventBus 需要 `AIOContext`，故绕过 AIO 直接发内核 `sendMsg`。
+- 新增代码：
+  - `QqBridge.sendPokeToUser(targetUid, targetUin)`（紧邻 `sendPlusOne` 上方）：确保 `ensureKernelContact("tim_1_$targetUid", ChatMeta(chatType=1, ...))` 写入 `contacts`；构造 `FaceElement`（`setFaceType(5)`、`setFaceText("[戳一戳]")`、`setPokeType(Integer(1))`、`setPokeStrength(Integer(-1))`）放入 `newMsgElement(cl, ELEMENT_TYPE_FACE)` 的 `faceElement`；复用既有 `sendElements(privateChatId, arrayListOf(element))`（内部走 `IKernelMsgService.sendMsg` + `IOperateCallback`）。日志 TAG `ModernQQ`，关键字 `sendPokeToUser:`。
+  - `AppDataSources.MessageSource` 新增 `fun sendPoke(targetUid: String, targetUin: Long): Boolean = false`；`QqMessageSource` override 调 `QqBridge.sendPokeToUser`。
+  - 设置链路 8 文件：`SettingsRepository` / `SettingsRepositoryImpl` / `SettingsUiState` / `ui/viewmodel/SettingsViewModel` / `SettingsScreen` / `SettingsMaterial` / `SettingsMiuix` / `strings_settings.xml` + `strings.xml`（`chat_poke_sent` / `chat_poke_failed`）+ `ChatDetailScreen.kt`（`enablePokeAvatar` ON_RESUME 重读、`pendingPokeAvatarJob` / `pendingPokeAvatarUid` / `lastPokeAt` 与 `onAvatarClick` 分支）。
+
+### 构建与部署验证
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 25s`（首次因 `message.senderUin` 是 `String` 报类型不匹配，`.toLongOrNull() ?: 0L` 后通过）。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；APK sha256 `5d5111bd64aa99a348396b5383958b811ac4581e34a411fdcbb7ff4976f097d2`；ZIP sha256 `0e5f5f1ddfb651a729a57f67137b2e71c40fd5123e1e65dd9908111d12696faf`（`ModernQQ-v1.2.3-zygisk.zip`）。
+- 装机：`pm install -r` `Success` + Zygisk 三件套原子替换 + `module.prop` 同步 + `am force-stop com.tencent.mobileqq`。按规则未模拟点击，待用户从桌面打开 QQ 开启开关并点按头像验收（真机观察内核回执与私聊气泡是否为正常戳一戳卡片；若 `sendElements` 返回 false 或 QQ 端拒收 `pokeStrength=-1`，查 logcat `sendPokeToUser` 并把 `pokeStrength` 改为 `0` 重试）。
 
 ## 最新发布：v1.2.3（versionCode 42，2027-01-01 19:03）
 

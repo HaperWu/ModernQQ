@@ -140,6 +140,15 @@ fun SettingPagerMaterial(
                     {
                         SegmentedSwitchItem(
                             icon = Icons.Filled.AccountCircle,
+                            title = stringResource(id = R.string.settings_enable_poke_avatar),
+                            summary = stringResource(id = R.string.settings_enable_poke_avatar_summary),
+                            checked = uiState.enablePokeAvatar,
+                            onCheckedChange = actions.onSetEnablePokeAvatar,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.AccountCircle,
                             title = stringResource(id = R.string.settings_chat_top_bar_avatar),
                             summary = stringResource(id = R.string.settings_chat_top_bar_avatar_summary),
                             checked = uiState.showChatTopBarAvatar,

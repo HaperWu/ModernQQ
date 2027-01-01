@@ -24,6 +24,7 @@ fun SettingPager(navigator: Navigator) {
         onOpenTheme = { navigator.push(Route.ColorPalette) },
         onSetUiModeIndex = { index -> viewModel.setUiMode(uiModeFromIndex(index)) },
         onSetDoubleTapPlusOne = { enabled -> viewModel.setDoubleTapPlusOne(enabled) },
+        onSetEnablePokeAvatar = { enabled -> viewModel.setEnablePokeAvatar(enabled) },
         onSetAutoDeleteCameraPhoto = { enabled -> viewModel.setAutoDeleteCameraPhoto(enabled) },
         onSetShowChatTopBarAvatar = { enabled -> viewModel.setShowChatTopBarAvatar(enabled) },
         onOpenNotificationOptions = { navigator.push(Route.NotificationOptions) },

@@ -48,6 +48,7 @@ class SettingsViewModel(
                     enableLauncherFloatingToolbar = repo.enableLauncherFloatingToolbar,
                     enableNavigationBadge = repo.enableNavigationBadge,
                     enableDoubleTapPlusOne = repo.enableDoubleTapPlusOne,
+                    enablePokeAvatar = repo.enablePokeAvatar,
                     autoDeleteCameraPhoto = repo.autoDeleteCameraPhoto,
                     showChatTopBarAvatar = repo.showChatTopBarAvatar,
                     showTopAppBar = repo.showTopAppBar,
@@ -146,6 +147,11 @@ class SettingsViewModel(
     fun setDoubleTapPlusOne(enabled: Boolean) {
         repo.enableDoubleTapPlusOne = enabled
         _uiState.update { it.copy(enableDoubleTapPlusOne = enabled) }
+    }
+
+    fun setEnablePokeAvatar(enabled: Boolean) {
+        repo.enablePokeAvatar = enabled
+        _uiState.update { it.copy(enablePokeAvatar = enabled) }
     }
 
     fun setAutoDeleteCameraPhoto(enabled: Boolean) {

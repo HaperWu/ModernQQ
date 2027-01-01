@@ -211,6 +211,22 @@ fun SettingPagerMiuix(
                                 onCheckedChange = actions.onSetShowChatTopBarAvatar,
                             )
                         },
+                        CardItem("enablePokeAvatar") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_enable_poke_avatar),
+                                summary = stringResource(R.string.settings_enable_poke_avatar_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.AccountCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.enablePokeAvatar,
+                                onCheckedChange = actions.onSetEnablePokeAvatar,
+                            )
+                        },
                         CardItem("autoDeleteCameraPhoto") {
                             SwitchPreference(
                                 title = stringResource(R.string.settings_auto_delete_camera_photo),

@@ -995,6 +995,7 @@ internal fun ChatMessageItemMiuix(
                 text = message.content,
                 raw = message.systemRaw,
                 unknown = message.systemUnknown,
+                plain = message.systemPlain,
                 onReedit = recallReeditText?.let { text -> onRecallReedit?.let { cb -> { cb(text) } } },
             )
         } else {
@@ -2443,6 +2444,7 @@ private fun SystemMessageMiuix(
     raw: String = "",
     unknown: Boolean = false,
     onReedit: (() -> Unit)? = null,
+    plain: Boolean = false,
 ) {
     var showRaw by remember { mutableStateOf(false) }
     val hasRaw = raw.isNotBlank()
@@ -2455,18 +2457,17 @@ private fun SystemMessageMiuix(
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(colorScheme.surfaceContainerHigh)
+                .then(if (plain) Modifier else Modifier.clip(RoundedCornerShape(50)).background(colorScheme.surfaceContainerHigh))
                 .then(if (hasRaw) Modifier.clickable { showRaw = true } else Modifier),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = if (plain) Modifier.padding(vertical = 4.dp) else Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
                     // 认不出来的灰条：正文是兜底文案，后面明确提示可以看原文。
                     text = if (unknown && hasRaw) "$text · $hint" else text,
-                    fontSize = 11.sp,
+                    fontSize = if (plain) 13.sp else 11.sp,
                     color = colorScheme.onSurfaceVariantSummary,
                     maxLines = 2,
                 )

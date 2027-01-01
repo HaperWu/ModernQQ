@@ -10942,6 +10942,79 @@ internal object QqBridge {
      * 所以这里用「重发」实现：文本类消息原样重发；其它类型把原消息转发到当前会话自身。
      * 阻塞，需在 IO 线程调用；失败返回 false（UI 负责提示）。
      */
+    /**
+     * 按 QQ 原版「拍一拍 / 双击头像戳一戳」官方发送链（已字节码逐行核实）：
+     * `MobileQQ.peekAppRuntime()` → `AppInterface.getBusinessHandler(BusinessHandlerFactory.PAI_YI_PAI_HANDLER)`
+     * → `PaiYiPaiHandler.C2(chatType, 0, targetUin, groupCodeOrPeerUin)`（发 OIDB `OidbSvc.0xed3`）。
+     * 服务端下发 `busiId=1061` XML 灰条（`Haper👉戳了戳你` / `你👉戳了戳Haper`），不会生成 faceType=5 表情气泡。
+     * 阻塞，需在 IO 线程调用；失败返回 false + 打日志，绝不抛到 UI。
+     */
+    fun sendPokeToUser(chatId: String, targetUid: String, targetUin: Long): Boolean {
+        if (!isHost) return false
+        val cl = hostClassLoader() ?: return false
+        return try {
+            ensureServices()
+            val meta = chatMeta[chatId]
+            val chatType = meta?.chatType ?: chatId.split('_').getOrNull(1)?.toIntOrNull() ?: 0
+            if (chatType != 1 && chatType != 2) {
+                Log.w(TAG, "sendPokeToUser: unsupported chatType=$chatType chat=$chatId")
+                return false
+            }
+            val effectiveUin = targetUin.takeIf { it != 0L }
+                ?: if (meta != null && !meta.isGroup) meta.peerUin else 0L
+            if (effectiveUin == 0L) {
+                Log.w(TAG, "sendPokeToUser: empty targetUin chat=$chatId uid=$targetUid")
+                return false
+            }
+            val peerCode: Long = if (chatType == 2) {
+                (meta?.groupCode ?: 0L).takeIf { it != 0L }
+                    ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
+                    ?: 0L
+            } else {
+                (meta?.peerUin ?: 0L).takeIf { it != 0L } ?: effectiveUin
+            }
+            if (peerCode == 0L) {
+                Log.w(TAG, "sendPokeToUser: empty peerCode chat=$chatId")
+                return false
+            }
+            val factoryCls = Class.forName("com.tencent.mobileqq.app.BusinessHandlerFactory", false, cl)
+            val handlerKey = factoryCls.getField("PAI_YI_PAI_HANDLER").get(null) as? String
+            if (handlerKey.isNullOrBlank()) {
+                Log.w(TAG, "sendPokeToUser: PAI_YI_PAI_HANDLER key null")
+                return false
+            }
+            val appInterface = appRuntime() ?: run {
+                Log.w(TAG, "sendPokeToUser: appRuntime null")
+                return false
+            }
+            val getHandlerMethod = appInterface.javaClass.methods.firstOrNull {
+                it.name == "getBusinessHandler" && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == String::class.java
+            } ?: run {
+                Log.w(TAG, "sendPokeToUser: getBusinessHandler method missing")
+                return false
+            }
+            val handler = getHandlerMethod.invoke(appInterface, handlerKey) ?: run {
+                Log.w(TAG, "sendPokeToUser: PaiYiPaiHandler null key=$handlerKey")
+                return false
+            }
+            // C2(int chatType, int nudgeType, String toUin, String aioUinOrGroupCode)，nudgeType=0 默认手指
+            val c2 = handler.javaClass.getMethod(
+                "C2",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                String::class.java,
+            )
+            c2.invoke(handler, chatType, 0, effectiveUin.toString(), peerCode.toString())
+            Log.i(TAG, "sendPokeToUser: C2 sent chat=$chatId chatType=$chatType toUin=$effectiveUin peer=$peerCode")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "sendPokeToUser failed: ${t.javaClass.simpleName} ${t.message}", t)
+            false
+        }
+    }
+
     fun sendPlusOne(chatId: String, msgId: Long): Boolean {
         if (!isHost || chatId.isBlank() || msgId == 0L) return false
         if (!ensureServices()) return false
@@ -11537,7 +11610,7 @@ internal object QqBridge {
                     "group=${meta?.isGroup == true}",
             )
         }
-        val (described, parts) = describeElementsWithParts(elements, msgId)
+        val (described, parts) = describeElementsWithParts(elements, msgId, chatId)
         val replyInfo = extractReplyInfo(elements)
         val timeMillis = if (msgTime < 10_000_000_000L) msgTime * 1000L else msgTime
         val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timeMillis))
@@ -11599,6 +11672,7 @@ internal object QqBridge {
             },
             systemRaw = described.systemRaw,
             systemUnknown = described.systemUnknown,
+            systemPlain = described.systemPlain,
             atList = described.atList,
             timeLabel = timeLabel,
             isRead = true,
@@ -11725,6 +11799,7 @@ internal object QqBridge {
         val systemRaw: String = "",
         /** 系统消息未能识别（content 是兜底文案）。 */
         val systemUnknown: Boolean = false,
+        val systemPlain: Boolean = false,
     )
 
     // ---------------------------------------------------------------------
@@ -13074,8 +13149,14 @@ internal object QqBridge {
         return sb.toString().trim().take(GRAY_TIP_RAW_MAX)
     }
 
-    private fun grayTipText(gray: Any?): String {
+    private fun grayTipText(gray: Any?, chatId: String = ""): String {
         if (gray == null) return GRAY_TIP_FALLBACK_TEXT
+        // `<gtip>` 带 `<qq>` 的交互灰条（如 busiId=1061 戳一戳）：优先自己按 `<qq>`+`<nor>` 拼装，
+        // 避免 TIM 解码器或通用属性提取只返回 `<nor txt="戳了戳"/>` 而丢掉两边昵称。
+        val xmlEarly = invokeGetter(gray, "getXmlElement")
+        if (xmlEarly != null) {
+            gtipXmlGrayText(invokeGetter(xmlEarly, "getContent") as? String, chatId)?.let { return it }
+        }
         // 1) JSON 灰条：recentAbstract 通常就是一句可读摘要
         val json = invokeGetter(gray, "getJsonGrayTipElement")
         if (json != null) {
@@ -13103,7 +13184,9 @@ internal object QqBridge {
         // 3) XML 灰条：服务端把可读文案放在 XmlElement.content 的属性里，提取出来。
         val xml = invokeGetter(gray, "getXmlElement")
         if (xml != null) {
-            xmlGrayText(invokeGetter(xml, "getContent") as? String)?.let { return it }
+            val xmlContent = invokeGetter(xml, "getContent") as? String
+            gtipXmlGrayText(xmlContent, chatId)?.let { return it }
+            xmlGrayText(xmlContent)?.let { return it }
         }
         // 4) 撤回灰条（QQ 解码器失败时兜底）
         val revoke = invokeGetter(gray, "getRevokeElement")
@@ -13327,6 +13410,86 @@ internal object QqBridge {
             .replace(Regex("\\s+"), " ")
             .trim()
         return plain.takeIf { it.isNotBlank() && !it.startsWith("http") }?.take(200)
+    }
+
+    /** `busiId=1061` 或 nudgeaction 图标的 `<gtip>` 灰条按原版纯文字展示（无胶囊底色）。 */
+    private fun isNudgeGrayTip(gray: Any?): Boolean {
+        if (gray == null) return false
+        val xml = invokeGetter(gray, "getXmlElement") ?: return false
+        val bid = (invokeGetter(xml, "getBusiId") as? Number)?.toLong() ?: 0L
+        if (bid == 1061L) return true
+        val content = invokeGetter(xml, "getContent") as? String ?: return false
+        return content.contains("nudgeaction/") && content.contains("<qq")
+    }
+
+    /**
+     * 解析带 `<qq uin=...>` 的 XML 交互灰条（如 `busiId=1061` 戳一戳/拍一拍）：
+     * `<qq>` 显示为「你」或对方昵称，`<img>` 渲染为 👉，`<nor>` 取其 `txt`。
+     */
+    private fun gtipXmlGrayText(content: String?, chatId: String): String? {
+        if (content.isNullOrBlank() || !content.contains("<qq")) return null
+        fun attr(tag: String, name: String): String {
+            val d = Regex("""$name\s*=\s*"([^"]*)"""").find(tag)?.groupValues?.getOrNull(1)
+            if (d != null) return unescapeXml(d)
+            return unescapeXml(
+                Regex("""$name\s*=\s*'([^']*)'""").find(tag)?.groupValues?.getOrNull(1).orEmpty(),
+            )
+        }
+        val tagRe = Regex("<(qq|nor|img)\\b[^>]*>", RegexOption.IGNORE_CASE)
+        val groupCode = chatMeta[chatId]?.groupCode
+            ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
+            ?: 0L
+        val sb = StringBuilder()
+        var matched = 0
+        for (m in tagRe.findAll(content)) {
+            val tag = m.value
+            when (m.groupValues[1].lowercase()) {
+                "img" -> {
+                    val src = attr(tag, "src")
+                    if (src.contains("nudgeaction") || src.contains("gtimg") || content.contains("戳")) {
+                        sb.append("👉")
+                        matched++
+                    }
+                }
+                "nor" -> {
+                    val txt = attr(tag, "txt")
+                    if (txt.isNotEmpty()) {
+                        sb.append(txt)
+                        matched++
+                    }
+                }
+                "qq" -> {
+                    val uin = attr(tag, "uin")
+                    val tp = attr(tag, "tp")
+                    val nm = attr(tag, "nm")
+                    val label: String = when {
+                        uin.isNotBlank() && uin == myUid -> "你"
+                        else -> {
+                            val cached = if (groupCode != 0L) {
+                                groupMembersCache[groupCode]?.list?.firstOrNull {
+                                    it.uid == uin || (it.uin.isNotBlank() && it.uin == uin)
+                                }?.name?.takeIf { n -> n.isNotBlank() }
+                            } else {
+                                null
+                            }
+                            val meta = chatMeta[chatId]
+                            val c2cName = if (meta != null && meta.chatType == 1 &&
+                                (meta.peerUid == uin || (meta.peerUin != 0L && meta.peerUin.toString() == uin))
+                            ) meta.name.takeIf { n -> n.isNotBlank() } else null
+                            if (cached == null && groupCode != 0L) {
+                                runCatching { scheduleGroupMembersRefresh(groupCode) }
+                            }
+                            cached ?: c2cName ?: nm.takeIf { n -> n.isNotBlank() }
+                                ?: if (uin.startsWith("u_")) "对方" else uin.ifBlank { "对方" }
+                        }
+                    }
+                    sb.append(label)
+                    matched++
+                }
+            }
+        }
+        val out = sb.toString().trim()
+        return if (matched >= 2 && out.isNotBlank()) out.take(200) else null
     }
 
     private class ReplyInfo(
@@ -13712,6 +13875,7 @@ internal object QqBridge {
     private fun describeElementsWithParts(
         elements: List<*>,
         msgId: Long,
+        chatId: String = "",
     ): Pair<ElementInfo, List<ChatPart>> {
         val parts = ArrayList<ChatPart>()
         val picElementCount = elements.count {
@@ -13730,7 +13894,7 @@ internal object QqBridge {
             if (element == null) continue
             // 聊天记录（合并转发）等特殊元素：保持原解析路径。
             if (invokeGetter(element, "getMultiForwardMsgElement") != null) {
-                return describeElements(elements, msgId) to emptyList()
+                return describeElements(elements, msgId, chatId) to emptyList()
             }
             when ((invokeGetter(element, "getElementType") as? Number)?.toInt()) {
                 ELEMENT_TYPE_TEXT -> {
@@ -13745,7 +13909,7 @@ internal object QqBridge {
                     val faceText = (face?.let { invokeGetter(it, "getFaceText") } as? String).orEmpty()
                     if (isSuperEmojiFace(face)) {
                         if (elements.size == 1) {
-                            return describeElements(elements, msgId) to emptyList()
+                            return describeElements(elements, msgId, chatId) to emptyList()
                         }
                         val faceIndex =
                             (face?.let { invokeGetter(it, "getFaceIndex") } as? Number)?.toInt() ?: 0
@@ -13878,15 +14042,15 @@ internal object QqBridge {
                     }
                 }
                 ELEMENT_TYPE_REPLY -> Unit // 引用元素不参与正文
-                else -> return describeElements(elements, msgId) to emptyList()
+                else -> return describeElements(elements, msgId, chatId) to emptyList()
             }
         }
         flushText()
-        if (parts.isEmpty()) return describeElements(elements, msgId) to emptyList()
+        if (parts.isEmpty()) return describeElements(elements, msgId, chatId) to emptyList()
         if (parts.size == 1) {
             // 单元素消息：与原 describeElements 输出保持一致（不引入 parts 渲染路径）。
             val part = parts[0]
-            if (part.isSystemFace) return describeElements(elements, msgId) to emptyList()
+            if (part.isSystemFace) return describeElements(elements, msgId, chatId) to emptyList()
             return when (part.kind) {
                 ChatPartKind.TEXT -> ElementInfo(
                     ChatMessageType.TEXT,
@@ -13940,7 +14104,7 @@ internal object QqBridge {
         return primary to parts
     }
 
-    private fun describeElements(elements: List<*>, msgId: Long): ElementInfo {
+    private fun describeElements(elements: List<*>, msgId: Long, chatId: String = ""): ElementInfo {
         for ((index, element) in elements.withIndex()) {
             if (element == null) continue
             // 聊天记录（合并转发）：elementType 不固定，直接用 multiForwardMsgElement 判断
@@ -14124,13 +14288,14 @@ internal object QqBridge {
 
                 ELEMENT_TYPE_GRAY_TIP -> {
                     val gray = invokeGetter(element, "getGrayTipElement")
-                    val text = grayTipText(gray)
+                    val text = grayTipText(gray, chatId)
                     return ElementInfo(
                         type = ChatMessageType.SYSTEM,
                         content = text,
                         systemRaw = gray?.let { runCatching { grayTipRaw(it) }.getOrDefault("") }.orEmpty(),
                         // 走到兜底文案说明这一种灰条我们还不认识：界面要引导用户展开原文。
                         systemUnknown = gray != null && text == GRAY_TIP_FALLBACK_TEXT,
+                        systemPlain = isNudgeGrayTip(gray),
                     )
                 }
 
@@ -31396,6 +31561,9 @@ internal class QqMessageSource : MessageSource {
         QqBridge.sendCustomEmojiMessage(chatId, filePath)
 
     /** +1（复读消息）：桥层用「重发/转发自身」实现，详细日志见 QqBridge.sendPlusOne。 */
+    override fun sendPoke(chatId: String, targetUid: String, targetUin: Long): Boolean =
+        QqBridge.sendPokeToUser(chatId, targetUid, targetUin)
+
     override fun sendPlusOne(chatId: String, msgId: Long): Boolean =
         QqBridge.sendPlusOne(chatId, msgId)
 

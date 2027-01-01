@@ -28,6 +28,8 @@ interface SettingsRepository {
     /** 聊天页顶栏在聊天名称左侧显示圆形头像。 */
     var showChatTopBarAvatar: Boolean
     var enableDoubleTapPlusOne: Boolean
+    /** 支持戳一戳：点击对方头像等待 500ms 打开资料页，500ms 内再点一次触发戳一戳。 */
+    var enablePokeAvatar: Boolean
     /** 拍照后复制到缓存后是否自动删除系统相册中的原图（默认开启；关闭则保留在相册）。 */
     var autoDeleteCameraPhoto: Boolean
     /** 是否显示顶部栏（Miuix 页面）。 */

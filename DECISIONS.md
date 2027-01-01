@@ -189,3 +189,18 @@
   3. QQ 不在后台：保留无界面 `AuthenticationService` / 推送进程拉起下的 `PushWarmupHook` 内核监听预热，预热就绪发模块 `m3tim` 通知并清理 `push_oplus_*` 裸通知（`isNotificationTakeoverEnabled` 关闭时不清理）。
 - **原因**：既不破坏原生通知的声音/权限与回退语义，又兼容 ColorOS 通知栏的 UI 行为；无图片 URL 的外部推送只能靠拉取 QQ 内核消息补齐图片与回复入口。
 - **影响文件**：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`、`NativeNotifyHook.kt`、`PushWarmupHook.kt`、`ReplyReceiver.kt`。
+
+## 决策 11：戳一戳发送复刻 QQ 原版 `AIOElementType$b` → `b.g` → `f.d` 全量字段转换链（**已废弃，由决策 12 取代**，2027-01-01）
+- **背景**：手工 `new FaceElement` 仅设置 `faceType/faceText/pokeType/pokeStrength/oldVersionStr` 并直接调 `z.sendMsg(0L, ...)`，真机发出的仍是普通表情气泡，而非原版居中灰字戳一戳（`msgType==2` 且 `faceType==5` 的 `PokeMsgItem`）。
+- **选择**：`sendPokeToUser` 严格按 `PokeSendHelperImpl` + `AIOSendMsgVMDelegate` 链执行：构造 `AIOElementType$b()` 设 `E(1)`/`B(oldVersionStr)`/`A(5)`/`D(strength)`，经 `b.a.g(item)` 与 `f.a.d(1, list)` 转换为填满非空默认字段（`msgType=0`、`packId=""` 等）的 `MsgElement`，用 `z.t0(chatType)` 预分配 `msgId` 后调 `z.sendMsg`。全部反射失败兜底返回 `false` + 打日志。
+- **原因**：内核/服务端构造 `msgType=2` 戳一戳协议字段依赖完整 `FaceElement` 的非空默认值和已分配 msgId；单字段缺失或 null 会导致协议降级为普通 `ELEMENT_TYPE_FACE` 表情。
+- **影响文件**：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`（`sendPokeToUser`）。
+
+## 决策 12：戳一戳改走官方拍一拍/双击头像通道 `PaiYiPaiHandler.C2`（OIDB `0xed3`），按 `busiId=1061` XML 灰条渲染（2027-01-01）
+
+- **背景**：用户对照 `/sdcard/c1.jpg`（`Haper👉戳了戳你`）与 `/sdcard/c2.jpg`（`你👉戳了戳Haper`）指出「原版戳一戳不会发表情」。实测决策 11 的 `AIOElementType$b`/`faceType=5` 链发出的是 `msgType==2` 消息，内核由 `AIOPokeContentComponent` 渲染成带动画的表情气泡；而原版双击头像/拍一拍灰条来自**服务端下发的 XML 灰条**（`busiId=1061`、`busiType=12`、`mt=5 sub=12`），本地 Java 不构造该 XML。
+- **选择**：
+  1. 发送走 `PaiYiPaiHandler`：`appInterface.getBusinessHandler(BusinessHandlerFactory.PAI_YI_PAI_HANDLER)` → `C2(chatType, 0, targetUin.toString(), peerCode)`（`nudgeType=0` 默认手指；C2C `peerCode=peerUin`，群聊 `peerCode=groupCode`），对应官方 OIDB `OidbSvc.0xed3`。失败返回 `false` 并打日志，不抛到 UI。
+  2. 渲染在 `grayTipText` 最前（早于 `decodeGrayTipWithTim`）调 `gtipXmlGrayText`：解析 `<gtip>` 内 `<qq>`/`<img>`/`<nor>`，`<img>` 映射为 `👉`，`<qq>` 仅在 `uin == myUid` 时显示「你」（`tp="0"` 只是普通用户类型标记，不代表自己），其余按 `groupMembersCache` / C2C `chatMeta` / `nm` 解析昵称。`isNudgeGrayTip` 命中的消息设 `systemPlain=true`，Material/Miuix 两套 `SystemMessage*` 同步以无胶囊底色纯居中文字展示。
+- **原因**：`OidbSvc.0xed3` 是 QQ 官方双击头像/拍一拍协议入口，服务端广播 `busiId=1061` XML 灰条，在原生 QQ 与本模块表现完全一致，且不再产生 `faceType=5` 表情气泡。
+- **影响文件**：`xposed/QqBridge.kt`（`sendPokeToUser`、`grayTipText`、`gtipXmlGrayText`、`isNudgeGrayTip`、`describeElementsWithParts`/`describeElements` 传递 `chatId`）、`data/model/Message.kt`（`ChatMessage.systemPlain`）、`ui/screen/chat/ChatDetailMaterial.kt` 与 `ui/screen/chat/ChatDetailMiuix.kt`（`SystemMessageMaterial`/`SystemMessageMiuix` 增加 `plain` 参数）。

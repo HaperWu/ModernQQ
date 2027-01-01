@@ -625,6 +625,9 @@ private fun ChatDetailContent(
     var showChatTopBarAvatar by remember {
         mutableStateOf(runCatching { SettingsRepositoryImpl().showChatTopBarAvatar }.getOrDefault(true))
     }
+    var enablePokeAvatar by remember {
+        mutableStateOf(runCatching { SettingsRepositoryImpl().enablePokeAvatar }.getOrDefault(false))
+    }
     val plusOneSettingsLifecycle = LocalLifecycleOwner.current
     DisposableEffect(plusOneSettingsLifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -635,6 +638,9 @@ private fun ChatDetailContent(
                 showChatTopBarAvatar = runCatching {
                     SettingsRepositoryImpl().showChatTopBarAvatar
                 }.getOrDefault(true)
+                enablePokeAvatar = runCatching {
+                    SettingsRepositoryImpl().enablePokeAvatar
+                }.getOrDefault(false)
                 // 回到聊天页时补推 outbox 里没同步成功的 +1（不可用时会在 PlusOneSync 里保留）。
                 scope.launch {
                     runCatching {
@@ -1564,24 +1570,55 @@ private fun ChatDetailContent(
     // 点消息头像进入统一「用户资料」页；系统消息/无发送者 uid 的消息不响应。
     // DataLine 设备会话（我的手机/电脑/平板）里消息的 senderUid 可能指向别的设备，
     // 资料页必须按「当前会话的设备类型」显示，否则会出现点我的电脑却显示我的手机。
+    var pendingPokeAvatarJob by remember(chat.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var pendingPokeAvatarUid by remember(chat.id) { mutableStateOf<String?>(null) }
+    var lastPokeAt by remember(chat.id) { mutableStateOf(0L) }
+    DisposableEffect(chat.id) {
+        onDispose { pendingPokeAvatarJob?.cancel() }
+    }
     val onAvatarClick: (ChatMessage) -> Unit = { message ->
-        if (chat.dataLineKind != 0) {
+        val openProfile = {
             navigator.push(
                 Route.ContactDetail(
                     contactId = "",
                     chatId = chat.id,
-                    uid = DataLine.uid(chat.dataLineKind),
-                ),
-            )
-        } else if (message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()) {
-            navigator.push(
-                Route.ContactDetail(
-                    contactId = "",
-                    chatId = chat.id,
-                    uid = message.senderUid,
+                    uid = if (chat.dataLineKind != 0) DataLine.uid(chat.dataLineKind) else message.senderUid,
                     uin = message.senderUin,
                 ),
             )
+            Unit
+        }
+        if (chat.dataLineKind != 0) {
+            pendingPokeAvatarJob?.cancel()
+            pendingPokeAvatarJob = null
+            openProfile()
+        } else if (message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()) {
+            val uid = message.senderUid
+            val now = android.os.SystemClock.elapsedRealtime()
+            val pendingJob = pendingPokeAvatarJob
+            if (enablePokeAvatar && pendingJob?.isActive == true && pendingPokeAvatarUid == uid && now - lastPokeAt > 1_200L) {
+                // 500ms 窗口内第二次点击同一发送者头像：取消打开资料页并触发戳一戳。
+                pendingJob.cancel()
+                pendingPokeAvatarJob = null
+                pendingPokeAvatarUid = null
+                lastPokeAt = now
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching { AppDataSources.messageSource?.sendPoke(chat.id, uid, message.senderUin.toLongOrNull() ?: 0L) == true }
+                            .getOrDefault(false)
+                    }
+                    showToast(context.getString(if (ok) R.string.chat_poke_sent else R.string.chat_poke_failed))
+                }
+            } else {
+                pendingPokeAvatarJob?.cancel()
+                pendingPokeAvatarUid = uid
+                pendingPokeAvatarJob = scope.launch {
+                    kotlinx.coroutines.delay(500L)
+                    pendingPokeAvatarJob = null
+                    pendingPokeAvatarUid = null
+                    openProfile()
+                }
+            }
         }
     }
 

@@ -576,6 +576,8 @@
     <string name="chat_image_edit_dialog_summary">已选 %d 张图片，可先用 QQ 图片编辑器编辑；确定后进入输入框下方，可继续输入文字一起发送</string>
     <string name="chat_image_edit_dialog_edit">编辑</string>
     <string name="chat_image_forward">转发</string>
+    <string name="chat_poke_sent">已戳一戳</string>
+    <string name="chat_poke_failed">戳一戳发送失败</string>
     <string name="chat_image_edit_dialog_edited">已用 QQ 编辑</string>
     <string name="chat_image_edit_dialog_send">确定（%d）</string>
     <string name="chat_image_edit_unavailable">无法打开 QQ 图片编辑器，已直接发送原图</string>

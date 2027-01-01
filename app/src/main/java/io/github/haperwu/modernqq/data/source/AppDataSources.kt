@@ -292,6 +292,8 @@ interface MessageSource {
      * 宿主里由 QQ 内核实现，独立 App 恒为 false（UI 提示需在宿主内使用）。
      */
     fun sendPlusOne(chatId: String, msgId: Long): Boolean = false
+    /** 向当前会话（chatId）发送 QQ 原版「戳一戳」（群聊发进当前群，私聊发进当前私聊）；阻塞，需 IO 线程调用。 */
+    fun sendPoke(chatId: String, targetUid: String, targetUin: Long): Boolean = false
 
     /** 读取 QQ 内置浏览器（TBS/X5）里指定 URL 的登录 Cookie，用于我们自己的 WebView 复用登录态。 */
     fun channelWebCookie(url: String): String? = null

@@ -26,6 +26,8 @@ data class SettingsUiState(
     val enableNavigationBadge: Boolean = true,
     /** 双击加一：气泡右侧 +1 / 双击复读。 */
     val enableDoubleTapPlusOne: Boolean = false,
+    /** 支持戳一戳（头像延迟打开资料页 + 二次点击触发）。 */
+    val enablePokeAvatar: Boolean = false,
     /** 拍照后自动删除系统相册里的临时照片。 */
     val autoDeleteCameraPhoto: Boolean = true,
     /** 聊天页顶栏名称左侧显示头像。 */
@@ -72,6 +74,7 @@ data class SettingsScreenActions(
     val onOpenTheme: () -> Unit,
     val onSetUiModeIndex: (Int) -> Unit,
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,
+    val onSetEnablePokeAvatar: (Boolean) -> Unit = {},
     val onSetAutoDeleteCameraPhoto: (Boolean) -> Unit = {},
     val onSetShowChatTopBarAvatar: (Boolean) -> Unit,
     val onOpenNotificationOptions: () -> Unit,

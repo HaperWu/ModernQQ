@@ -4,10 +4,11 @@
 
 ### 正在进行
 - Zygisk 模式阶段 1–3 已实现并完成真机验证：中立 Hook API/状态迁移、Zygisk+LSPlant payload 注入、companion 预读模块设置、双加载器 claim 防护、`UiHost` ViewTree owner 重挂修复、`tools/package_zygisk.py` 刷机包。
-- 测试机 `7d047e79` 当前：LSPosed 禁用（`disable` 标记），Zygisk 模块启用，模块 App 安装最终 release APK；QQ 9.2.55。
+- 测试机 `7d047e79` 当前（自 2027-01-01 18:13 起）：**LSPosed 启用、Zygisk 模块 `modernqq_zygisk` 禁用（`disable` 标记保留不动）**，模块 App 通过 `pm install -r` 安装最新 release APK 即生效；QQ 9.2.55。
 - 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。
 
 ### 待办（按优先级）
+- [ ] 验收第 3 轮原版「戳一戳」（按 `/sdcard/c1.jpg`、`/sdcard/c2.jpg` 对齐，未提交）：`sendPokeToUser` 已改为官方 `PaiYiPaiHandler.C2`（OIDB `OidbSvc.0xed3`），不再发 `faceType=5` 表情气泡；`busiId=1061` XML 灰条在 `grayTipText` 最前经 `gtipXmlGrayText` 渲染为无胶囊纯居中文字（`Haper👉戳了戳你` / `你👉戳了戳Haper`）。22:23 已编译装机到 LSPosed 模式测试机 `7d047e79` 并自测双击头像通过（logcat `sendPokeToUser: C2 sent chat=tim_2_1136847965`，群内出现 `你👉戳了戳Haper`）。等用户从桌面打开 QQ 最终确认。
 - [ ] v1.2.3 已发布（tag `42-1.2.3`，含图片查看器转发/编辑与「拍照后自动删除照片」开关）：等用户真机点按验收后，按反馈决定是否勾选 issue 或继续修复。
 - [ ] **图片查看器「转发」与「编辑（QQ 原生图片编辑器）」已随 v1.2.3 发版并装机**（Material/Miuix 同步）：请从桌面打开 QQ 点开图片，测顶栏转发进选人页、编辑进 QQ 图片编辑器后返回聊天输入框预览并发送。另上一轮「拍照后自动删除照片」开关也一并在本批装机包内待验收。
 - [ ] 用户验收新开关「设置 → 拍照后自动删除照片」（未提交）：默认开启（拍完复制进缓存后删相册原图），关闭后照片保留在系统相册；Material/Miuix 已同步，测试机已装机。验收后如要发版再决定 bump / commit。

@@ -1003,6 +1003,7 @@ internal fun ChatMessageItemMaterial(
                 text = message.content,
                 raw = message.systemRaw,
                 unknown = message.systemUnknown,
+                plain = message.systemPlain,
                 onReedit = recallReeditText?.let { text -> onRecallReedit?.let { cb -> { cb(text) } } },
             )
         } else {
@@ -2488,6 +2489,7 @@ private fun SystemMessageMaterial(
     raw: String = "",
     unknown: Boolean = false,
     onReedit: (() -> Unit)? = null,
+    plain: Boolean = false,
 ) {
     var showRaw by remember { mutableStateOf(false) }
     val hasRaw = raw.isNotBlank()
@@ -2500,7 +2502,7 @@ private fun SystemMessageMaterial(
     ) {
         Surface(
             shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            color = if (plain) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHighest,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = if (hasRaw) {
                 Modifier.clickable { showRaw = true }
@@ -2510,12 +2512,13 @@ private fun SystemMessageMaterial(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = if (plain) Modifier.padding(vertical = 4.dp) else Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(
                     // 认不出来的灰条：正文是兜底文案，后面明确提示可以看原文。
                     text = if (unknown && hasRaw) "$text · $hint" else text,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = if (plain) MaterialTheme.typography.bodySmall else MaterialTheme.typography.labelSmall,
+                    color = if (plain) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (onReedit != null) {
                     Text(
