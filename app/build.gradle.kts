@@ -81,8 +81,8 @@ android {
     defaultConfig {
         minSdk = androidMinSdkVersion
         targetSdk = androidTargetSdkVersion
-        versionCode = 72
-        versionName = "1.3.26"
+        versionCode = 73
+        versionName = "1.3.27"
         applicationId = "io.github.haperwu.modernqq"
 
         resValue("string", "app_name", "ModernQQ")

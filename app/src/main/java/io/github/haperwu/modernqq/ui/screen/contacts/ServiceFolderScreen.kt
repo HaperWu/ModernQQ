@@ -182,12 +182,15 @@ fun ServiceFolderScreen() {
     }
     val serviceRows = remember(serviceChats) {
         serviceChats.map { chat ->
+            // chatType=30 在 QQ 里旧称「订阅号」，现已弃用并更名为「公众号」；
+            // 列表仍沿用宿主返回的名字「订阅号」，这里统一显示为「公众号」。
+            val displayTitle = if (chat.id == QqBridge.SUBSCRIPTION_CHAT_ID) "公众号" else chat.name
             FolderRow(
                 key = chat.id,
-                title = chat.name,
+                title = displayTitle,
                 summary = chat.displaySummary,
                 timeLabel = chat.timeLabel,
-                avatarName = chat.name,
+                avatarName = displayTitle,
                 avatarSeed = chat.avatarSeed,
                 avatarPath = chat.avatarPath,
                 isReminder = false,

@@ -29166,7 +29166,7 @@ internal object QqBridge {
     /** 「QQ提醒」伪会话 id（chatType=132、peerUin=9973）：旧版插件/入口可能仍按这个 id 跳转。 */
     const val QQ_REMINDER_CHAT_ID = "tim_132_9973"
 
-    /** 「订阅号」会话 id（chatType=30）：内容为公众号文章卡片流，点击后进宿主原生公众号页面。 */
+    /** chatType=30 会话 id：QQ 旧称「订阅号」，现已弃用并叫「公众号」；点击进宿主原生公众号页面。 */
     const val SUBSCRIPTION_CHAT_ID = "tim_30_0"
 
     /** 是否「服务号」聚合目录会话（chatType=60）。 */
