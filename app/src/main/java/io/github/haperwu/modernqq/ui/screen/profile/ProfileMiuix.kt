@@ -44,6 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +67,7 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.CardItem
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopAppBar
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.groupedCardItems
+import io.github.haperwu.modernqq.ui.screen.chat.ChatInfoAvatarPreview
 import io.github.haperwu.modernqq.ui.navigation3.Navigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
@@ -280,6 +284,18 @@ private fun ProfileHeaderMiuix(
             Toast.LENGTH_SHORT,
         ).show()
     }
+    // 点击头像预览大图；长按仍是换成本机自选头像。
+    var showAvatarPreview by remember { mutableStateOf(false) }
+    if (showAvatarPreview) {
+        ChatInfoAvatarPreview(
+            name = profile.name,
+            seed = profile.avatarSeed,
+            avatarPath = selfAvatarPath ?: profile.avatarPath,
+            isGroup = false,
+            isOnline = profile.isOnline,
+            onDismiss = { showAvatarPreview = false },
+        )
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(16.dp),
@@ -289,7 +305,7 @@ private fun ProfileHeaderMiuix(
                 // 不裁圆：在线小绿点画在头像圆外，clip 会把它切掉。
                 modifier = Modifier
                     .combinedClickable(
-                        onClick = {},
+                        onClick = { showAvatarPreview = true },
                         onLongClick = {
                             avatarPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),

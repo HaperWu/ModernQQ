@@ -82,6 +82,7 @@ import io.github.haperwu.modernqq.ui.component.material.SegmentedListItem
 import io.github.haperwu.modernqq.ui.component.material.TonalCard
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
+import io.github.haperwu.modernqq.ui.screen.chat.ChatInfoAvatarPreview
 import io.github.haperwu.modernqq.ui.screen.chat.GroupMemberRole
 import io.github.haperwu.modernqq.ui.screen.chat.MemberActionsSheetMaterial
 import io.github.haperwu.modernqq.ui.screen.chat.MemberInputDialogMaterial
@@ -450,6 +451,18 @@ private fun ContactDetailHeaderMaterial(
     val contact = detail.contact
     val loadingText = stringResource(R.string.user_profile_loading)
     val failedText = stringResource(R.string.user_profile_load_failed)
+    // 资料页头像预览：点击头像弹出大图（与聊天信息页头像预览一致，长按可保存到相册）。
+    var showAvatarPreview by remember { mutableStateOf(false) }
+    if (showAvatarPreview) {
+        ChatInfoAvatarPreview(
+            name = contact.name,
+            seed = contact.avatarSeed,
+            avatarPath = contact.avatarPath,
+            isGroup = false,
+            isOnline = contact.isOnline,
+            onDismiss = { showAvatarPreview = false },
+        )
+    }
     TonalCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -477,6 +490,9 @@ private fun ContactDetailHeaderMaterial(
                         size = 96.dp,
                         isOnline = contact.isOnline,
                         avatarPath = contact.avatarPath,
+                        modifier = Modifier.clip(CircleShape).clickable {
+                            showAvatarPreview = true
+                        },
                     )
                 }
             }

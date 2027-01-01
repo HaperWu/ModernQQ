@@ -62,6 +62,7 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopAppBar
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopBarIconButton
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
+import io.github.haperwu.modernqq.ui.screen.chat.ChatInfoAvatarPreview
 import io.github.haperwu.modernqq.ui.screen.chat.GroupMemberRole
 import io.github.haperwu.modernqq.ui.screen.chat.MemberActionsDialogMiuix
 import io.github.haperwu.modernqq.ui.screen.chat.canOperateMember
@@ -452,6 +453,18 @@ private fun ContactDetailHeaderMiuix(
     val contact = detail.contact
     val loadingText = stringResource(R.string.user_profile_loading)
     val failedText = stringResource(R.string.user_profile_load_failed)
+    // 资料页头像预览：点击头像弹出大图（与聊天信息页头像预览一致，长按可保存到相册）。
+    var showAvatarPreview by remember { mutableStateOf(false) }
+    if (showAvatarPreview) {
+        ChatInfoAvatarPreview(
+            name = contact.name,
+            seed = contact.avatarSeed,
+            avatarPath = contact.avatarPath,
+            isGroup = false,
+            isOnline = contact.isOnline,
+            onDismiss = { showAvatarPreview = false },
+        )
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 22.dp),
@@ -480,6 +493,9 @@ private fun ContactDetailHeaderMiuix(
                         size = 96.dp,
                         isOnline = contact.isOnline,
                         avatarPath = contact.avatarPath,
+                        modifier = Modifier.clip(CircleShape).clickable {
+                            showAvatarPreview = true
+                        },
                     )
                 }
             }

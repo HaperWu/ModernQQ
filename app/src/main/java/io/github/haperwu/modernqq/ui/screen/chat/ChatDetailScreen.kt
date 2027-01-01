@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalFocusManager
@@ -346,6 +347,27 @@ private fun ChatDetailContent(
             context,
             selfCustomAvatar ?: recent ?: ChatRepository.profile.avatarPath,
         )
+    }
+
+    // 文件本地路径回填：下载/扫描完成后直接更新三份消息副本，气泡立刻从「下载」变「打开」，
+    // 不依赖下一次整页 reload（olderMessages 里也可能是同一条文件的旧副本）。
+    fun markFileDownloaded(path: String, msgId: Long) {
+        fun List<ChatMessage>.patched(): List<ChatMessage> = map { item ->
+            if (item.chatRecordMsgId == msgId && item.type == ChatMessageType.FILE) {
+                item.copy(mediaPath = path)
+            } else {
+                item
+            }
+        }
+        if (baseMessages.any { it.chatRecordMsgId == msgId && it.mediaPath != path }) {
+            baseMessages = baseMessages.patched()
+        }
+        if (olderMessages.any { it.chatRecordMsgId == msgId && it.mediaPath != path }) {
+            olderMessages = olderMessages.patched()
+        }
+        if (localMessages.any { it.chatRecordMsgId == msgId && it.mediaPath != path }) {
+            localMessages = localMessages.patched()
+        }
     }
 
     fun refreshNewerGap(older: List<ChatMessage>) {
@@ -1843,9 +1865,11 @@ private fun ChatDetailContent(
     var fileDownloadProgress by remember { mutableIntStateOf(-1) }
     var fileDownloadRunning by remember { mutableStateOf(false) }
 
-    // 点击文件消息：已下载 → 系统打开；未下载 → 立即在气泡上显示下载动画（不确定态进度条），
-    // 优先打开 QQ 原生预览页（返回后继续在后台确认是否下载完成），只有原生预览拉不起来时
-    // 才回退内核 richmedia 下载并显示真实进度。
+    // 点击文件消息：
+    // - 本地已有文件（本地发送 / 之前下载好的 / 其它入口下载完的）→ 直接外部打开，
+    //   不播下载动画、不重放进度；
+    // - 未下载 → 发起下载后气泡才显示进度动画，完成后先回填本地路径（打开图标就位），
+    //   再清下载态播放「补满 → 对勾」完成动画，最后打开外部应用。
     val onFileClick: (ChatMessage) -> Unit = { message ->
         val msgId = message.chatRecordMsgId
         val elementId = message.elementId
@@ -1869,9 +1893,26 @@ private fun ChatDetailContent(
             scope.launch {
                 // 同一时间只允许一个文件处于下载流程；重复点击直接忽略。
                 if (fileDownloadRunning) return@launch
-                if (downloadingFileMsgId == 0L) {
-                    downloadingFileMsgId = msgId
-                    fileDownloadProgress = -1
+                // 先确认本地是否已有文件：已下载则直接打开，不进入下载动画（避免每次点击都重播进度条）。
+                val existingPath = withContext(Dispatchers.IO) {
+                    AppDataSources.messageSource
+                        ?.downloadedFilePath(chat.id, msgId, elementId)
+                        ?.takeIf { File(it).isFile }
+                        ?: message.mediaPath?.takeIf { it.isNotBlank() && File(it).isFile }
+                }
+                if (existingPath != null) {
+                    markFileDownloaded(existingPath, msgId)
+                    val opened = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.openLocalFile(existingPath) ?: false
+                    }
+                    if (!opened) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_file_open_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    return@launch
                 }
                 val mode = withContext(Dispatchers.IO) {
                     AppDataSources.messageSource?.openChatFile(
@@ -1883,44 +1924,44 @@ private fun ChatDetailContent(
                 }
                 when (mode) {
                     1 -> {
-                        // 本地打开成功：清除动画并刷新消息，让气泡图标立刻变成「已下载」。
-                        if (downloadingFileMsgId == msgId) {
-                            downloadingFileMsgId = 0L
-                            fileDownloadProgress = -1
+                        // 本地已有文件并已打开：不显示下载动画，回填路径后把气泡切到「打开」图标。
+                        val path = withContext(Dispatchers.IO) {
+                            AppDataSources.messageSource
+                                ?.downloadedFilePath(chat.id, msgId, elementId)
+                                ?.takeIf { File(it).isFile }
                         }
+                        if (path != null) markFileDownloaded(path, msgId)
                         val reloaded = withContext(Dispatchers.IO) {
                             AppDataSources.messageSource?.loadMessages(chat.id)
                         }
                         if (reloaded != null) baseMessages = reloaded
+                        if (path != null) markFileDownloaded(path, msgId)
                     }
                     2 -> {
-                        // 已进 QQ 原生预览页：气泡保持下载动画，后台低频查一次本地文件，
-                        // 下载完成后清除动画并刷新气泡状态。
-                        var detected = false
+                        // 已进 QQ 原生预览页：后台低频确认本地文件，下载完成后回填路径（不播下载动画）。
+                        var detectedPath: String? = null
                         var attempts = 0
-                        while (attempts < 20 && !detected) {
+                        while (attempts < 20 && detectedPath == null) {
                             delay(1200)
-                            val path = withContext(Dispatchers.IO) {
+                            detectedPath = withContext(Dispatchers.IO) {
                                 AppDataSources.messageSource
                                     ?.downloadedFilePath(chat.id, msgId, elementId)
+                                    ?.takeIf { File(it).isFile }
                             }
-                            detected = !path.isNullOrBlank()
                             attempts += 1
                         }
                         AppDataSources.messageSource?.recordDiag(
-                            "fileClick: msg=$msgId mode=2 detected=$detected attempts=$attempts",
+                            "fileClick: msg=$msgId mode=2 detected=${detectedPath != null} attempts=$attempts",
                         )
-                        if (downloadingFileMsgId == msgId) {
-                            downloadingFileMsgId = 0L
-                            fileDownloadProgress = -1
-                        }
+                        if (detectedPath != null) markFileDownloaded(detectedPath, msgId)
                         val reloaded = withContext(Dispatchers.IO) {
                             AppDataSources.messageSource?.loadMessages(chat.id)
                         }
                         if (reloaded != null) baseMessages = reloaded
+                        if (detectedPath != null) markFileDownloaded(detectedPath, msgId)
                     }
                     3 -> {
-                        // 已发起内核文件下载：气泡显示进度条，下载完成后先播完动画再打开。
+                        // 真正发起了内核文件下载：气泡才显示进度条，下载完成后先播完动画再打开。
                         fileDownloadRunning = true
                         var completedPath: String? = null
                         var fallbackPreview = false
@@ -1966,8 +2007,11 @@ private fun ChatDetailContent(
                             AppDataSources.messageSource?.recordDiag(
                                 "fileClick: msg=$msgId mode=3 completed=${completedPath != null} fallback=$fallbackPreview",
                             )
-                            // 先清下载状态并刷新消息（回填 mediaPath，气泡右侧图标变为已完成），
-                            // 让气泡完整播放「补满进度条 → 弹出对勾」完成动画（约 1.2s）。
+                            // 先回填 mediaPath（此时气泡已按「已下载」渲染，完成动画的对勾才会出现），
+                            // 再清下载状态播放「补满 → 对勾」动画；最后刷新消息列表并打开。
+                            if (completedPath != null) {
+                                markFileDownloaded(completedPath, msgId)
+                            }
                             if (downloadingFileMsgId == msgId) {
                                 downloadingFileMsgId = 0L
                                 fileDownloadProgress = -1
@@ -1976,6 +2020,7 @@ private fun ChatDetailContent(
                                 AppDataSources.messageSource?.loadMessages(chat.id)
                             }
                             if (reloaded != null) baseMessages = reloaded
+                            if (completedPath != null) markFileDownloaded(completedPath, msgId)
                             if (fallbackPreview) {
                                 val opened = withContext(Dispatchers.IO) {
                                     AppDataSources.messageSource
@@ -2033,10 +2078,6 @@ private fun ChatDetailContent(
                         AppDataSources.messageSource?.recordDiag(
                             "fileClick: msg=$msgId mode=0 open failed",
                         )
-                        if (downloadingFileMsgId == msgId) {
-                            downloadingFileMsgId = 0L
-                            fileDownloadProgress = -1
-                        }
                         android.widget.Toast.makeText(
                             context,
                             context.getString(R.string.chat_file_open_failed),
@@ -2047,6 +2088,49 @@ private fun ChatDetailContent(
             }
         }
     }
+
+    // 文件下载状态主动刷新：从 QQ 原生预览/文件管理器/其他入口下载完成后，气泡自动变为「打开」图标。
+    // 只检查最近少量尚无本地路径的 FILE 消息，页面在前台时才跑，降低目录扫描开销。
+    val latestMessagesForFilePoll by rememberUpdatedState(messages)
+    val filePollLifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(chat.id, liveMessages) {
+        if (!liveMessages) return@LaunchedEffect
+        while (true) {
+            delay(2500)
+            if (!filePollLifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                continue
+            }
+            val pending = latestMessagesForFilePoll
+                .filter {
+                    it.type == ChatMessageType.FILE &&
+                        it.chatRecordMsgId != 0L &&
+                        (it.mediaPath.isNullOrBlank() || !File(it.mediaPath).isFile)
+                }
+                .takeLast(2)
+            if (pending.isNotEmpty()) {
+                val found = ArrayList<Pair<Long, String>>()
+                for (item in pending) {
+                    val path = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource
+                            ?.downloadedFilePath(chat.id, item.chatRecordMsgId, item.elementId)
+                            ?.takeIf { File(it).isFile }
+                    }
+                    if (path != null) {
+                        markFileDownloaded(path, item.chatRecordMsgId)
+                        found += item.chatRecordMsgId to path
+                    }
+                }
+                if (found.isNotEmpty()) {
+                    val reloaded = withContext(Dispatchers.IO) {
+                        AppDataSources.messageSource?.loadMessages(chat.id)
+                    }
+                    if (reloaded != null) baseMessages = reloaded
+                    found.forEach { (id, path) -> markFileDownloaded(path, id) }
+                }
+            }
+        }
+    }
+
     // 群聊 @ 成员面板数据 + 群主/管理员撤回他人消息权限（宿主里动态加载；独立 App 为空/false）。
     var atMembers by remember(chat.id) { mutableStateOf<List<ChatMember>>(emptyList()) }
     var atMembersLoading by remember(chat.id) { mutableStateOf(false) }
@@ -3114,7 +3198,10 @@ internal fun mergeHistoryMessages(
     val all = realMessages.map { adoptedReal[it.id] ?: it } + activeLocal
     val seen = HashSet<String>(older.size + all.size)
     val merged = ArrayList<ChatMessage>(older.size + all.size)
-    older.forEach { if (seen.add(it.id)) merged.add(it) }
+    // 同一 id 以最新一页（all）为准：加载过更早历史后，older 里的旧副本（如 mediaPath 为空）
+    // 不能盖住刷新后的新副本，否则文件下载完成后气泡图标永远不更新。
+    val latestIds = all.mapTo(HashSet(all.size)) { it.id }
+    older.forEach { if (it.id !in latestIds && seen.add(it.id)) merged.add(it) }
     all.forEach { if (seen.add(it.id)) merged.add(it) }
     // w11：先按时间/seq 稳定排序再算分隔条，避免 older 页与 latest 页交叉时倒序。
     val sorted = merged.sortedWith(

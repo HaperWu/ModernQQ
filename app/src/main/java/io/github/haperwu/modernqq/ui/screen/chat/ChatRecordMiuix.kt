@@ -54,6 +54,7 @@ internal fun ChatRecordMiuix(
     state: ChatRecordUiState,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    onAvatarClick: (ChatMessage) -> Unit = {},
 ) {
     val enableBlur = LocalEnableBlur.current
     val scrollBehavior = MiuixScrollBehavior()
@@ -166,7 +167,7 @@ internal fun ChatRecordMiuix(
                             ),
                         ) {
                             items(grouped, key = { it.message.id }) { item ->
-                                ChatMessageItemMiuix(item = item)
+                                ChatMessageItemMiuix(item = item, onAvatarClick = onAvatarClick)
                             }
                         }
                     }
