@@ -205,6 +205,14 @@ internal fun linkifyContent(
 internal fun openLinkHandler(context: android.content.Context): androidx.compose.ui.platform.UriHandler =
     object : androidx.compose.ui.platform.UriHandler {
         override fun openUri(uri: String) {
-            io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, uri)
+            val scheme = runCatching { android.net.Uri.parse(uri).scheme?.lowercase() }
+                .getOrNull().orEmpty()
+            if (scheme == "http" || scheme == "https") {
+                io.github.haperwu.modernqq.ui.util.ExternalLink.open(context, uri)
+            } else {
+                // mqqapi:// 等 QQ 内部链接（闪传等）：走卡片跳转链路，
+                // 之前直接交给 ExternalLink 会因非 http 静默失败，表现为「点了没反应」。
+                openArkCard(context, uri)
+            }
         }
     }

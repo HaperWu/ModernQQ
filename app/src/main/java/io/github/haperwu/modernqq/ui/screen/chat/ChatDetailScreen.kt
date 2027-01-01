@@ -3169,12 +3169,30 @@ internal fun openArkCardFallback(
     forceExternal: Boolean = false,
     candidateUrls: List<String> = emptyList(),
 ) {
-    // 有些卡片（收集表/文档/小程序）jumpUrl 为空，真实链接只在 meta 的候选链接里：
-    // 主链接失败时按顺序再试候选链接，避免整张卡片点了没反应。
-    val urls = (listOf(url) + candidateUrls)
+    // 有些卡片（收集表/文档/小程序/订阅号）jumpUrl 是 mqqapi:// 等 QQ 私有 scheme：
+    // 交给宿主 JumpAction 只会跳到原生 QQ 页面（模块覆盖层之外，看起来像空白/原来的界面）。
+    // 因此先把 mqqapi 里携带的 http(s) 参数、以及 meta 里的候选 http 链接展开出来，
+    // 优先用浏览器容器打开 http(s) 链接；只有确实没有可用的 http 链接时才走宿主跳转。
+    val expanded = ArrayList<String>()
+    fun addExpanded(raw: String) {
+        val t = raw.trim()
+        if (t.isEmpty()) return
+        expanded += t
+        runCatching { Uri.parse(t) }.getOrNull()?.let { uri ->
+            for (key in listOf("url", "jumpUrl", "targetUrl", "openUrl", "h5Url", "link")) {
+                val v = uri.getQueryParameter(key)?.let { runCatching { Uri.decode(it) }.getOrNull() }
+                if (!v.isNullOrBlank() && (v.startsWith("http://", true) || v.startsWith("https://", true))) {
+                    expanded += v
+                }
+            }
+        }
+    }
+    listOf(url) + candidateUrls.forEach { addExpanded(it) }
+    val urls = expanded
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .distinct()
+        .sortedBy { if (it.startsWith("http://", true) || it.startsWith("https://", true)) 0 else 1 }
     if (urls.isEmpty()) {
         Log.w(MediaLogTag, "openArkCard: no url")
         DiagLog.record(null, "arkCard: no url to open")

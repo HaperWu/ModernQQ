@@ -106,8 +106,6 @@ fun OthersChatsScreen() {
         }
     }
 
-    // 服务号分组固定展示「服务号」聚合入口（对应宿主 chatType=60 目录），QQ提醒等其他通知收在聚合页里，
-    // 不再作为单独的空白会话混在列表里；其余真实服务号会话列在入口下面。
     val folderEntry = remember(liveChats) {
         liveChats.orEmpty().firstOrNull { it.isServiceFolder } ?: ChatItem(
             id = QqBridge.SERVICE_FOLDER_CHAT_ID,
@@ -118,10 +116,11 @@ fun OthersChatsScreen() {
             isServiceFolder = true,
         )
     }
-    val serviceChats = remember(liveChats, folderEntry) {
-        listOf(folderEntry) + liveChats.orEmpty()
-            .filter { it.isServiceAccount && !it.isGroup && !it.isServiceFolder && !it.isNotification }
-            .sortedByDescending { it.timeLabel }
+    // 服务号分组只展示「服务号」聚合入口（对应宿主 chatType=60 目录）：
+    // 服务号/订阅号/QQ提醒/游戏消息/关联QQ账号等通知全部收在聚合页里面，
+    // 不再在「服务号」入口外面单独列出，避免同一个会话出现两份。
+    val serviceChats = remember(folderEntry) {
+        listOf(folderEntry)
     }
     val robotChats = remember(liveChats) {
         liveChats.orEmpty()

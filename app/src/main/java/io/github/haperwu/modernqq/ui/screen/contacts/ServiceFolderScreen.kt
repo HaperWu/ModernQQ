@@ -191,12 +191,10 @@ fun ServiceFolderScreen() {
                 avatarSeed = chat.avatarSeed,
                 avatarPath = chat.avatarPath,
                 isReminder = false,
-                // 服务号消息多为 Ark/卡片消息，卡片需宿主原生渲染才有点击效果；
-                // 原生聊天页失败时再回退模块自绘聊天页。
-                onClick = {
-                    val opened = QqBridge.openNativeChatById(chat.id, chat.name)
-                    if (!opened) navigator.push(Route.ChatDetail(chat.id))
-                },
+                // 统一在模块内聊天页打开：之前优先跳宿主原生聊天页（startChatAndRecordTask），
+                // 对订阅号(100)/服务号等类型原生页会变成空白黑屏，而且模块覆盖层不在原生页上，
+                // 相当于「点开又回到了 QQ 原来的界面」。模块自绘聊天页已支持卡片点击。
+                onClick = { navigator.push(Route.ChatDetail(chat.id)) },
             )
         }
     }

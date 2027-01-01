@@ -12957,27 +12957,35 @@ internal object QqBridge {
         values.firstOrNull { it.isNotBlank() }?.trim() ?: ""
 
     /** 来源名推断：prompt 后缀 → meta source/nickname/host.nick/desc → linkInfo.title → app 映射。 */
-    /** 整条 Markdown 只有一个 QQ 内部 scheme 链接（如 `[闪传](mqqapi://...)`）。 */
-    private val qqSingleLinkMarkdownRegex =
-        Regex("""^\s*\[([^\]\n]{1,60})\]\((mqqapi://[^)\s]+)\)\s*$""")
-
     /**
      * QQ 的非机器人消息（如「闪传」）也会用 Markdown 元素承载：
-     * 整条内容只有一个 QQ 内部 scheme 链接。按 Markdown 渲染会只剩一行蓝色链接文字，
-     * 看不出是什么、点击也未必能走通；改映射成可点击卡片，点击走 openArkCard/openArkUrl
-     * （宿主 JumpAction/JumpActivity），与原生卡片行为一致。
+     * 整条内容只有一个链接。按 Markdown 渲染会只剩一行蓝色链接文字，
+     * 看不出是什么、点击也未必能走通；改映射成可点击卡片，点击走 openArkCard/openArkUrl。
      * 机器人的行内命令（mqqapi://aio/inlinecmd）与 @ 提及（mqqapi://markdown/mention）不在此列。
      */
     private fun qqSingleLinkMarkdownCard(markdown: String): ElementInfo? {
         val trimmed = markdown.trim()
         if (trimmed.isEmpty()) return null
-        val m = qqSingleLinkMarkdownRegex.matchEntire(trimmed) ?: return null
-        val label = m.groupValues[1].trim()
-        val url = arkNormalizeUrl(m.groupValues[2].replace("\\/", "/"))
-        if (label.isEmpty() || url.isEmpty()) return null
+        // 不用严格正则：闪传等消息的链接里可能带括号/查询串，正则容易漏匹配。
+        // 只要整条 markdown 是「[label](url)」且 url 无空白，就按单链接处理。
+        val sep = trimmed.indexOf("](")
+        if (!trimmed.startsWith("[") || !trimmed.endsWith(")") || sep <= 1) return null
+        val label = trimmed.substring(1, sep).trim()
+        val rawUrl = trimmed.substring(sep + 2, trimmed.length - 1).trim()
+        if (label.isEmpty() || label.length > 80 || label.contains('\n') || label.contains('[')) return null
+        if (rawUrl.isEmpty() || rawUrl.contains('\n') || rawUrl.contains("](")) return null
+        val url = arkNormalizeUrl(rawUrl.replace("\\/", "/"))
+        if (url.isEmpty()) return null
         if (url.startsWith("mqqapi://aio/", ignoreCase = true) ||
             url.startsWith("mqqapi://markdown/", ignoreCase = true)
         ) return null
+        // 普通 markdown 单链接（机器人回复里也常见）保留原来的链接渲染；只把
+        // QQ 内部 scheme 或「闪传」这类特殊链接转成卡片，避免影响机器人消息样式。
+        val isSpecialLink = url.startsWith("mqqapi://", ignoreCase = true) ||
+            url.startsWith("mqq://", ignoreCase = true) ||
+            url.startsWith("qqflash://", ignoreCase = true) ||
+            label.contains("闪传")
+        if (!isSpecialLink) return null
         return ElementInfo(
             type = ChatMessageType.ARK,
             content = label,
@@ -29030,19 +29038,22 @@ internal object QqBridge {
         chatType == 132 || peerUin == 9973L || peerUid == "9973"
 
     /**
-     * 服务号 / 公众号会话识别。
+     * 服务号 / 公众号 / 订阅号会话识别。
      * QQ 旧版 UinType 里 SERVICE_ACCOUNT=1008、PUBLIC_ACCOUNT=1030；NT 的 RecentContactInfo
      * 继续沿用这套 chatType；30/103/118/201 是 QQ 9.3.90 `chats.biz.publicaccount.a.a(I)Z`
      * 判定的服务号类型（201 此前漏判，导致该类型会话没被归进服务号）。
+     * 100=订阅号 / 订阅号消息、116=游戏消息（folder:game_message）、131=我的关联QQ账号：
+     * 这些同样是宿主注入的通知/功能会话，统一收进「服务号」聚合页，不在首页单独占行。
      */
     fun isServiceAccountChat(chatType: Int, peerUid: String, peerUin: Long): Boolean {
         if (chatType == 1008 || chatType == 1030 || chatType == 30 || chatType == 103 ||
-            chatType == 118 || chatType == 201 || chatType == 60
+            chatType == 118 || chatType == 201 || chatType == 60 ||
+            chatType == 100 || chatType == 116 || chatType == 131
         ) {
             return true
         }
         if (chatType == 1 || chatType == 2 || chatType == 7 || chatType == 8 || chatType == 16 ||
-            chatType == 131 || chatType == 132
+            chatType == 132
         ) {
             return false
         }
