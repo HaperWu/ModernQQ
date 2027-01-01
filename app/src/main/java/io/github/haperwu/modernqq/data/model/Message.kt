@@ -382,6 +382,7 @@ data class UserProfile(
     val groupCode: String = "",
     val myRole: GroupMemberRole? = null,
     val targetMember: ChatMember? = null,
+    val remark: String = "",
 )
 
 /** 全局搜索：一条跨会话命中的消息。 */

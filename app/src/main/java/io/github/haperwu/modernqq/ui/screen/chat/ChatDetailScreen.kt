@@ -33,6 +33,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.LaunchedEffect
@@ -206,6 +207,9 @@ private fun ChatDetailContent(
     }
 
     val meName = stringResource(R.string.chat_sender_me)
+    // w3：乐观气泡首帧即用本机真实头像。
+    val selfCustomAvatar by io.github.haperwu.modernqq.data.repository.SelfAvatar.flow
+        .collectAsState(initial = io.github.haperwu.modernqq.data.repository.SelfAvatar.resolve(context, null))
     val liveMessages = AppDataSources.hasLiveMessages
     val scope = rememberCoroutineScope()
     // 进入聊天页/切换会话：先清掉上一个页面或会话残留的输入焦点与输入连接，
@@ -283,6 +287,48 @@ private fun ChatDetailContent(
     var loadingNewerPage by remember(chat.id) { mutableStateOf(false) }
     val messages = remember(baseMessages, localMessages, olderMessages) {
         mergeHistoryMessages(olderMessages, baseMessages + localMessages)
+    }
+
+    var resolvedFilePaths by remember(chat.id) { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    LaunchedEffect(chat.id, messages) {
+        val pendingFiles = messages.filter {
+            it.type == ChatMessageType.FILE && it.elementId != 0L &&
+                !resolvedFilePaths.containsKey(it.chatRecordMsgId) &&
+                (it.mediaPath.isNullOrBlank() || !java.io.File(it.mediaPath).isFile)
+        }
+        if (pendingFiles.isEmpty()) return@LaunchedEffect
+        val source = AppDataSources.messageSource ?: return@LaunchedEffect
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val outMap = HashMap<Long, String>()
+            pendingFiles.forEach { m ->
+                runCatching {
+                    source.downloadedFilePath(chat.id, m.chatRecordMsgId, m.elementId)
+                }.getOrNull()?.takeIf { java.io.File(it).isFile }?.let { outMap[m.chatRecordMsgId] = it }
+            }
+            outMap
+        }
+        if (found.isNotEmpty()) resolvedFilePaths = resolvedFilePaths + found
+    }
+    val resolvedMessages = androidx.compose.runtime.remember(messages, resolvedFilePaths) {
+        messages.map { m ->
+            val path = resolvedFilePaths[m.chatRecordMsgId]
+            if (m.type == ChatMessageType.FILE && !path.isNullOrBlank() && path != m.mediaPath) {
+                m.copy(mediaPath = path)
+            } else {
+                m
+            }
+        }
+    }
+    val selfBubbleAvatarPath: String? = remember(
+        selfCustomAvatar,
+        ChatRepository.profile.avatarPath,
+        baseMessages.lastOrNull { it.isMe && !it.senderAvatarPath.isNullOrBlank() }?.senderAvatarPath,
+    ) {
+        val recent = baseMessages.lastOrNull { it.isMe && !it.senderAvatarPath.isNullOrBlank() }?.senderAvatarPath
+        io.github.haperwu.modernqq.data.repository.SelfAvatar.resolve(
+            context,
+            selfCustomAvatar ?: recent ?: ChatRepository.profile.avatarPath,
+        )
     }
 
     fun refreshNewerGap(older: List<ChatMessage>) {
@@ -377,26 +423,42 @@ private fun ChatDetailContent(
     suspend fun loadOlderPage(quiet: Boolean): Boolean {
         if (!liveMessages || isLoadingOlder || !hasMoreOlder) return false
         isLoadingOlder = true
-        val older = withContext(Dispatchers.IO) {
-            AppDataSources.messageSource?.loadOlderMessages(chat.id)
-        }
-        val grew = older != null && older.isNotEmpty() && older.size > olderMessages.size
-        when {
-            older == null -> hasMoreOlder = false
-            older.isEmpty() || older.size == olderMessages.size -> {
-                hasMoreOlder = false
-                if (!quiet && olderMessages.isNotEmpty()) {
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.chat_load_older_empty),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
+        try {
+            val older = withContext(Dispatchers.IO) {
+                AppDataSources.messageSource?.loadOlderMessages(chat.id)
+            }
+            // 契约：null = 失败/超时（保留 hasMoreOlder 允许重试）；空列表 = 真正没有更早消息。
+            when {
+                older == null -> {
+                    if (!quiet) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.group_files_load_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    return false
+                }
+                older.isEmpty() || older.size <= olderMessages.size -> {
+                    hasMoreOlder = false
+                    if (!quiet && olderMessages.isNotEmpty()) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_load_older_empty),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    return false
+                }
+                else -> {
+                    olderMessages = older
+                    refreshNewerGap(older)
+                    return true
                 }
             }
-            else -> olderMessages = older
+        } finally {
+            isLoadingOlder = false
         }
-        isLoadingOlder = false
-        return grew
     }
 
     val onLoadOlder: () -> Unit = {
@@ -903,6 +965,7 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = ChatRepository.profile.avatarSeed,
+                senderAvatarPath = selfBubbleAvatarPath,
                 isMe = true,
                 type = if (isImage) ChatMessageType.IMAGE else ChatMessageType.FILE,
                 content = if (isImage) "[图片]" else file.name,
@@ -1034,6 +1097,7 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = ChatRepository.profile.avatarSeed,
+                senderAvatarPath = selfBubbleAvatarPath,
                 isMe = true,
                 type = ChatMessageType.VIDEO,
                 content = "[" + context.getString(R.string.chat_video_title) + "]",
@@ -1159,6 +1223,7 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = ChatRepository.profile.avatarSeed,
+                senderAvatarPath = selfBubbleAvatarPath,
                 isMe = true,
                 type = ChatMessageType.IMAGE,
                 content = "[表情]",
@@ -1980,7 +2045,6 @@ private fun ChatDetailContent(
             val previousSelf = baseMessages.asReversed().firstOrNull {
                 it.isMe && !it.senderAvatarPath.isNullOrBlank()
             }
-            val selfAvatarPath = previousSelf?.senderAvatarPath ?: selfProfile.avatarPath
             val imageOnlySingle = text.isEmpty() && pendingImages.size == 1
             val parts = buildList {
                 if (text.isNotEmpty()) {
@@ -2008,6 +2072,7 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = previousSelf?.senderSeed ?: selfProfile.avatarSeed,
+                senderAvatarPath = selfBubbleAvatarPath,
                 isMe = true,
                 type = ChatMessageType.IMAGE,
                 content = text.ifBlank { "[图片]" },
@@ -2073,6 +2138,7 @@ private fun ChatDetailContent(
                 chatId = chat.id,
                 senderName = meName,
                 senderSeed = ChatRepository.profile.avatarSeed,
+                senderAvatarPath = selfBubbleAvatarPath,
                 isMe = true,
                 type = ChatMessageType.TEXT,
                 content = text,
@@ -2244,7 +2310,7 @@ private fun ChatDetailContent(
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(
             chat = chat,
-            messages = messages,
+            messages = resolvedMessages,
             composer = composer,
             onBack = onBack,
             onOpenInfo = onOpenInfo,
@@ -2312,7 +2378,7 @@ private fun ChatDetailContent(
 
         UiMode.Material -> ChatDetailMaterial(
             chat = chat,
-            messages = messages,
+            messages = resolvedMessages,
             composer = composer,
             onBack = onBack,
             onOpenInfo = onOpenInfo,
@@ -2529,9 +2595,17 @@ internal fun mergeHistoryMessages(
     val merged = ArrayList<ChatMessage>(older.size + all.size)
     older.forEach { if (seen.add(it.id)) merged.add(it) }
     all.forEach { if (seen.add(it.id)) merged.add(it) }
+    // w11：先按时间/seq 稳定排序再算分隔条，避免 older 页与 latest 页交叉时倒序。
+    val sorted = merged.sortedWith(
+        compareBy<ChatMessage>(
+            { it.timestampMs.takeIf { t -> t > 0L } ?: Long.MAX_VALUE },
+            { if (it.seq > 0L) it.seq else Long.MAX_VALUE },
+            { it.chatRecordMsgId },
+        ),
+    )
 
     var previousTime = 0L
-    return merged.map { message ->
+    return sorted.map { message ->
         val time = message.timestampMs
         if (time <= 0L) {
             message

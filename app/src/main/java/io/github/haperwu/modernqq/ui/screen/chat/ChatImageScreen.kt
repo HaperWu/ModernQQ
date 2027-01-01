@@ -229,6 +229,7 @@ fun ChatImageScreen(
 
     // 加载该会话完整历史图片（聊天页当前只加载了最近几十条）；结果合并到相册并保持当前查看的图片不变。
     // 历史扫描只读消息记录，不触发内核媒体批量下载；退出页面会被 endImageViewerSession 立即取消。
+    var lastAnchorKey by remember { mutableStateOf("") }
     LaunchedEffect(chatId) {
         if (chatId.isBlank()) return@LaunchedEffect
         val source = AppDataSources.messageSource ?: return@LaunchedEffect
@@ -268,7 +269,7 @@ fun ChatImageScreen(
                 else -> Unit
             }
             message.parts.forEach { part ->
-                if (part.kind == ChatPartKind.IMAGE && !part.emojiImage) {
+                if (part.kind == ChatPartKind.IMAGE && !part.emojiImage && !part.isSystemFace && !part.isSuperEmoji && !part.imagePath.isNullOrBlank()) {
                     older.add(
                         ChatGalleryImage(
                             imagePath = part.imagePath.orEmpty(),
@@ -284,10 +285,7 @@ fun ChatImageScreen(
         }
         if (older.isEmpty()) return@LaunchedEffect
         val current = galleryItems.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
-        fun keyOf(item: ChatGalleryImage): String = when {
-            item.msgId != 0L -> (if (item.isVideo) "v:" else "i:") + "${item.msgId}:${item.elementId}"
-            else -> "path:${item.imagePath}"
-        }
+        val keyOf: (ChatGalleryImage) -> String = ::galleryItemKey
         val merged = ArrayList<ChatGalleryImage>()
         val seen = HashSet<String>()
         // 按时间升序：loadAllChatImages 返回全量（含当前页）升序列表，旧快照里可能还有刚发送/本地消息，补在末尾后统一排序。
@@ -298,13 +296,17 @@ fun ChatImageScreen(
         val targetIndex = merged.indexOfFirst {
             it.matches(current.imagePath, current.msgId, current.elementId)
         }.coerceAtLeast(0)
+        lastAnchorKey = galleryItemKey(current)
         galleryItems = merged
         ChatImageGallery.update(chatId, merged)
-        // 列表前置了更早的图片，页码会变化：等 Pager 感知到新的 pageCount 后滚回当前图片。
-        snapshotFlow { pagerState.pageCount }.first { it == merged.size }
-        pagerState.scrollToPage(targetIndex)
+        snapshotFlow { pagerState.pageCount }.first { it >= merged.size }
+        val liveTarget = merged.indexOfFirst { galleryItemKey(it) == lastAnchorKey }.takeIf { it >= 0 } ?: targetIndex
+        pagerState.scrollToPage(liveTarget)
     }
 
+    LaunchedEffect(pagerState.currentPage) {
+        lastAnchorKey = galleryItems.getOrNull(pagerState.currentPage)?.let { galleryItemKey(it) } ?: lastAnchorKey
+    }
     LaunchedEffect(pagerState.currentPage) {
         chromeVisible = true
         currentScale = 1f
@@ -330,6 +332,7 @@ fun ChatImageScreen(
     ) {
         HorizontalPager(
             state = pagerState,
+            key = { page -> galleryItems.getOrNull(page)?.let { galleryItemKey(it) } ?: page },
             modifier = Modifier.fillMaxSize(),
             userScrollEnabled = !showGallery && currentScale <= 1.02f,
             beyondViewportPageCount = 1,
@@ -1245,4 +1248,10 @@ private fun saveImageToGallery(
             true
         }
     }.getOrDefault(false)
+}
+
+
+private fun galleryItemKey(item: ChatGalleryImage): String = when {
+    item.msgId != 0L -> (if (item.isVideo) "v:" else "i:") + "${item.msgId}:${item.elementId}"
+    else -> "path:${item.imagePath}"
 }

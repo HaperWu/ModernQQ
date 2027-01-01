@@ -1116,11 +1116,27 @@ internal object QqBridge {
     }
 
     /** 阻塞加载 QQ 收藏表情（必须在后台线程调用）；失败返回 null。 */
+    @Volatile
+    private var lastFavEmojiSyncMs: Long = 0L
+
+    /** 首次加载或缓存为空时先触发一次轻量同步（限频 30s，不等待串行下载）。 */
+    private fun maybeKickFavEmojiSync() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastFavEmojiSyncMs < 30_000L) return
+        lastFavEmojiSyncMs = now
+        Thread {
+            runCatching { refreshFavoriteEmojis() }
+                .onFailure { Log.w(TAG, "emoji: background sync failed: ${it.message}") }
+        }.start()
+    }
+
     fun loadFavoriteEmojis(): List<CustomEmoji>? {
         val svc = favroamingService() ?: return null
         val dataList = runCatching {
             svc.javaClass.getMethod("getEmoticonDataList").invoke(svc) as? List<*>
-        }.getOrNull() ?: return null
+        }.getOrNull()
+        if (dataList.isNullOrEmpty()) maybeKickFavEmojiSync()
+        if (dataList == null) return null
         // QQ 的 getEmoticonDataList() 按添加时间正序返回（最早添加的在前）；
         // 收藏页按用户直觉改成「最后添加的排最前」。
         val started = perfUptime()
@@ -1207,7 +1223,7 @@ internal object QqBridge {
                 "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
                     "Version/4.0 Chrome/126.0 Mobile Safari/537.36",
             )
-            val tmp = java.io.File(dir, "$id.${favEmojiExt(url)}.tmp")
+            val tmp = java.io.File(dir, "$id.${favEmojiExt(url)}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
             connection.inputStream.use { input ->
                 tmp.outputStream().use { output -> input.copyTo(output) }
             }
@@ -3298,10 +3314,9 @@ internal object QqBridge {
                 if (elementId != 0L) downloadedImageOrigByElement[elementId] = path
             }
             else -> {
-                if (!downloadedImageThumbs.containsKey(msgId)) {
-                    downloadedImageOrig.putIfAbsent(msgId, path)
-                }
-                if (elementId != 0L) downloadedImageOrigByElement.putIfAbsent(elementId, path)
+                // 非明确原图类型（downType=1）一律按缩略图/大图中转缓存处理，避免缩略图污染原图 map。
+                downloadedImageThumbs.putIfAbsent(msgId, path)
+                if (elementId != 0L) downloadedImageThumbsByElement.putIfAbsent(elementId, path)
             }
         }
         if (downType == 1 || downType == 2) {
@@ -3400,7 +3415,8 @@ internal object QqBridge {
     /** 某条消息某个图片元素已下载的原图：优先按 elementId，其次回退 msgId 维度。 */
     private fun downloadedOriginFor(msgId: Long, elementId: Long): String? {
         if (elementId != 0L) {
-            downloadedImageOrigByElement[elementId]?.takeIf { pathUsable(it) }?.let { return it }
+            // 多图消息绝不能回退到 msgId 维度的另一张原图。
+            return downloadedImageOrigByElement[elementId]?.takeIf { pathUsable(it) }
         }
         return downloadedImageOrig[msgId]?.takeIf { pathUsable(it) }
     }
@@ -3479,6 +3495,7 @@ internal object QqBridge {
             "${msgId}_${elementId}.${extForUrl(url)}",
         )
         if (target.isFile && target.length() > 0L) return target.absolutePath
+        if (target.exists()) runCatching { target.delete() }
         Log.i(
             TAG,
             "imageOriginal: http download msg=$msgId elem=$elementId url=${url.take(90)}",
@@ -3495,9 +3512,11 @@ internal object QqBridge {
             )
             if (requestId != 0L) activeImageViewerConnections[requestId] = chatId to connection
             var aborted = false
+            val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+            runCatching { tmp.delete() }
             try {
                 connection.inputStream.use { input ->
-                    target.outputStream().use { output ->
+                    tmp.outputStream().use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             if (cancelled()) {
@@ -3515,13 +3534,26 @@ internal object QqBridge {
             }
             connection.disconnect()
             if (aborted || cancelled()) {
-                runCatching { target.delete() }
+                runCatching { tmp.delete() }
                 Log.i(TAG, "imageOriginal: http cancelled msg=$msgId elem=$elementId")
                 null
+            } else if (!tmp.isFile || tmp.length() <= 0L) {
+                runCatching { tmp.delete() }
+                null
             } else {
-                target.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+                if (target.exists()) runCatching { target.delete() }
+                val moved = tmp.renameTo(target) || runCatching {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                    true
+                }.getOrDefault(false)
+                if (moved) target.takeIf { it.isFile && it.length() > 0L }?.absolutePath else {
+                    runCatching { target.delete() }
+                    null
+                }
             }
         }.onFailure { t ->
+            runCatching { target.parentFile?.listFiles { f -> f.name == target.name + ".tmp" }?.forEach { it.delete() } }
             if (cancelled()) {
                 runCatching { target.delete() }
                 Log.i(TAG, "imageOriginal: http cancelled msg=$msgId elem=$elementId")
@@ -3662,10 +3694,6 @@ internal object QqBridge {
             return it
         }
         originImageCacheFile(msgId, elementId)?.let {
-            logImageOriginal(chatId, msgId, elementId, it, 0)
-            return it
-        }
-        pendingRichMediaPaths["$msgId:$elementId"]?.takeIf { pathUsable(it) }?.let {
             logImageOriginal(chatId, msgId, elementId, it, 0)
             return it
         }
@@ -4074,16 +4102,26 @@ internal object QqBridge {
                 cl,
             ).getConstructor().newInstance()
         }.getOrNull() ?: return emptyList()
-        val fetchMethod = wrapper.javaClass.methods.firstOrNull {
-            it.name == "o" && it.parameterCount == 5
-        }
-        if (fetchMethod == null) {
-            Log.w(TAG, "groupAssistant: fetchRecentContactInfo/o not found (listType=$listType)")
-            return emptyList()
-        }
         val callbackClass = runCatching {
             Class.forName("com.tencent.qqnt.kernel.nativeinterface.IOperateCallback", false, cl)
         }.getOrNull() ?: return emptyList()
+        // 混淆名随版本变化（TIM 叫 o，QQ 9.3+ wrapper 上可能是其它名字），只按参数签名匹配：
+        // (AnchorPointContactInfo, boolean, int, int, IOperateCallback)
+        val fetchMethod = wrapper.javaClass.methods.firstOrNull { m ->
+            m.parameterCount == 5 &&
+                m.parameterTypes[0].simpleName == "AnchorPointContactInfo" &&
+                (m.parameterTypes[1] == Boolean::class.javaPrimitiveType ||
+                    m.parameterTypes[1] == Boolean::class.javaObjectType) &&
+                (m.parameterTypes[2] == Int::class.javaPrimitiveType ||
+                    m.parameterTypes[2] == Int::class.javaObjectType) &&
+                (m.parameterTypes[3] == Int::class.javaPrimitiveType ||
+                    m.parameterTypes[3] == Int::class.javaObjectType) &&
+                m.parameterTypes[4].isAssignableFrom(callbackClass)
+        }
+        if (fetchMethod == null) {
+            Log.w(TAG, "groupAssistant: fetchRecentContactInfo(5 args) not found (listType=$listType)")
+            return emptyList()
+        }
         var callbackCode = -1
         val latch = CountDownLatch(1)
         val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
@@ -4193,6 +4231,33 @@ internal object QqBridge {
      * isRecentEntry：主最近会话存在 chatType=7/uin=9994 伪会话，或存在群助手群。
      * 失败返回 null。
      */
+    private fun loadKnownAssistantGroups(): MutableMap<Long, String> {
+        val out = LinkedHashMap<Long, String>()
+        runCatching {
+            val raw = assistantPinPrefs?.getString("modernqq_assistant_known_groups", "").orEmpty()
+            raw.lineSequence().forEach { line ->
+                val parts = line.split('\t', limit = 2)
+                val code = parts.getOrNull(0)?.toLongOrNull()
+                if (code != null && code != 0L) {
+                    out[code] = parts.getOrNull(1).orEmpty()
+                }
+            }
+        }
+        return out
+    }
+
+    private fun saveKnownAssistantGroups(map: Map<Long, String>) {
+        runCatching {
+            val serialized = map.entries.joinToString("\n") { (code, name) ->
+                val safeName = name.replace('\t', ' ').replace('\n', ' ')
+                "$code\t$safeName"
+            }
+            assistantPinPrefs?.edit()
+                ?.putString("modernqq_assistant_known_groups", serialized)
+                ?.apply()
+        }
+    }
+
     fun loadGroupAssistant(): GroupAssistantData? {
         if (!isHost) return null
         if (!ensureServices()) return null
@@ -4239,35 +4304,67 @@ internal object QqBridge {
                 }
                 groups = mapped.filter { it.isGroup }
             }
+            val knownArchive = loadKnownAssistantGroups()
+            if (groups.isNotEmpty()) {
+                groups.forEach { item ->
+                    val code = chatMeta[item.id]?.groupCode
+                        ?: item.id.split('_').getOrNull(2)?.toLongOrNull() ?: 0L
+                    if (code != 0L) knownArchive[code] = item.name
+                }
+                saveKnownAssistantGroups(knownArchive)
+            }
             if (groups.isEmpty()) {
-                source = "recent+mask"
+                source = "mask+archive"
                 val all = runCatching { loadRecentChats() }.getOrNull().orEmpty()
-                val candidates = all.filter { it.isGroup }
-                val codes = candidates.mapNotNull { item ->
+                val recentGroupCodes = all.filter { it.isGroup }.mapNotNull { item ->
                     chatMeta[item.id]?.groupCode
                         ?: item.id.split('_').getOrNull(2)?.toLongOrNull()
                 }.filter { it != 0L }
-                runCatching { groupMuteMasksFor(codes) }
-                groups = candidates.filter { item ->
-                    val code = chatMeta[item.id]?.groupCode
-                        ?: item.id.split('_').getOrNull(2)?.toLongOrNull()
-                        ?: 0L
-                    code != 0L && cachedGroupMaskName(code) == "ASSISTANT"
-                }.onEach { item ->
-                    // 兜底列表来自 loadRecentChats（chatMeta 已登记），这里再确认一次，防缓存被清。
-                    val meta = chatMeta[item.id]
-                    if (meta != null) {
-                        registerGroupAssistantChatMeta(
-                            chatId = item.id,
-                            chatType = meta.chatType,
-                            peerUid = meta.peerUid,
-                            peerUin = meta.peerUin,
-                            name = meta.name.ifBlank { item.name },
-                        )
-                    } else {
-                        val code = item.id.split('_').getOrNull(2)?.toLongOrNull() ?: 0L
-                        registerGroupAssistantChatMeta(item.id, 2, code.toString(), code, item.name)
+                val cachedAssistantCodes = groupMuteCache.entries
+                    .filter { it.value.maskName == "ASSISTANT" }
+                    .map { it.key }
+                val candidateCodes = (recentGroupCodes + cachedAssistantCodes + knownArchive.keys)
+                    .distinct()
+                runCatching { groupMuteMasksFor(candidateCodes) }
+                val resolved = LinkedHashMap<Long, String>()
+                var archiveChanged = false
+                for (code in candidateCodes) {
+                    val mask = cachedGroupMaskName(code) ?: troopInfoGroupMaskName(code)
+                    when {
+                        mask == "ASSISTANT" -> {
+                            val item = buildFallbackChat("tim_2_$code")
+                            val name = item?.name?.takeIf { it.isNotBlank() && !it.startsWith("群聊(") }
+                                ?: knownArchive[code]
+                                ?: item?.name
+                                ?: "群聊($code)"
+                            resolved[code] = name
+                            if (knownArchive[code] != name) {
+                                knownArchive[code] = name
+                                archiveChanged = true
+                            }
+                        }
+                        mask != null -> {
+                            // 明确非 ASSISTANT（NOTIFY/RECEIVE/SHIELD）：说明用户已移出群助手，剔除档案。
+                            if (knownArchive.remove(code) != null) archiveChanged = true
+                        }
+                        else -> {
+                            // mask 未知（超时/未缓存）：档案里已有的群保留，避免原生查看后列表被清空。
+                            knownArchive[code]?.let { resolved[code] = it }
+                        }
                     }
+                }
+                if (archiveChanged) saveKnownAssistantGroups(knownArchive)
+                groups = resolved.entries.map { (code, name) ->
+                    registerGroupAssistantChatMeta("tim_2_$code", 2, code.toString(), code, name)
+                    (buildFallbackChat("tim_2_$code") ?: ChatItem(
+                        id = "tim_2_$code",
+                        name = name.ifBlank { "群聊($code)" },
+                        lastMessage = "",
+                        timeLabel = "",
+                        avatarSeed = (code xor code.shr(32)).toInt(),
+                        isGroup = true,
+                        isMuted = true,
+                    )).copy(isMuted = true)
                 }
             }
             // 群助手页里的群始终按免打扰展示（mask=ASSISTANT 本身 muted，这里兜底强制，防缓存缺失）。
@@ -5218,10 +5315,23 @@ internal object QqBridge {
                     item.message
                 }
             }
-            // 初始化「加载更早消息」的游标：本页最早一条的 seq（已存在则不动，避免轮询把游标冲掉）。
-            if (olderStates[chatId] == null) {
+            // 初始化「加载更早消息」的游标：本页最早一条的 seq。
+            run {
                 val minSeq = mapped.mapNotNull { it.message.seq.takeIf { seq -> seq > 0L } }.minOrNull() ?: 0L
-                olderStates[chatId] = OlderState(nextSeq = minSeq)
+                val prev = olderStates[chatId]
+                if (prev == null || (minSeq > 0L && prev.nextSeq <= 0L && prev.rawRecords.isEmpty())) {
+                    olderStates[chatId] = OlderState(nextSeq = minSeq)
+                } else if (prev != null && minSeq > 0L && prev.nextSeq >= minSeq && prev.rawRecords.isNotEmpty()) {
+                    val cachedMin = synchronized(prev.rawRecords) {
+                        prev.rawRecords.mapNotNull { r ->
+                            (invokeGetter(r, "getMsgSeq") as? Number)?.toLong()?.takeIf { seq -> seq > 0L }
+                        }.minOrNull() ?: 0L
+                    }
+                    if (cachedMin > minSeq) {
+                        prev.rawRecords.clear()
+                        prev.nextSeq = minSeq
+                    }
+                }
             }
             if (verboseDebugLogs) Log.i(TAG, "loadMessages($chatId): ${messages.size} msgs")
             resolveReplyPreviews(chatId, messages)
@@ -5418,7 +5528,7 @@ internal object QqBridge {
         val state = olderStates[chatId] ?: return null
         if (state.nextSeq <= 0L) {
             reloadOlderMediaOnly(chatId, state)
-            return cachedOlderMessages(chatId, state)
+            return emptyList()
         }
         return try {
             val callbackClass = Class.forName(
@@ -5441,29 +5551,27 @@ internal object QqBridge {
             val method = service.javaClass.methods.firstOrNull {
                 it.name == "getMsgsBySeqAndCount" && it.parameterCount == 5
             } ?: return null
-            method.invoke(service, contact, state.nextSeq, count, true, callback)
-            if (!awaitLatchWithCancel(latch, 2_500L, shouldCancel)) {
+            // 多取 1 条抵消 nextSeq 锚点本身（过滤条件仍是严格 seq < cursor）。
+            method.invoke(service, contact, state.nextSeq, count + 1, true, callback)
+            if (!awaitLatchWithCancel(latch, 6_000L, shouldCancel)) {
                 Log.i(TAG, "loadOlderMessages($chatId): cancelled")
                 return null
             }
             if (shouldCancel?.invoke() == true) return null
             if (errCode != 0) {
                 Log.w(TAG, "loadOlderMessages($chatId) err=$errCode")
-                if (records.isEmpty()) return cachedOlderMessages(chatId, state)
+                // 网络/内核错误一律返回 null（UI 保留 hasMoreOlder 供重试），不伪装成到底。
+                return null
             }
             val cursor = state.nextSeq
-            val older = records
-                .mapNotNull { record ->
-                    record ?: return@mapNotNull null
-                    val seq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
-                    if (seq <= 0L || seq >= cursor) null else mapMsgRecord(chatId, record)
-                }
-                .sortedWith(compareBy({ it.timeMillis }, { it.sortTime }))
-            if (shouldCancel?.invoke() == true) return null
-            if (older.isEmpty()) {
+            val candidateRecords = records.filterNotNull().filter { record ->
+                val seq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
+                seq > 0L && seq < cursor
+            }
+            if (candidateRecords.isEmpty()) {
                 state.nextSeq = 0L
-                Log.i(TAG, "loadOlderMessages($chatId): no more")
-                return cachedOlderMessages(chatId, state)
+                Log.i(TAG, "loadOlderMessages($chatId): no more (candidates=0)")
+                return emptyList()
             }
             // 追加原始 record（按 msgId 去重），后续 reload 时重新 map 才能拿到下载后的图片路径。
             val cursorIds = synchronized(state.rawRecords) {
@@ -5471,16 +5579,24 @@ internal object QqBridge {
                     (invokeGetter(r, "getMsgId") as? Number)?.toLong()?.takeIf { it != 0L }
                 }.toHashSet()
             }
-            val newRecords = records.filterNotNull().filter { record ->
+            val newRecords = candidateRecords.filter { record ->
                 val id = (invokeGetter(record, "getMsgId") as? Number)?.toLong() ?: 0L
-                id != 0L && id !in cursorIds
+                id == 0L || id !in cursorIds
             }
+            val newNextSeq = candidateRecords.mapNotNull {
+                (invokeGetter(it, "getMsgSeq") as? Number)?.toLong()?.takeIf { seq -> seq > 0L && seq < cursor }
+            }.minOrNull() ?: 0L
             synchronized(state.rawRecords) { state.rawRecords.addAll(0, newRecords) }
-            if (triggerDownloads) triggerMissingImageDownloads(chatId, records)
-            state.nextSeq = older.map { it.message.seq }.filter { it > 0L }.minOrNull() ?: 0L
+            if (triggerDownloads) triggerMissingImageDownloads(chatId, candidateRecords)
+            // 游标不前进时立即置 0 终止后续翻页，杜绝死循环与「越翻越旧/卡死」。
+            state.nextSeq = if (newNextSeq in 1L until cursor) newNextSeq else 0L
+            if (newRecords.isEmpty()) {
+                Log.i(TAG, "loadOlderMessages($chatId): only duplicates, nextSeq=${state.nextSeq}")
+                return if (state.nextSeq == 0L) emptyList() else cachedOlderMessages(chatId, state)
+            }
             Log.i(
                 TAG,
-                "loadOlderMessages($chatId): +${older.size}, cachedRecords=" +
+                "loadOlderMessages($chatId): +${newRecords.size}, cachedRecords=" +
                     synchronized(state.rawRecords) { state.rawRecords.size } +
                     ", nextSeq=${state.nextSeq}",
             )
@@ -5495,10 +5611,78 @@ internal object QqBridge {
      * 图片/视频查看器用：复用聊天页「加载更早消息」链路向上翻完整历史，收集全部图片与视频消息（升序）。
      * 返回的 ChatMessage 可能包含为多元素消息合成的 IMAGE 镜像消息；阻塞，需在 IO 线程调用。
      */
+    private class GalleryScanState(var nextSeq: Long)
+
+    /** 单表情气泡资源缺失时按 serverId 现场再查一次（面板数据未加载前首次进入聊天也能命中磁盘缓存）。 */
+    fun resolveSuperEmojiAsset(serverId: Int, lottie: String?, image: String?): Pair<String?, String?> {
+        if (!lottie.isNullOrBlank() || !image.isNullOrBlank() || serverId <= 0) return lottie to image
+        val resolved = superEmojiAssetPaths(serverId, "", "", "", "")
+        return (lottie ?: resolved.first) to (image ?: resolved.second)
+    }
+
+    /** 图片查看器画廊扫描游标：独立于聊天列表 olderStates，避免互相污染。 */
+    private val galleryScanStates = java.util.concurrent.ConcurrentHashMap<String, GalleryScanState>()
+
+    private fun fetchOlderGalleryRecords(
+        chatId: String,
+        beforeSeq: Long,
+        count: Int,
+        timeoutMs: Long,
+        shouldCancel: () -> Boolean,
+    ): List<Any>? {
+        val contact = contacts[chatId] ?: return null
+        val service = msgService ?: return null
+        val cl = hostClassLoader() ?: return null
+        return try {
+            val callbackClass = Class.forName(
+                "com.tencent.qqnt.kernel.nativeinterface.IMsgOperateCallback",
+                false,
+                cl,
+            )
+            val latch = CountDownLatch(1)
+            var records: List<Any?> = emptyList()
+            var errCode = -1
+            val callback = Proxy.newProxyInstance(cl, arrayOf(callbackClass)) { _, method, args ->
+                if (method.name == "onResult" && args != null && args.size >= 3) {
+                    errCode = (args[0] as? Number)?.toInt() ?: -1
+                    @Suppress("UNCHECKED_CAST")
+                    records = (args[2] as? List<Any?>) ?: emptyList()
+                    latch.countDown()
+                }
+                null
+            }
+            val method = service.javaClass.methods.firstOrNull {
+                it.name == "getMsgsBySeqAndCount" && it.parameterCount == 5
+            } ?: return null
+            method.invoke(service, contact, beforeSeq, count, true, callback)
+            if (!awaitLatchWithCancel(latch, timeoutMs, shouldCancel) || shouldCancel()) {
+                Log.i(TAG, "loadAllChatImages($chatId): page timeout/cancelled beforeSeq=$beforeSeq")
+                return null
+            }
+            if (errCode != 0) {
+                Log.w(TAG, "loadAllChatImages($chatId) err=$errCode beforeSeq=$beforeSeq")
+                return null
+            }
+            records.filterNotNull().filter { record ->
+                val seq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
+                seq > 0L && seq < beforeSeq
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "loadAllChatImages($chatId) fetch err: ${t.javaClass.simpleName} ${t.message}")
+            null
+        }
+    }
+
     fun loadAllChatImages(chatId: String): List<ChatMessage>? {
         if (!isHost) return null
         if (!ensureServices()) return null
         if (contacts[chatId] == null) return null
+        val startedAt = android.os.SystemClock.uptimeMillis()
+        val deadlineMs = 20_000L
+        val maxSteps = 240
+        val sessionCancelled = {
+            imageViewerSessionCancelled[chatId]?.get() == true
+        }
         val out = LinkedHashMap<String, ChatMessage>()
 
         fun addMedia(message: ChatMessage) {
@@ -5528,67 +5712,91 @@ internal object QqBridge {
                     addImage(message.elementId, message.imagePath, message.imageWidth, message.imageHeight, message.isEmojiImage)
                 }
                 ChatMessageType.VIDEO -> {
-                    if (message.msgId != 0L) out["${message.msgId}:${message.elementId}"] = message
+                    addImage(message.elementId, message.imagePath, message.imageWidth, message.imageHeight, message.isEmojiImage)
                 }
-                else -> Unit
-            }
-            message.parts.forEach { part ->
-                if (part.kind == ChatPartKind.IMAGE) {
-                    addImage(part.elementId, part.imagePath, part.imageWidth, part.imageHeight, part.emojiImage)
+                else -> message.parts.forEach { part ->
+                    if (part.kind == ChatPartKind.IMAGE && !part.emojiImage && !part.isSystemFace && !part.isSuperEmoji) {
+                        addImage(part.elementId, part.imagePath, part.imageWidth, part.imageHeight, false)
+                    }
                 }
             }
         }
 
-        fun collect(messages: List<ChatMessage>?) {
-            messages?.forEach { addMedia(it) }
+        val seenMsgIds = java.util.Collections.synchronizedSet(mutableSetOf<Long>())
+        val seqByMsgId = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+        val allRaw = java.util.Collections.synchronizedList(mutableListOf<Any>())
+
+        fun ingestRaw(rawList: List<Any>) {
+            val fresh = rawList.filter { r ->
+                val id = (invokeGetter(r, "getMsgId") as? Number)?.toLong() ?: 0L
+                val seq = (invokeGetter(r, "getMsgSeq") as? Number)?.toLong() ?: 0L
+                if (seq > 0L) seqByMsgId[id] = seq
+                id != 0L && seenMsgIds.add(id)
+            }
+            if (fresh.isEmpty()) return
+            allRaw.addAll(fresh)
+            runCatching { mapChatRecordMessages(chatId, fresh) }.getOrNull()?.forEach { mapped ->
+                addMedia(mapped)
+                mapped.parts.filter { it.kind == ChatPartKind.IMAGE && !it.emojiImage && !it.isSystemFace && !it.isSuperEmoji }.forEach { part ->
+                    val elementId = part.elementId
+                    if (elementId != 0L && !out.containsKey("${mapped.msgId}:$elementId")) {
+                        out["${mapped.msgId}:$elementId"] = mapped.copy(
+                            id = "${mapped.id}_img_$elementId",
+                            type = ChatMessageType.IMAGE,
+                            content = "[图片]",
+                            imagePath = part.imagePath,
+                            imageWidth = part.imageWidth,
+                            imageHeight = part.imageHeight,
+                            elementId = elementId,
+                            isEmojiImage = false,
+                            mediaPath = part.imagePath,
+                            parts = emptyList(),
+                        )
+                    }
+                }
+            }
         }
 
-        // 退出图片查看器会置位会话取消标记：每页前/等待回调期间检查，尽快停止历史扫描。
-        val sessionCancelled: () -> Boolean = { imageViewerSessionCancelled[chatId]?.get() == true }
-        if (sessionCancelled()) {
-            Log.i(TAG, "loadAllChatImages($chatId): cancelled before start")
-            return null
-        }
-        // 最近一页（最多 100 条）先收进来，补齐首屏 40 条之外的最近图片/视频。
-        // 注意：历史扫描只读消息记录，不调用 triggerMissingImageDownloads 批量下载缩略图/原图，
-        // 否则会把整个会话历史图片全部加入内核下载队列（退出页面后仍持续跑流量）；媒体改为查看时按页按需加载。
-        collect(runCatching {
-            loadMessages(chatId, 100, triggerDownloads = false, shouldCancel = sessionCancelled)
-        }.getOrNull())
-        if (sessionCancelled()) {
-            Log.i(TAG, "loadAllChatImages($chatId): cancelled after first page")
-            return null
-        }
-        val deadline = perfUptime() + 8_000L
-        var lastOlderSize = -1
+        // 1) 先用聊天已缓存的原始记录增量映射（不污染聊天分页状态）。
+        val existingRaw = olderStates[chatId]?.rawRecords?.let { sr -> synchronized(sr) { sr.toList() } }.orEmpty()
+        ingestRaw(existingRaw)
+        var cursor = existingRaw.mapNotNull {
+            (invokeGetter(it, "getMsgSeq") as? Number)?.toLong()?.takeIf { seq -> seq > 0L }
+        }.minOrNull()?.minus(1L) ?: Long.MAX_VALUE
+
         var steps = 0
-        while (steps < 80 && perfUptime() < deadline) {
-            if (sessionCancelled()) {
-                Log.i(TAG, "loadAllChatImages($chatId): cancelled steps=$steps")
-                return null
-            }
-            val older = runCatching {
-                loadOlderMessages(chatId, 100, triggerDownloads = false, shouldCancel = sessionCancelled)
-            }.getOrNull() ?: break
-            if (sessionCancelled()) {
-                Log.i(TAG, "loadAllChatImages($chatId): cancelled steps=$steps")
-                return null
-            }
-            collect(older)
-            if (older.size == lastOlderSize) break
-            lastOlderSize = older.size
-            val nextSeq = olderStates[chatId]?.nextSeq ?: 0L
-            if (nextSeq <= 0L) break
+        var exhausted = false
+        while (steps < maxSteps && cursor > 0L) {
+            if (sessionCancelled() || android.os.SystemClock.uptimeMillis() - startedAt >= deadlineMs) break
             steps++
+            val page = fetchOlderGalleryRecords(chatId, cursor, 100, 6_000L, sessionCancelled) ?: break
+            if (page.isEmpty()) {
+                cursor = 0L
+                exhausted = true
+                break
+            }
+            val minSeq = page.mapNotNull {
+                (invokeGetter(it, "getMsgSeq") as? Number)?.toLong()?.takeIf { seq -> seq > 0L }
+            }.minOrNull()
+            ingestRaw(page)
+            val next = minSeq?.minus(1L) ?: 0L
+            if (next >= cursor) {
+                Log.w(TAG, "loadAllChatImages($chatId): cursor stalled at $cursor, stop")
+                break
+            }
+            cursor = next
         }
-        val result = out.values.sortedWith(compareBy({ it.timestampMs }, { it.seq }))
+        exhausted = exhausted || cursor <= 0L
+        val sorted = out.values.sortedWith(
+            compareBy({ seqByMsgId[it.chatRecordMsgId] ?: Long.MAX_VALUE }, { it.chatRecordMsgId }),
+        )
+        val elapsed = android.os.SystemClock.uptimeMillis() - startedAt
         Log.i(
             TAG,
-            "loadAllChatImages($chatId): total=${result.size} images=${result.count { it.type == ChatMessageType.IMAGE }} " +
-                "videos=${result.count { it.type == ChatMessageType.VIDEO }} steps=$steps olderSize=$lastOlderSize " +
-                "downloads=off",
+            "loadAllChatImages($chatId): steps=$steps exhausted=$exhausted ms=$elapsed " +
+                "total=${sorted.size} images=${sorted.count { it.type == ChatMessageType.IMAGE }}",
         )
-        return result
+        return sorted
     }
 
 
@@ -8702,9 +8910,50 @@ internal object QqBridge {
     }
 
     /** 已下载文件本地路径（缓存 → 重取消息 FileElement.filePath）；未完成返回 null。 */
+    private val receivedFileCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 扫描 QQ 接收文件目录（filemanager 落盘路径），按文件名/大小匹配已下载文件。 */
+    private fun findReceivedFileOnDisk(fileName: String, fileSize: Long): String? {
+        if (fileName.isBlank()) return null
+        val roots = listOf(
+            java.io.File("/sdcard/Android/data/${HostPaths.PACKAGE}/Tencent/QQfile_recv"),
+            java.io.File("/sdcard/Tencent/QQfile_recv"),
+        ).distinctBy { it.absolutePath }
+        var best: java.io.File? = null
+        fun walk(dir: java.io.File, depth: Int) {
+            if (depth > 4) return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (!child.name.startsWith(".tmp")) walk(child, depth + 1)
+                    continue
+                }
+                if (child.name.endsWith(".tmp") || child.name.endsWith(".crdownload")) continue
+                if (child.name != fileName && !child.name.endsWith("_$fileName") && !child.name.contains(fileName)) continue
+                if (fileSize > 0L && child.length() != fileSize) continue
+                if (child.length() <= 0L) continue
+                if (best == null || child.lastModified() > best!!.lastModified()) best = child
+            }
+        }
+        roots.filter { it.isDirectory }.forEach { walk(it, 0) }
+        return best?.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+    }
+
+    private fun findReceivedFileForElement(chatId: String, msgId: Long, elementId: Long): String? {
+        val key = "$msgId:$elementId"
+        receivedFileCache[key]?.takeIf { pathUsable(it) }?.let { return it }
+        val state = runCatching { fileElementState(chatId, msgId, elementId) }.getOrNull() ?: return null
+        val found = findReceivedFileOnDisk(state.fileName, state.fileSize) ?: return null
+        receivedFileCache[key] = found
+        downloadedMediaByElement[elementId] = found
+        return found
+    }
+
     fun downloadedFilePath(chatId: String, msgId: Long, elementId: Long): String? {
         if (!isHost || elementId == 0L) return null
         downloadedMediaByElement[elementId]?.takeIf { pathUsable(it) }?.let { return it }
+        runCatching { findReceivedFileForElement(chatId, msgId, elementId) }
+            .getOrNull()?.let { return it }
         val path = fileElementState(chatId, msgId, elementId)?.filePath?.takeIf { pathUsable(it) }
             ?: return null
         downloadedMediaByElement[elementId] = path
@@ -10673,7 +10922,11 @@ internal object QqBridge {
             val placeholderContents = setOf(
                 "[图片]", "[视频]", "[文件]", "[语音]", "[表情]", "[红包]", "[消息]", "[系统消息]",
             )
+            val isPureTextParts = source.parts.isEmpty() ||
+                source.parts.all { it.kind == io.github.haperwu.modernqq.data.model.ChatPartKind.TEXT }
             val canRepeatAsText = source.type == ChatMessageType.TEXT &&
+                isPureTextParts &&
+                source.imagePath.isNullOrBlank() &&
                 source.content.isNotBlank() &&
                 source.content !in placeholderContents
             if (canRepeatAsText) {
@@ -11173,6 +11426,7 @@ internal object QqBridge {
                 groupCode = if (groupCode != 0L) groupCode.toString() else "",
                 myRole = myRole,
                 targetMember = targetMember,
+                remark = remark.orEmpty(),
             )
             Log.i(
                 TAG,
@@ -12471,7 +12725,7 @@ internal object QqBridge {
     ): Pair<String?, String?> {
         if (serverId <= 0) return null to null
         val cacheKey = "$serverId|$packId|$stickerId|$resultId|$surpriseId"
-        superEmojiAssetCache[cacheKey]?.let { return it }
+        superEmojiAssetCache[cacheKey]?.takeIf { it.first != null || it.second != null }?.let { return it }
         val cl = hostClassLoader() ?: return null to null
         val resolved = runCatching {
             val mgrClass = Class.forName(
@@ -12516,10 +12770,77 @@ internal object QqBridge {
                     Int::class.javaPrimitiveType,
                 ).invoke(mgr, 2, serverId) as? String
             }.getOrNull()?.takeIf { it.isNotBlank() && java.io.File(it).isFile }
-            lottie to image
+            val fallbackLottie = lottie ?: superEmojiDiskAsset(serverId, "lottie", "$serverId.json")
+            val fallbackImage = image ?: superEmojiDiskAsset(serverId, "png", "$serverId.png")
+            fallbackLottie to fallbackImage
         }.getOrDefault(null to null)
-        superEmojiAssetCache[cacheKey] = resolved
+        if (resolved.first != null || resolved.second != null) {
+            superEmojiAssetCache[cacheKey] = resolved
+        }
         return resolved
+    }
+
+    /** 直接从 QQ 已解压的超级表情资源目录兜底（serverId 目录下 lottie/png/apng）。 */
+    private fun superEmojiDiskAsset(serverId: Int, subDir: String, fileName: String): String? {
+        if (serverId <= 0) return null
+        val base = runCatching { appContext()?.filesDir }?.getOrNull() ?: return null
+        val f = java.io.File(base, "emoji/BaseEmojiSyastems/EmojiSystermResource/$serverId/$subDir/$fileName")
+        return f.takeIf { it.isFile && it.length() > 0L }?.absolutePath
+    }
+
+    @Volatile
+    private var superEmojiByNameCache: List<SuperEmojiItem>? = null
+
+    private fun findSuperEmojiByName(name: String): SuperEmojiItem? {
+        val key = io.github.haperwu.modernqq.data.model.QqFaceEmoji.normalize(name)
+        if (key.isEmpty()) return null
+        val cached = superEmojiByNameCache
+        if (cached != null) {
+            val hit = cached.firstOrNull {
+                io.github.haperwu.modernqq.data.model.QqFaceEmoji.normalize(it.desc) == key
+            }
+            if (hit != null) return hit
+        }
+        val list = runCatching { loadSuperEmojis() }.getOrNull() ?: return null
+        superEmojiByNameCache = list
+        return list.firstOrNull {
+            io.github.haperwu.modernqq.data.model.QqFaceEmoji.normalize(it.desc) == key
+        }
+    }
+
+    /** 把正文里内联的 `[/名字]` 超级表情标记拆成独立超级表情 part，其余文本保留。 */
+    private fun appendTextWithInlineSuperEmojis(
+        text: String,
+        textBuffer: StringBuilder,
+        parts: MutableList<ChatPart>,
+        flushText: () -> Unit,
+    ) {
+        val regex = Regex("\\[/([^\\[\\]/]{1,24})\\]")
+        var last = 0
+        for (match in regex.findAll(text)) {
+            val name = match.groupValues[1]
+            val item = findSuperEmojiByName(name)
+            val itemLottie = item?.lottiePath
+            val itemImage = item?.imagePath
+            if (item != null && (!itemLottie.isNullOrBlank() || !itemImage.isNullOrBlank())) {
+                if (match.range.first > last) textBuffer.append(text.substring(last, match.range.first))
+                flushText()
+                parts.add(
+                    ChatPart(
+                        kind = ChatPartKind.IMAGE,
+                        imageWidth = item.width.takeIf { it > 0 } ?: 1,
+                        imageHeight = item.height.takeIf { it > 0 } ?: 1,
+                        emojiImage = true,
+                        isSuperEmoji = true,
+                        superEmojiLottiePath = itemLottie,
+                        superEmojiImagePath = itemImage,
+                        faceDescription = "/${name}",
+                    ),
+                )
+                last = match.range.last + 1
+            }
+        }
+        if (last < text.length) textBuffer.append(text.substring(last))
     }
 
     /** 加载 QQ 系统小黄脸列表（QQ QQSysFaceUtil.getOrderList，排除超级表情）。阻塞。 */
@@ -12649,6 +12970,10 @@ internal object QqBridge {
                     resultId = "",
                     surpriseId = "",
                 )
+                val lottieFile = lottie ?: resolvedLottie
+                    ?: superEmojiDiskAsset(serverId, "lottie", "$serverId.json")
+                val imageFile = image ?: superEmojiDiskAsset(serverId, "png", "$serverId.png")
+                    ?: superEmojiDiskAsset(serverId, "apng", "$serverId.png")
                 SuperEmojiItem(
                     localId = localId,
                     serverId = serverId,
@@ -12656,8 +12981,8 @@ internal object QqBridge {
                     packId = packId,
                     stickerId = stickerId,
                     stickerType = stickerType,
-                    lottiePath = lottie ?: resolvedLottie,
-                    imagePath = image,
+                    lottiePath = lottieFile,
+                    imagePath = imageFile,
                     width = width,
                     height = height,
                 )
@@ -13378,7 +13703,9 @@ internal object QqBridge {
                 ELEMENT_TYPE_TEXT -> {
                     val text = invokeGetter(element, "getTextElement")
                     val content = text?.let { invokeGetter(it, "getContent") as? String }
-                    if (!content.isNullOrBlank()) textBuffer.append(content)
+                    if (!content.isNullOrBlank()) {
+                        appendTextWithInlineSuperEmojis(content, textBuffer, parts) { flushText() }
+                    }
                 }
                 ELEMENT_TYPE_FACE -> {
                     val face = invokeGetter(element, "getFaceElement")
@@ -13435,7 +13762,12 @@ internal object QqBridge {
                                 ),
                             )
                         } else {
-                            textBuffer.append(faceText.ifBlank { "[表情]" })
+                            val plainFace = io.github.haperwu.modernqq.data.model.QqFaceEmoji.normalize(faceText)
+                            textBuffer.append(
+                                io.github.haperwu.modernqq.data.model.QqFaceEmoji.display(plainFace)
+                                    .takeIf { it.isNotBlank() && it != plainFace && it != faceText }
+                                    ?: faceText.ifBlank { "[表情]" },
+                            )
                         }
                     }
                 }
@@ -13718,6 +14050,7 @@ internal object QqBridge {
                     val path = (file?.let { invokeGetter(it, "getFilePath") } as? String)
                         ?.takeIf { it.isNotBlank() }
                         ?: downloadedMediaByElement[fileElementId]?.takeIf { pathUsable(it) }
+                        ?: receivedFileCache["$msgId:$fileElementId"]?.takeIf { pathUsable(it) }
                     val progress = (file?.let { invokeGetter(it, "getProgress") } as? Number)
                         ?.toInt() ?: -1
                     val transferStatus =
@@ -13854,6 +14187,7 @@ internal object QqBridge {
                     val path = (file?.let { invokeGetter(it, "getFilePath") } as? String)
                         ?.takeIf { it.isNotBlank() }
                         ?: downloadedMediaByElement[fileElementId]?.takeIf { pathUsable(it) }
+                        ?: receivedFileCache["$msgId:$fileElementId"]?.takeIf { pathUsable(it) }
                     val progress = (file?.let { invokeGetter(it, "getProgress") } as? Number)?.toInt() ?: -1
                     val transferStatus =
                         (file?.let { invokeGetter(it, "getTransferStatus") } as? Number)?.toInt() ?: -1
@@ -27511,7 +27845,20 @@ internal object QqBridge {
         repostedOnce = true
         lastNotifyRecord.entries.take(8).forEach { (chatId, record) ->
             notifyExecutor.execute {
-                runCatching { maybePostMessageNotification(chatId, record) }
+                val context = notifyContext()
+                val manager = context?.getSystemService(Context.NOTIFICATION_SERVICE)
+                    as? android.app.NotificationManager
+                val hasActive = manager?.activeNotifications.orEmpty().any { item ->
+                    item.packageName == context?.packageName &&
+                        (item.notification.extras?.getString(NOTIFY_EXTRA_CONVERSATION) ==
+                            notifyConversationKey(chatId) || item.id == notifyIdByChat[chatId])
+                }
+                val stillMuted = runCatching { resolveNotifyMute(chatId) }.getOrNull()
+                if (hasActive && stillMuted == false) {
+                    runCatching { maybePostMessageNotification(chatId, record, refreshOnly = true) }
+                } else {
+                    Log.i(TAG, "notify: skip repost chat=$chatId active=$hasActive muted=$stillMuted")
+                }
             }
         }
     }
@@ -27664,15 +28011,54 @@ internal object QqBridge {
      * 模块已经发了自己的聊天通知后，清掉 TIM 原生的聊天通知，避免同一条消息出现两个通知。
      * 只清聊天 channel，不碰通话/系统/下载等通知。
      */
+    private fun stripNativeNotifyCountSuffix(raw: String): String =
+        raw.replace(Regex("\\s*\\(\\d+条新消息\\)$"), "").trim()
+
+    private fun isDirectChatBadgeChannel(channel: String): Boolean =
+        channel == "CHANNEL_ID_SHOW_BADGE" || channel == "CHANNEL_ID_HIDE_BADGE"
+
     private fun cancelNativeChatNotifications(
         manager: android.app.NotificationManager,
         packageName: String,
+        onlyChatId: String? = null,
     ) {
         runCatching {
             manager.activeNotifications.orEmpty().forEach { item ->
                 if (item.packageName != packageName) return@forEach
-                val channel = item.notification.channelId ?: return@forEach
+                val channel = item.notification.channelId.orEmpty()
+                val isOpush = channel.startsWith("push_oplus") ||
+                    item.notification.extras?.containsKey("opushMsgTime") == true
+                if (isOpush) {
+                    // OPPO Push 离线推送裸通知（channel push_oplus_*）：不含图片也不带内联回复，
+                    // 由 ColorOS MCS 直接发布（QQ 进程未运行时也会显示）。模块 m3tim 通知发出后
+                    // 清掉它们，只保留带图 + 回复/标为已读 action 的模块通知。免打扰的会话模块不发
+                    // m3tim，因此只对全量清理（onlyChatId == null，通常在模块成功发通知后）执行。
+                    if (onlyChatId != null) return@forEach
+                    if ((item.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) {
+                        return@forEach
+                    }
+                    if (item.tag == null) manager.cancel(item.id) else manager.cancel(item.tag, item.id)
+                    Log.i(TAG, "notify: cancel opush chat id=${item.id} channel=$channel")
+                    return@forEach
+                }
                 if (channel !in NATIVE_CHAT_CHANNELS) return@forEach
+                if (isDirectChatBadgeChannel(channel)) {
+                    val n = item.notification
+                    if ((n.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) return@forEach
+                    if (n.extras?.containsKey(NOTIFY_EXTRA_CONVERSATION) == true) return@forEach
+                    if (n.category == android.app.Notification.CATEGORY_PROMO ||
+                        n.category == android.app.Notification.CATEGORY_RECOMMENDATION ||
+                        n.category == android.app.Notification.CATEGORY_CALL
+                    ) return@forEach
+                    if (onlyChatId != null && !nativeNotificationMatchesChat(n, onlyChatId)) {
+                        return@forEach
+                    }
+                } else {
+                    if (!isNativeChatNotification(item.notification)) return@forEach
+                    if (onlyChatId != null && !nativeNotificationMatchesChat(item.notification, onlyChatId)) {
+                        return@forEach
+                    }
+                }
                 // 原生 NT 通知通常 tag=null；必须走 cancel(id)，cancel(null,id) 不会生效。
                 if (item.tag == null) {
                     manager.cancel(item.id)
@@ -27949,6 +28335,7 @@ internal object QqBridge {
      */
     internal fun onNativeChatNotification(notification: android.app.Notification) {
         if (!isNotificationTakeoverEnabled()) return
+        if (!isNativeChatNotification(notification)) return
         val title = notification.extras
             ?.getCharSequence(android.app.Notification.EXTRA_TITLE)
             ?.toString()
@@ -27973,15 +28360,137 @@ internal object QqBridge {
         nativeImageByTitle[title] = bitmap
         if (nativeImageByTitle.size > 20) nativeImageByTitle.clear()
         Log.i(TAG, "notify: capture native image title=${title.take(20)}")
-        val targets = notifyChatInfoCache.entries
-            .filter { it.value.name == title }
-            .map { it.key }
-        targets.forEach { chatId ->
-            val record = lastNotifyRecord[chatId] ?: return@forEach
-            notifyExecutor.execute {
-                runCatching { maybePostMessageNotification(chatId, record) }
+        // 不再按同名 title 重跑 lastNotifyRecord：避免把上一条旧记录或非会话通知重建为好友对话。
+    }
+
+    /**
+     * 只把「真正的会话消息」纳入模块通知准入/压制/图标复用，排除生活服务号、群管通知、频道、系统推广等。
+     * 顺序：硬性排除 -> 强证据（key_chat_type / 内部 Intent / 离线推送）-> 弱证据（category=MESSAGE 且标题唯一匹配单群聊）。
+     */
+    internal fun isNativeChatNotification(
+        notification: android.app.Notification,
+        args: Array<Any?>? = null,
+    ): Boolean = resolveNativeNotifyChatId(notification, args) != null
+
+    private fun resolveNativeNotifyChatId(
+        notification: android.app.Notification,
+        args: Array<Any?>?,
+    ): String? {
+        val extras = notification.extras ?: return null
+        if (extras.containsKey(NOTIFY_EXTRA_CONVERSATION)) return null
+        val channel = notification.channelId ?: return null
+        if (channel !in NATIVE_CHAT_CHANNELS) return null
+        if ((notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) return null
+        val category = notification.category
+        if (category == android.app.Notification.CATEGORY_PROMO ||
+            category == android.app.Notification.CATEGORY_RECOMMENDATION
+        ) {
+            return null
+        }
+
+        // 强证据 1：extras 或 contentIntent 内部 Intent 显式携带 key_chat_type。
+        val explicit = extractNativeChatPeer(extras) ?: run {
+            val inner = notification.contentIntent?.let { pi ->
+                runCatching {
+                    pi.javaClass.getMethod("getIntent").invoke(pi) as? Intent
+                }.getOrNull()
+            }
+            inner?.extras?.let { extractNativeChatPeer(it) }
+        }
+        if (explicit == null) {
+            val explicitType = extras.get("key_chat_type")
+            val explicitTypeInt = (explicitType as? Number)?.toInt()
+                ?: (explicitType as? String)?.toIntOrNull()
+            if (explicitType != null && (explicitTypeInt == null || explicitTypeInt !in setOf(1, 2))) {
+                // 显式声明了非 1/2 的会话类型（服务号/群通知/频道等），不再走标题弱匹配。
+                return null
+            }
+            val innerChecked = notification.contentIntent?.let { pi ->
+                runCatching {
+                    val inner = pi.javaClass.getMethod("getIntent").invoke(pi) as? Intent
+                    inner?.extras?.containsKey("key_chat_type") == true
+                }.getOrNull() == true
+            }
+            if (innerChecked == true) return null
+        }
+        if (explicit != null) return explicit
+
+        // 强证据 2：:MSF 离线推送临时上下文（仅本进程 StandbyNotifyHook 安装时非空）。
+        if (channel == "CHANNEL_ID_SHOW_BADGE" && args != null) {
+            val standby = runCatching {
+                StandbyNotifyHook.match(notification, args.toList())
+            }.getOrNull()
+            if (standby != null) {
+                return if (standby.chatType == 1 || standby.chatType == 2) {
+                    "standby:${standby.chatType}:${standby.peerUin}"
+                } else {
+                    null
+                }
             }
         }
+
+        val badgeChannel = isDirectChatBadgeChannel(channel)
+        if (category != android.app.Notification.CATEGORY_MESSAGE && !badgeChannel) return null
+        val rawTitle = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()?.trim()
+            ?: return null
+        val title = stripNativeNotifyCountSuffix(rawTitle)
+        if (title.isBlank()) return null
+        val fromRecent = recentChatsCache.orEmpty()
+            .filter { it.name.trim() == title && (it.id.startsWith("tim_1_") || it.id.startsWith("tim_2_")) }
+            .map { it.id }
+            .distinct()
+        if (fromRecent.size == 1) return "weak:${fromRecent.first()}"
+        if (fromRecent.size > 1) return null
+        val fromMeta = chatMeta.entries
+            .filter { (_, m) -> (m.chatType == 1 || m.chatType == 2) && m.name == title }
+            .map { it.key }
+            .distinct()
+        return if (fromMeta.size == 1) "weak:${fromMeta.first()}" else null
+    }
+
+    /** @return Pair(chatType, peerKey) 仅当 chatType 为 1/2 且带有效 peer；显式非 1/2 返回 null。 */
+    private fun extractNativeChatPeer(extras: android.os.Bundle): String? {
+        val rawType = extras.get("key_chat_type") ?: return null
+        val chatType = (rawType as? Number)?.toInt()
+            ?: (rawType as? String)?.toIntOrNull()
+            ?: return null
+        if (chatType != 1 && chatType != 2) return null
+        val rawPeer = extras.getString("key_peerId")?.takeIf { it.isNotBlank() }
+            ?: (extras.get("key_peerUin")?.let { v ->
+                (v as? Number)?.toLong() ?: (v as? String)?.toLongOrNull()
+            }?.takeIf { it > 0L }?.toString())
+            ?: return null
+        return "extra:$chatType:$rawPeer"
+    }
+
+    private fun nativeNotificationMatchesChat(
+        notification: android.app.Notification,
+        chatId: String,
+    ): Boolean {
+        val meta = chatMeta[chatId] ?: ensureChatContext(chatId)
+        if (meta != null) {
+            val extras = notification.extras
+            val rawType = extras?.get("key_chat_type")
+            val typeNum = (rawType as? Number)?.toInt() ?: (rawType as? String)?.toIntOrNull()
+            if (typeNum != null) {
+                if (typeNum != meta.chatType) return false
+                val peerId = extras.getString("key_peerId")
+                if (!peerId.isNullOrBlank() && meta.peerUid.isNotBlank()) {
+                    return peerId == meta.peerUid
+                }
+                val peerUin = when (val v = extras.get("key_peerUin")) {
+                    is Number -> v.toLong()
+                    is String -> v.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                if (peerUin != 0L && meta.peerUin != 0L) return peerUin == meta.peerUin
+            }
+        }
+        val nativeTitle = notification.extras
+            ?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()
+        val expectedName = meta?.name ?: notifyChatInfo(chatId).name
+        return !nativeTitle.isNullOrBlank() &&
+            stripNativeNotifyCountSuffix(nativeTitle) == stripNativeNotifyCountSuffix(expectedName)
     }
 
     // 快捷回复：自定义常用语 + 最近收到的 QQ 小黄脸
@@ -28263,19 +28772,33 @@ internal object QqBridge {
     }
 
     /** 会话名称（30s 缓存，只用内存快照，不触发 loadRecentChats 阻塞）。免打扰单独由 [resolveNotifyMute] 判定。 */
+    @Volatile
+    private var lastNotifyRecentChatsKickAt = 0L
+
     private fun notifyChatInfo(chatId: String): NotifyChatInfo {
         val now = android.os.SystemClock.uptimeMillis()
         notifyChatInfoCache[chatId]?.takeIf { now - it.at < 30_000L }?.let { return it }
         val cachedChat = recentChatsCache?.firstOrNull { it.id == chatId }
         val meta = chatMeta[chatId]
+        val resolvedName = cachedChat?.name?.takeIf { it.isNotBlank() }
+            ?: meta?.name?.takeIf { it.isNotBlank() }
+        if (resolvedName.isNullOrBlank() && recentChatsCache.isNullOrEmpty()) {
+            val lastKick = lastNotifyRecentChatsKickAt
+            if (now - lastKick >= 20_000L) {
+                lastNotifyRecentChatsKickAt = now
+                notifyExecutor.execute {
+                    runCatching { loadRecentChats() }.onSuccess {
+                        synchronized(notifyChatInfoCache) { notifyChatInfoCache.clear() }
+                    }
+                }
+            }
+        }
         val info = NotifyChatInfo(
-            name = cachedChat?.name?.takeIf { it.isNotBlank() }
-                ?: meta?.name?.takeIf { it.isNotBlank() }
-                ?: "新消息",
+            name = resolvedName ?: "新消息",
             isGroup = meta?.isGroup == true || chatId.startsWith("tim_2_"),
             at = now,
         )
-        notifyChatInfoCache[chatId] = info
+        if (resolvedName != null) notifyChatInfoCache[chatId] = info
         if (notifyChatInfoCache.size > 200) {
             val expire = now - 30_000L
             notifyChatInfoCache.entries.removeAll { it.value.at < expire }
@@ -28303,6 +28826,9 @@ internal object QqBridge {
             notifyMuteCache[chatId] = CachedNotifyMute(true, now)
             Log.i(TAG, "notify: mute resolved chat=$chatId group=0 muted=true source=assistant")
             return true
+        }
+        if (isGuildNotifyChat(chatId)) {
+            return resolveGuildNotifyMute(chatId, now)
         }
         val meta = chatMeta[chatId] ?: runCatching { ensureChatContext(chatId) }.getOrNull()
         val groupCode = meta?.groupCode?.takeIf { it != 0L } ?: groupCodeFor(chatId) ?: 0L
@@ -28393,8 +28919,12 @@ internal object QqBridge {
             }
         } else {
             val recent = recentChatsCache?.firstOrNull { it.id == chatId }
-            muted = recent?.isMuted == true
-            source = if (recent != null) "cache" else "default"
+            if (recent == null) {
+                Log.i(TAG, "notify: mute unresolved chat=$chatId (recent not loaded, not cached)")
+                return null
+            }
+            muted = recent.isMuted
+            source = "cache"
         }
         // 只缓存权威结果；未知（null）在上面的分支已 return，不会写缓存。
         notifyMuteCache[chatId] = CachedNotifyMute(muted, now)
@@ -28407,6 +28937,31 @@ internal object QqBridge {
             "notify: mute resolved chat=$chatId group=$groupCode muted=$muted source=$source",
         )
         return muted
+    }
+
+    private fun isGuildNotifyChat(chatId: String): Boolean =
+        chatId.startsWith("tim_16_") || chatMeta[chatId]?.chatType == 16
+
+    /** 频道（chatType=16）免打扰：只信 RecentContactInfo/会话缓存的明确状态，未知返回 null（宁漏勿扰）。 */
+    private fun resolveGuildNotifyMute(chatId: String, now: Long): Boolean? {
+        notifyMuteCache[chatId]?.takeIf { now - it.at < NOTIFY_MUTE_CACHE_TTL_MS }?.let {
+            return it.muted
+        }
+        val fromRecentInfo = runCatching {
+            findRecentContactInfo(chatId)?.let { info ->
+                listOf("isMsgDisturb", "getIsMsgDisturb", "getMsgDisturb").firstNotNullOfOrNull { getter ->
+                    invokeGetter(info, getter) as? Boolean
+                }
+            }
+        }.getOrNull()
+        val value = fromRecentInfo ?: recentChatsCache?.firstOrNull { it.id == chatId }?.isMuted
+        if (value != null) {
+            notifyMuteCache[chatId] = CachedNotifyMute(value, now)
+            Log.i(TAG, "notify: mute resolved chat=$chatId muted=$value source=guild")
+            return value
+        }
+        Log.i(TAG, "notify: mute unresolved guild chat=$chatId (skip, not cached)")
+        return null
     }
 
     /** 轻量解析 MsgRecord 的发送者与内容摘要（不调 mapMsgRecord，避免 push 线程做重活）。 */
@@ -28705,6 +29260,18 @@ internal object QqBridge {
         }
     }
 
+    /** 把延迟下载完成的图片路径写回会话通知历史里对应 msgId 的行；有实际变化才返回 true。 */
+    private fun mergeNotifyImagePath(chatId: String, msgId: Long, imagePath: String?): Boolean {
+        if (msgId == 0L || imagePath.isNullOrBlank()) return false
+        return synchronized(notifyLines) {
+            val list = notifyLines[chatId] ?: return@synchronized false
+            val index = list.indexOfFirst { it.msgId == msgId && it.imagePath.isNullOrBlank() }
+                .takeIf { it >= 0 } ?: return@synchronized false
+            list[index] = list[index].copy(imagePath = imagePath)
+            true
+        }
+    }
+
     private fun buildMessagingStyle(
         context: Context,
         chatId: String,
@@ -28805,6 +29372,7 @@ internal object QqBridge {
                 if (item.packageName != context.packageName) return@firstNotNullOfOrNull null
                 val channel = item.notification.channelId ?: return@firstNotNullOfOrNull null
                 if (channel !in NATIVE_CHAT_CHANNELS) return@firstNotNullOfOrNull null
+                if (!isNativeChatNotification(item.notification)) return@firstNotNullOfOrNull null
                 val nativeTitle = item.notification.extras
                     ?.getCharSequence(android.app.Notification.EXTRA_TITLE)
                     ?.toString()
@@ -28852,16 +29420,90 @@ internal object QqBridge {
         }
     }
 
-    /** 图片消息 → TIM FileProvider URI，供 MessagingStyle 附件预览。 */
-    private fun notificationFileUri(context: Context, path: String): android.net.Uri? = runCatching {
-        androidx.core.content.FileProvider.getUriForFile(
-            context,
-            "com.tencent.tim.fileprovider",
-            java.io.File(path),
-        )
-    }.onFailure {
-        Log.w(TAG, "notify: image uri failed: ${it.javaClass.simpleName} ${it.message}")
-    }.getOrNull()
+    @Volatile
+    private var lastNotifyImageUriAuthority: String? = null
+
+    private val notifyImageUriLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 图片消息 → 宿主 QQ FileProvider URI，供 MessagingStyle 附件预览。
+     *
+     * 之前硬编码 `com.tencent.tim.fileprovider`（TIM 遗留，QQ manifest 里不存在），
+     * 导致图片消息通知每发一次就报 `Couldn't find meta-data for provider`。
+     * 改为优先走 QQ 的 `FileProvider7Helper`，再按 [HostPaths.FILE_PROVIDER_AUTHORITIES] 候选，
+     * 并验证本进程可读 + 授权给 SystemUI 读取。
+     */
+    private fun notificationFileUri(context: Context, path: String): android.net.Uri? {
+        val file = java.io.File(path)
+        if (!file.isFile || file.length() <= 0L) return null
+        val cl = hostClassLoader()
+        if (cl != null) {
+            val fromHelper = runCatching {
+                val helperClass = Class.forName(
+                    "com.tencent.mobileqq.utils.kapalaiadapter.FileProvider7Helper",
+                    false,
+                    cl,
+                )
+                val method = helperClass.methods.firstOrNull {
+                    it.name == "getUriForFile" && it.parameterCount == 2 &&
+                        it.parameterTypes[0] == Context::class.java &&
+                        it.parameterTypes[1] == java.io.File::class.java
+                } ?: return@runCatching null
+                method.invoke(null, context, file) as? android.net.Uri
+            }.getOrNull()
+            if (fromHelper != null && isNotifyUriReadable(context, fromHelper)) {
+                grantNotifyUriToSystemUi(context, fromHelper)
+                if (notifyImageUriLogged.compareAndSet(false, true)) {
+                    Log.i(TAG, "notify: image uri ready via FileProvider7Helper")
+                }
+                return fromHelper
+            }
+        }
+        for (authority in HostPaths.FILE_PROVIDER_AUTHORITIES) {
+            if (lastNotifyImageUriAuthority != null && lastNotifyImageUriAuthority != authority) {
+                continue
+            }
+            val candidate = runCatching {
+                val fpClass = if (cl != null) Class.forName("androidx.core.content.FileProvider", false, cl) else null
+                if (fpClass != null) {
+                    fpClass.getMethod(
+                        "getUriForFile",
+                        Context::class.java,
+                        String::class.java,
+                        java.io.File::class.java,
+                    ).invoke(null, context, authority, file) as? android.net.Uri
+                } else {
+                    androidx.core.content.FileProvider.getUriForFile(context, authority, file)
+                }
+            }.onFailure {
+                Log.w(TAG, "notify: FileProvider uri failed authority=$authority: ${it.message}")
+            }.getOrNull()
+            if (candidate != null && isNotifyUriReadable(context, candidate)) {
+                lastNotifyImageUriAuthority = authority
+                grantNotifyUriToSystemUi(context, candidate)
+                if (notifyImageUriLogged.compareAndSet(false, true)) {
+                    Log.i(TAG, "notify: image uri ready via authority=$authority")
+                }
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private fun isNotifyUriReadable(context: Context, uri: android.net.Uri): Boolean =
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { true } ?: false
+        }.getOrDefault(false)
+
+    private fun grantNotifyUriToSystemUi(context: Context, uri: android.net.Uri) {
+        runCatching {
+            context.grantUriPermission(
+                "com.android.systemui",
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
 
     private fun chatAvatarBitmap(chatId: String): android.graphics.Bitmap? = runCatching {
         val meta = chatMeta[chatId] ?: return@runCatching null
@@ -29066,7 +29708,7 @@ internal object QqBridge {
     internal fun refreshNotificationAfterReplyFailure(chatId: String) {
         val record = lastNotifyRecord[chatId] ?: return
         notifyExecutor.execute {
-            runCatching { maybePostMessageNotification(chatId, record) }
+            runCatching { maybePostMessageNotification(chatId, record, refreshOnly = true) }
                 .onFailure {
                     Log.w(
                         TAG,
@@ -29154,8 +29796,15 @@ internal object QqBridge {
      * 「标为已读」完成后清理本会话的模块通知（含内存消息历史、revision、聚合计数）
      * 以及可能残留的原生聊天通知。
      */
-    internal fun clearModuleNotification(chatId: String) {
+    internal fun clearModuleNotification(chatId: String, expectedRevision: String? = null) {
         runCatching {
+            if (!expectedRevision.isNullOrBlank()) {
+                val current = notifyCurrentRevisions[chatId]
+                if (current != null && current != expectedRevision) {
+                    Log.i(TAG, "notify: skip stale mark-read clear chat=$chatId")
+                    return@runCatching
+                }
+            }
             val context = notifyContext() ?: return@runCatching
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
                 as? android.app.NotificationManager ?: return@runCatching
@@ -29165,7 +29814,7 @@ internal object QqBridge {
             lastNotifyRecord.remove(chatId)
             notifyIdByChat.remove(chatId)?.let { manager.cancel(it) }
             manager.cancel(chatId.hashCode())
-            cancelNativeChatNotifications(manager, context.packageName)
+            cancelNativeChatNotifications(manager, context.packageName, onlyChatId = chatId)
             Log.i(TAG, "notify: cleared chat=$chatId")
         }.onFailure {
             Log.w(TAG, "notify: clear failed chat=$chatId: ${it.javaClass.simpleName} ${it.message}")
@@ -29191,8 +29840,6 @@ internal object QqBridge {
         }.onFailure { Log.w(TAG, "notify: enqueue failed: ${it.javaClass.simpleName} ${it.message}") }
     }
 
-    private val notifyImageRefreshedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
-
     /**
      * 内核图片下载完成（或带 rkey 的签名 URL 下载完成）后，只给当前仍在显示的同一通知补上大图。
      * 不重跑 maybePostMessageNotification，避免 appendNotifyLine 追加重复消息行、聚合未读数虚增。
@@ -29201,31 +29848,25 @@ internal object QqBridge {
         val context = appContext() ?: return
         val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return
         val notifyId = notifyIdByChat[chatId] ?: return
-        if (notifyImageRefreshedIds.size > 200) notifyImageRefreshedIds.clear()
-        if (!notifyImageRefreshedIds.add(notifyId)) return
-        val active = runCatching { manager.activeNotifications.firstOrNull { it.id == notifyId } }.getOrNull()
-        if (active == null) {
-            notifyImageRefreshedIds.remove(notifyId)
-            return
-        }
-        val record = lastNotifyRecord[chatId]
-        val imagePath = record?.let { runCatching { notifyPreview(it, chatId)?.imagePath }.getOrNull() }
-        val bitmap = avatarBitmap(imagePath)
-        if (bitmap == null) {
-            notifyImageRefreshedIds.remove(notifyId)
-            return
-        }
-        runCatching {
-            val rebuilt = android.app.Notification.Builder.recoverBuilder(context, active.notification)
-                .setLargeIcon(bitmap)
-                .setOnlyAlertOnce(true)
-                .build()
-            manager.notify(notifyId, rebuilt)
-            Log.i(TAG, "notify: image refreshed id=$notifyId chat=$chatId")
-        }.onFailure {
-            notifyImageRefreshedIds.remove(notifyId)
-            Log.w(TAG, "notify: image refresh failed: ${it.javaClass.simpleName} ${it.message}")
-        }
+        val active = runCatching {
+            manager.activeNotifications.firstOrNull {
+                it.id == notifyId ||
+                    it.notification.extras?.getString(NOTIFY_EXTRA_CONVERSATION) == notifyConversationKey(chatId)
+            }
+        }.getOrNull() ?: return
+        val record = lastNotifyRecord[chatId] ?: return
+        val preview = runCatching { notifyPreview(record, chatId) }.getOrNull() ?: return
+        val imagePath = preview.imagePath
+        if (imagePath.isNullOrBlank()) return
+        // 关键：必须写回 notifyLines 对应 msgId 行再重建 MessagingStyle（这样 setMessageData 才会带上图片 URI，
+        // 且后续同会话再来文本消息时图片行仍保留），而不是只 recoverBuilder 改一次 largeIcon。
+        val changed = mergeNotifyImagePath(chatId, preview.msgId, imagePath)
+        if (!changed) return
+        Log.i(TAG, "notify: image path merged chat=$chatId msg=${preview.msgId} notifyId=${active.id}")
+        runCatching { maybePostMessageNotification(chatId, record, refreshOnly = true) }
+            .onFailure {
+                Log.w(TAG, "notify: image refresh failed: ${it.javaClass.simpleName} ${it.message}")
+            }
     }
 
     /** 内核图片下载完成回调里按 elementId 找到等待图片的会话并异步刷新其通知大图。 */
@@ -29282,6 +29923,7 @@ internal object QqBridge {
         chatId: String,
         record: Any?,
         revisionOverride: String? = null,
+        refreshOnly: Boolean = false,
     ) {
         if (!isNotificationTakeoverEnabled()) return
         // 前台且正在看该会话：不提醒。
@@ -29301,13 +29943,8 @@ internal object QqBridge {
             Log.i(TAG, "notify: skip echo chat=$chatId")
             return
         }
-        lastNotifyRecord[chatId] = record ?: return
-        val revision = revisionOverride ?: java.util.UUID.randomUUID().toString()
-        if (preview.msgId != 0L) {
-            notifyMsgIdToChat[preview.msgId] = chatId
-            if (notifyMsgIdToChat.size > 200) notifyMsgIdToChat.clear()
-        }
-        if (lastNotifyRecord.size > 20) lastNotifyRecord.clear()
+        if (!refreshOnly && record == null) return
+        val effectiveRecord = record ?: lastNotifyRecord[chatId]
         val info = notifyChatInfo(chatId)
         // 免打扰独立判定（不依赖 recent 加载完成；群聊未知时跳过通知，宁漏勿扰）。
         val muted = resolveNotifyMute(chatId)
@@ -29318,6 +29955,18 @@ internal object QqBridge {
         if (muted) {
             Log.i(TAG, "notify: skip chat=$chatId (muted, name=${info.name})")
             return
+        }
+        if (effectiveRecord != null) {
+            lastNotifyRecord[chatId] = effectiveRecord
+        }
+        val revision = revisionOverride ?: java.util.UUID.randomUUID().toString()
+        if (preview.msgId != 0L) {
+            notifyMsgIdToChat[preview.msgId] = chatId
+            if (notifyMsgIdToChat.size > 200) notifyMsgIdToChat.clear()
+        }
+        // 清理过期项，绝不清空整个 map（否则后台会话记录被一次全丢）。
+        if (lastNotifyRecord.size > 40) {
+            lastNotifyRecord.entries.removeAll { it.value == null }
         }
         val context = notifyContext() ?: run {
             Log.w(TAG, "notify: no context, skip chat=$chatId")
@@ -29340,13 +29989,26 @@ internal object QqBridge {
         }
         val nowMs = System.currentTimeMillis()
         val agg = notifyAggByChat[chatId]
-        val count = if (agg != null && nowMs - agg.at <= 1_000L) {
+        val count = if (refreshOnly) {
+            agg?.count ?: 1
+        } else if (agg != null && nowMs - agg.at <= 1_000L) {
             agg.count + 1
         } else {
             1
         }
-        notifyAggByChat[chatId] = NotifyAgg(count, nowMs)
-        val summaryText = if (count > 1) {
+        if (!refreshOnly) notifyAggByChat[chatId] = NotifyAgg(count, nowMs)
+        if (refreshOnly) {
+            val hasActive = manager.activeNotifications.orEmpty().any { item ->
+                item.packageName == context.packageName &&
+                    (item.notification.extras?.getString(NOTIFY_EXTRA_CONVERSATION) ==
+                        notifyConversationKey(chatId) || item.id == notifyIdByChat[chatId])
+            }
+            if (!hasActive) {
+                Log.i(TAG, "notify: refreshOnly skipped (no active notification) chat=$chatId")
+                return
+            }
+        }
+        var summaryText = if (count > 1) {
             "$count 条新消息（最近：${preview.sender}: ${preview.summary}）"
         } else {
             "${preview.sender}: ${preview.summary}"
@@ -29372,14 +30034,20 @@ internal object QqBridge {
             .setNumber(count)
             .setWhen(nowMs)
             .setShowWhen(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(refreshOnly)
             .setCategory(android.app.Notification.CATEGORY_MESSAGE)
         // 不调用 setGroup：每个会话 id 独立，系统自动分组会额外生成一条 summary 通知。
         notificationPendingIntent(context, chatId)?.let {
             builder.setContentIntent(it)
         }
         ensureConversationUi(context, chatId, info)?.let { builder.setShortcutId(it) }
-        val lines = appendNotifyLine(chatId, preview, nowMs)
+        val lines = if (refreshOnly) {
+            mergeNotifyImagePath(chatId, preview.msgId, preview.imagePath)
+            val existing = synchronized(notifyLines) { notifyLines[chatId]?.toList() }
+            if (existing.isNullOrEmpty()) appendNotifyLine(chatId, preview, nowMs) else existing
+        } else {
+            appendNotifyLine(chatId, preview, nowMs)
+        }
         // 系统/渠道允许气泡时才挂 BubbleMetadata；关闭气泡后普通通知仍要能点击自动消失。
         val notifyChannel = if (android.os.Build.VERSION.SDK_INT >= 26) {
             manager.getNotificationChannel(NOTIFY_CHANNEL_ID)
@@ -29411,14 +30079,29 @@ internal object QqBridge {
                 }
             }
         }
+        if (refreshOnly) {
+            lines.lastOrNull()?.let { last ->
+                summaryText = (if (count > 1) "$count 条新消息（最近：${last.sender}: ${last.text}）" else "${last.sender}: ${last.text}").take(80)
+            }
+        }
         // 气泡通知不能 autoCancel：点通知/展开气泡会立刻把通知和气泡一起删掉。
         builder.setAutoCancel(!bubbleAttached)
-        buildMessagingStyle(context, chatId, info, lines)?.let { builder.setStyle(it) }
-        if (isNotificationQuickReplyEnabled()) {
-            replyAction(context, chatId, revision)?.let { builder.addAction(it) }
+        val guildChat = isGuildNotifyChat(chatId)
+        if (guildChat) {
+            // 频道不套用单聊 MessagingStyle（会隐藏频道名、看起来像私聊），用 BigTextStyle 展示频道标题。
+            builder.setStyle(
+                android.app.Notification.BigTextStyle().bigText("$info.name\n$summaryText"),
+            )
+        } else {
+            buildMessagingStyle(context, chatId, info, lines)?.let { builder.setStyle(it) }
+            if (isNotificationQuickReplyEnabled()) {
+                replyAction(context, chatId, revision)?.let { builder.addAction(it) }
+            }
+            markReadAction(context, chatId, revision)?.let { builder.addAction(it) }
         }
-        markReadAction(context, chatId, revision)?.let { builder.addAction(it) }
         val notification = builder.build()
+        // refreshOnly 也用新 id（旧 id 下面立即 cancel，且 setOnlyAlertOnce(true) 不会响铃/震动）：
+        // 同 id onEntryUpdated 会被 ColorOS 替换成只剩「浮窗回复」一个 action。
         val notifyId = allocateNotifyId(chatId, revision)
         runCatching {
             notification.extras.putString(NOTIFY_EXTRA_CONVERSATION, notifyConversationKey(chatId))
@@ -29428,6 +30111,7 @@ internal object QqBridge {
                 runCatching { manager.cancel(previousId) }
             }
             manager.notify(notifyId, notification)
+            // 若频道聊天页不支持，仍可接受；普通会话走原有逻辑。
             if (notifyCurrentRevisions.size > 200) notifyCurrentRevisions.clear()
             notifyCurrentRevisions[chatId] = revision
             lastModuleNotifyAt = android.os.SystemClock.uptimeMillis()
@@ -29464,6 +30148,18 @@ internal object QqBridge {
         peerUin: Long,
     ): Boolean {
         if (!isNotificationTakeoverEnabled()) return false
+        if (chatId == null && chatType !in setOf(1, 2)) {
+            Log.i(TAG, "notify: mipush skip non-chat push chatType=$chatType title=${title.take(24)}")
+            return false
+        }
+        val resolvedMuteChatId = chatId
+        if (resolvedMuteChatId != null) {
+            val m = runCatching { resolveNotifyMute(resolvedMuteChatId) }.getOrNull()
+            if (m != false) {
+                Log.i(TAG, "notify: mipush skip mute=$m chat=$resolvedMuteChatId")
+                return false
+            }
+        }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as? android.app.NotificationManager ?: return false
         ensureNotifyChannel(context)

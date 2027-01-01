@@ -87,6 +87,19 @@ private fun LazyListState.isNearBottom(messages: List<ChatMessage>): Boolean {
  * 直接看当前 nearBottom 会被新消息自身高度影响（一个很大的表情会把距离瞬间推超阈值），
  * 所以这里按插入前的消息数找到当时最后一条，判断它到视口底部的距离。
  */
+/** 自动跟随门槛更严格（半个气泡内或已到底）：翻历史时不因下方少量余量被拉回底部。 */
+private fun LazyListState.isStrictlyNearBottom(messages: List<ChatMessage>): Boolean {
+    if (!canScrollForward) return true
+    val info = layoutInfo
+    val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return false
+    if (messages.isEmpty()) return true
+    val bubblePx = estimateBubbleHeightPx(messages)
+    val contentBottom = info.viewportEndOffset - info.afterContentPadding
+    val gap = (lastVisible.offset + lastVisible.size - contentBottom).coerceAtLeast(0)
+    val itemsBelow = (messages.lastIndex - lastVisible.index).coerceAtLeast(0)
+    return gap + itemsBelow * bubblePx <= bubblePx * 0.5f
+}
+
 private fun LazyListState.wasNearBottomBefore(prevCount: Int, messages: List<ChatMessage>): Boolean {
     if (!canScrollForward) return true
     val oldLastIndex = prevCount - 1
@@ -112,6 +125,8 @@ internal fun rememberChatAutoFollow(
     var canScrollForward by remember { mutableStateOf(false) }
     var nearBottom by remember { mutableStateOf(true) }
     val latestMessages = rememberUpdatedState(messages)
+    var tightAtBottom by remember(chatId) { mutableStateOf(true) }
+    var lastFollowStartedAt by remember(chatId) { androidx.compose.runtime.mutableLongStateOf(0L) }
     var suppressBottomButton by remember(chatId) { mutableStateOf(false) }
     // 用递增 trigger 而不是 Boolean 作为 LaunchedEffect key：effect 内部写回 key 会取消当前协程。
     var followRequestId by remember(chatId) { mutableIntStateOf(0) }
@@ -143,6 +158,9 @@ internal fun rememberChatAutoFollow(
     LaunchedEffect(listState) {
         snapshotFlow { listState.isNearBottom(latestMessages.value) }.collect { nearBottom = it }
     }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isStrictlyNearBottom(latestMessages.value) }.collect { tightAtBottom = it }
+    }
     LaunchedEffect(messages.size, messages.lastOrNull()?.id, canScrollForward) {
         val lastId = messages.lastOrNull()?.id
         if (nearBottom) {
@@ -172,12 +190,17 @@ internal fun rememberChatAutoFollow(
     LaunchedEffect(followRequestId) {
         if (followRequestId == 0) return@LaunchedEffect
         if (messages.isEmpty()) return@LaunchedEffect
+        // w5：连续消息间隔小于 280ms 时先合并等待；新一次触发会取消上一次 delay，整批只跑一次动画。
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        val sinceLast = nowMs - lastFollowStartedAt
+        if (sinceLast < 280L) kotlinx.coroutines.delay(280L - sinceLast)
+        if (messages.isEmpty()) return@LaunchedEffect
+        lastFollowStartedAt = android.os.SystemClock.uptimeMillis()
         val job = currentCoroutineContext()[Job]
         followJob = job
         suppressBottomButton = true
         try {
-            listState.animateToBottomWithSpring(followSpec, messages.lastIndex)
-            kotlinx.coroutines.delay(120)
+            listState.smoothFollowBottom(220, latestMessages.value.lastIndex)
         } finally {
             if (followJob === job) followJob = null
             suppressBottomButton = false
@@ -196,12 +219,12 @@ internal fun rememberChatAutoFollow(
     // 关键：在组合阶段抓一份「新消息插入前」的 nearBottom 快照。
     // effect 内直接读 nearBottom 时，布局已经按新消息重新计算过，大表情会把状态更新成 false，
     // 导致「插入前明明在底部附近」却被判定为不跟随。
-    val nearBottomBeforeNewMessage = nearBottom
+    val nearBottomBeforeNewMessage = tightAtBottom
     LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
         if (messages.isEmpty()) return@LaunchedEffect
         val prev = scrollAnchor
         val newLastId = messages.lastOrNull()?.id
-        // 使用组合阶段抓到的插入前快照：大表情不会影响这个判断。
+        // 使用组合阶段抓到的插入前严格贴底快照。
         val atBottomNow = nearBottomBeforeNewMessage
         if (prev.count >= 0 && newLastId != prev.lastId) {
             val lastIsMe = messages.lastOrNull()?.isMe == true

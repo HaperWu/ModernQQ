@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -25,56 +23,76 @@ import androidx.core.view.WindowInsetsCompat
 /**
  * 可靠的键盘高度（dp），用于聊天页内容底部 padding。
  *
- * 背景：QQ 宿主窗口里 Compose 的 `WindowInsets.ime` 可能为 0/不更新，因此：
- * 1. 优先用 View 层 `ViewCompat.getRootWindowInsets(view).getInsets(Type.ime()).bottom`
- *    （不经过 Compose inset 消费，宿主窗口异常时也可能拿不到 → 0）；
- * 2. 兜底用 `ViewTreeObserver.OnGlobalLayoutListener` + `getWindowVisibleDisplayFrame`：
- *    `keyboard = rootView.height - visibleFrame.bottom - navigationBarBottom`；
- * 3. 两者取较大值作为最终高度；仅在变化时打日志
- *    `ime height: composeInsets=..px detected=..px dp=..`（TAG=ModernQQ）。
- *
- * 只做布局高度，不做 IME show/hide（那部分在 ChatImeController）。
+ * 统一单位：窗口底边到键盘顶部的距离（包含导航栏高度，未扣除 navigationBarBottom）。
+ * 调用方若已有导航栏 padding，用 `(height - navigationBarBottom).coerceAtLeast(0.dp)`。
+ * 三个候选源：RootWindowInsets(Type.ime)（不受 decor 消费影响）+ Compose WindowInsets.ime + displayFrame 兜底。
+ * 在 OnPreDraw 与 OnGlobalLayout 里都立即刷新，覆盖宿主 `ADJUST_NOTHING` 与 ViewTreeInsets 被消费的机型。
  */
 @Composable
 fun rememberKeyboardHeightDp(): State<Dp> {
     val view = LocalView.current
     val density = LocalDensity.current
-    // Compose insets（可能为 0/不更新，仅作候选之一）。
     val composeImePx = WindowInsets.ime.getBottom(density)
-    var detectedPx by remember { mutableIntStateOf(0) }
+    var rootImePx by remember(view) { mutableIntStateOf(0) }
+    var frameImePx by remember(view) { mutableIntStateOf(0) }
 
     DisposableEffect(view) {
         val root = view.rootView
-        val listener = ViewTreeObserver.OnGlobalLayoutListener {
-            val rect = Rect()
-            runCatching { root.getWindowVisibleDisplayFrame(rect) }
-            val navBarBottom = runCatching {
-                ViewCompat.getRootWindowInsets(root)
-                    ?.getInsets(WindowInsetsCompat.Type.navigationBars())
-                    ?.bottom ?: 0
-            }.getOrDefault(0)
-            // 键盘高度 = 根视图高度 - 可见区域底部 - 导航栏高度（可见区域含状态栏，故不扣 top）。
-            detectedPx = (root.height - rect.bottom - navBarBottom).coerceAtLeast(0)
+        var lastRootPx = -1
+        var lastFramePx = -1
+        val refresh: () -> Unit = {
+            runCatching {
+                val insets = ViewCompat.getRootWindowInsets(root)
+                val rPx = if (insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())) {
+                    insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                } else {
+                    0
+                }
+                val rect = Rect()
+                root.getWindowVisibleDisplayFrame(rect)
+                val fPx = if (root.height > 0) (root.height - rect.bottom).coerceAtLeast(0) else 0
+                if (rPx != lastRootPx) {
+                    lastRootPx = rPx
+                    rootImePx = rPx
+                }
+                if (fPx != lastFramePx) {
+                    lastFramePx = fPx
+                    frameImePx = fPx
+                }
+            }
+            Unit
         }
-        root.viewTreeObserver.addOnGlobalLayoutListener(listener)
-        onDispose { root.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+        val preDraw = ViewTreeObserver.OnPreDrawListener {
+            refresh()
+            true
+        }
+        val globalLayout = ViewTreeObserver.OnGlobalLayoutListener {
+            refresh()
+        }
+        refresh()
+        root.viewTreeObserver.addOnPreDrawListener(preDraw)
+        root.viewTreeObserver.addOnGlobalLayoutListener(globalLayout)
+        onDispose {
+            root.viewTreeObserver.removeOnPreDrawListener(preDraw)
+            root.viewTreeObserver.removeOnGlobalLayoutListener(globalLayout)
+        }
     }
 
-    val effectivePx = maxOf(composeImePx, detectedPx)
+    val effectivePx = maxOf(rootImePx, composeImePx, frameImePx)
     val keyboardHeightDp = with(density) { effectivePx.toDp() }
-    // 用 State 暴露高度：聊天页 LaunchedEffect(Unit) 里的 snapshotFlow 必须读取 State.value，
-    // 直接捕获 Dp 局部变量会拿到首次组合的 0.dp（永远不变化，滚动逻辑不会执行）。
-    val state = remember { mutableStateOf(keyboardHeightDp) }
-    SideEffect {
+    val state = remember(view) { mutableStateOfZeroDp() }
+    // 仅在变化时更新返回的 State（不会取消 LaunchedEffect(Unit) 里的收集协程）。
+    androidx.compose.runtime.SideEffect {
         if (state.value != keyboardHeightDp) state.value = keyboardHeightDp
     }
-    LaunchedEffect(composeImePx, detectedPx) {
+    LaunchedEffect(effectivePx) {
         Log.d(
             "ModernQQ",
-            "ime height: composeInsets=${composeImePx}px detected=${detectedPx}px dp=${keyboardHeightDp.value}",
+            "ime height: composeInsets=${composeImePx}px rootIme=${rootImePx}px frame=${frameImePx}px dp=${keyboardHeightDp.value}",
         )
     }
     return state
 }
 
-
+private fun mutableStateOfZeroDp(): androidx.compose.runtime.MutableState<Dp> =
+    androidx.compose.runtime.mutableStateOf(0.dp)

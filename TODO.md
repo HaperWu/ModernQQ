@@ -8,6 +8,17 @@
 - 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。
 
 ### 待办（按优先级）
+- [ ] 完成 v1.2.0（versionCode 39）GitHub Release、镜像仓同步、测试机安装 v1.2.0 及 GitHub #15–#19 评论/标签更新（发版完成后回写本节）。
+- [x] 本地完成 issue #16/#17/#18/#19 共 18 项代码修复（18 项明细与文件清单见 HANDOFF 顶部「未提交修复批次」），两套 UI 同步改，`compileDebugKotlin` / `assembleRelease` / `package_zygisk.py` 全过。
+- [ ] **用户点按验收 #16–#19 修复**（测试机当前 Zygisk-only、本批 APK 已装并冒烟通过）：按 HANDOFF「下一步」三组清单验收；验收后再决定 bump 版本、commit/push、发 Release 及在 GitHub #16–#19 评论更新。
+- [x] 本地完成 #15 iOS-like 崩溃自救/撤回通道并真机验证（详见 HANDOFF 顶部 #15 节）：手动 flag `cache/modernqq_safe_ui.flag`、崩溃循环计数自动回滚、首帧前早期检查、防 `commit()` 重入 StackOverflow、setter 即时 arm；`compileDebugKotlin` 与 `package_zygisk.py` 通过。
+- [x] 修复图片通知 `image=-` 根因：`refreshPostedNotificationImage` 原只改 `largeIcon` 不回填 `notifyLines.imagePath`（且永久去重），改为 `mergeNotifyImagePath` 写回行并用 `refreshOnly=true` 重建 `MessagingStyle` 触发 `setMessageData`；已编译打包并 `ksud` 装机（12:10）。
+- [ ] 观察一条真实图片消息的通知：logcat 确认出现 `notify: image path merged` 和 `notify: image uri ready`，下拉栏可见图片预览；用户验收点头像缩略图/大图。
+- [x] 修复过夜日志发现的图片通知附件 URI 失败（`com.tencent.tim.fileprovider` 硬编码，50 次报错）：`QqBridge.notificationFileUri` 改走 QQ `FileProvider7Helper` + `HostPaths.FILE_PROVIDER_AUTHORITIES` + SystemUI 授权，已编译打包并 `ksud` 装机。
+- [x] 图片通知内嵌大图修复完成真机验收（12:22 真实群图片消息：图片内嵌显示 + FileProvider7Helper URI ready + 回复/标为已读按钮齐全；为避免 ColorOS 同 id 更新降级按钮，refreshOnly 改用新 notifyId 并 cancel 旧 id）。
+- [x] 修复 QQ 原生 `id=517`（CHANNEL_ID_SHOW_BADGE、无 category、群名带「(N条新消息)」后缀）与模块 `m3tim` 双通知：放宽角标 channel 判定并剥标题后缀，修好 `notifyChatInfo` 回退名 30s 误缓存；13:06 真机日志 `held native handled by module id=517` 验证通过。
+- [x] 修复 QQ 不在后台只出 OPush 裸通知（无图片、无快捷回复）：根因是 ColorOS MCS 绕过 QQ 进程直发 `push_oplus_*`；方案为无头 `PushWarmupHook` 预热内核发模块 `m3tim` 通知 + `cancelNativeChatNotifications` 清理 OPush 裸通知（非模拟点击已验证无头启动不出 Activity、`ReplyReceiver` 已注册；真实 OPush 冷推送下的 `cancel opush chat` 待用户划掉后台后自然触发确认）。
+- [ ] #15 后续：随本批验收决定是否 bump 发版；发版后移除 `needs-info` 或评论引导报告者用恢复 flag 临时自救，并继续向 reporter 要 native tombstone 以排查 AGSL `Lens` shader 根因。
 - [x] 在真机触发 `:map` 地图 Activity，确认 `installMapSnapshot` 与 `:map` 进程日志（2027-01-01 01:00：`map process snapshot hook installed`、`location snapshot saved: maptest.png`，截图 1440x720）。
 - [x] 完整卸载模块 App 后验证 Zygisk 启动（2027-01-01 01:01：`settings preload unavailable`，UI 正常无 FATAL；已重装 release APK）。
 - [x] 按发布流程复核 `tools/package_zygisk.py` 产物与 `dexdump`（2027-01-01：`io.github.libxposed.api.*` 类 0 个，`libxposed.service.*` 32 个为独立 App 客户端 AIDL 类；payload 大小 9,241,308 B 单 `classes.dex`；已在模块目录热更新 payload 并 `adb install -r` 新 release APK 验证）。

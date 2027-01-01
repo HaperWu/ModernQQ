@@ -52,6 +52,9 @@ internal object NativeNotifyHook {
         Log.i(TAG, "notify: hold native chat id=$id tag=$tag")
         holdHandler.postDelayed({
             val item = held.remove(key) ?: return@postDelayed
+            if (!QqBridge.isNativeChatNotification(item.notification)) {
+                return@postDelayed
+            }
             val nativeTitle = item.notification.extras
                 ?.getCharSequence(Notification.EXTRA_TITLE)
                 ?.toString()
@@ -94,7 +97,13 @@ internal object NativeNotifyHook {
                     if (holdBypass.get() == true) return@intercept chain.proceed()
                     val notification = chain.args.lastOrNull() as? Notification
                     val channel = notification?.channelId
-                    if (notification != null && channel != null && channel in SUPPRESS_CHANNELS) {
+                    val isNativeChat = notification != null && channel != null &&
+                        channel in SUPPRESS_CHANNELS &&
+                        QqBridge.isNativeChatNotification(
+                            notification,
+                            chain.args.toMutableList().toTypedArray(),
+                        )
+                    if (isNativeChat && notification != null && channel != null) {
                         // 主进程已有模块监听：原生聊天通知先不发布，等模块处理；
                         // 避免系统先显示原生、几百毫秒后模块才发第二条。
                         if (QqBridge.shouldHoldNativeChatNotify()) {
@@ -116,7 +125,7 @@ internal object NativeNotifyHook {
                         } else {
                             null
                         }
-                        if (standby != null) {
+                        if (standby != null && standby.chatType in setOf(1, 2)) {
                             if (QqBridge.shouldSuppressStandbyAtAll(standby)) {
                                 Log.i(
                                     TAG,
@@ -146,9 +155,7 @@ internal object NativeNotifyHook {
                         }
                         runCatching { QqBridge.onNativeChatNotification(notification) }
                     }
-                    val suppress = channel != null &&
-                        channel in SUPPRESS_CHANNELS &&
-                        QqBridge.shouldSuppressNativeChatNotify()
+                    val suppress = isNativeChat && QqBridge.shouldSuppressNativeChatNotify()
                     if (suppress) {
                         if (loggedChannels.add(channel)) {
                             Log.i(TAG, "notify: suppress native chat channel=$channel")

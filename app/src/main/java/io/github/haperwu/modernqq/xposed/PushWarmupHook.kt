@@ -48,6 +48,13 @@ internal object PushWarmupHook {
                 val ready = runCatching { QqBridge.warmUpPushListener() }.getOrDefault(false)
                 if (ready) {
                     Log.i(TAG, "push: background listener ready (no ui)")
+                    // QQ 未在后台（无头启动）时，OPPO Push 裸通知可能先于内核消息到达；
+                    // 预热完成后立即清一次，并延迟补两次清理到达窗口内的残余裸通知。
+                    runCatching { QqBridge.cleanupNativeChatNotifications() }
+                    runCatching { Thread.sleep(1_500L) }
+                    runCatching { QqBridge.cleanupNativeChatNotifications() }
+                    runCatching { Thread.sleep(6_000L) }
+                    runCatching { QqBridge.cleanupNativeChatNotifications() }
                     return@Thread
                 }
                 val now = SystemClock.uptimeMillis()

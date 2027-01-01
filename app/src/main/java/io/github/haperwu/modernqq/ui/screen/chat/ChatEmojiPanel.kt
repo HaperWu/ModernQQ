@@ -150,14 +150,16 @@ internal fun rememberEmojiPanelData(): EmojiPanelData {
     var favoritesLoading by remember { mutableStateOf(false) }
     var packsLoading by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    val requestGeneration = remember { java.util.concurrent.atomic.AtomicInteger(0) }
     // 首次：读缓存（不触发 QQ 同步）。
     LaunchedEffect(source) {
         if (source == null) return@LaunchedEffect
+        val gen = requestGeneration.get()
         favoritesLoading = true
         packsLoading = true
         withContext(Dispatchers.IO) {
             source.loadFavoriteEmojis()
-        }?.let { favorites = it }
+        }?.let { if (requestGeneration.get() == gen) favorites = it }
         withContext(Dispatchers.IO) {
             source.loadStickerPacks()
         }?.let { packs = it }
@@ -173,12 +175,13 @@ internal fun rememberEmojiPanelData(): EmojiPanelData {
     // 面板打开 / 切到收藏/全部表情包：refresh 计数 +1 → IO 拉最新（失败保留旧数据）。
     LaunchedEffect(refreshTick, source) {
         if (refreshTick == 0 || source == null) return@LaunchedEffect
+        val gen = requestGeneration.incrementAndGet()
         favoritesLoading = true
         packsLoading = true
         val latestFavorites = withContext(Dispatchers.IO) {
             runCatching { source.refreshFavoriteEmojis() }.getOrNull()
         }
-        if (latestFavorites != null) favorites = latestFavorites
+        if (latestFavorites != null && requestGeneration.get() == gen) favorites = latestFavorites
         val latestPacks = withContext(Dispatchers.IO) {
             runCatching { source.loadStickerPacks() }.getOrNull()
         }

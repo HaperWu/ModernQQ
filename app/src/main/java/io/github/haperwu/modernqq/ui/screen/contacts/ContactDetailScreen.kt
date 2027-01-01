@@ -70,7 +70,7 @@ fun ContactDetailScreen(
     val liveSource = AppDataSources.contactSource
     // DataLine 设备会话（我的手机/电脑/平板）没有真实 QQ 资料：直接合成设备资料页。
     val dataLineKind = remember(uid) { DataLine.kindOf(uid) }
-    val isChatProfile = chatId.isNotBlank() && (uid.isNotBlank() || uin.isNotBlank())
+    val isChatProfile = (chatId.isNotBlank() || contactId.isBlank()) && (uid.isNotBlank() || uin.isNotBlank())
     var profile by remember(contactId, chatId, uid, uin) { mutableStateOf<UserProfile?>(null) }
     var detail by remember(contactId, isChatProfile) {
         mutableStateOf(
@@ -197,7 +197,7 @@ fun ContactDetailScreen(
         ContactDetail(
             contact = loaded.contact,
             timId = loaded.timId.ifBlank { loaded.contact.id },
-            remark = "",
+            remark = loaded.remark,
             phone = "",
             email = "",
             region = "",
@@ -231,7 +231,12 @@ fun ContactDetailScreen(
     val isGroupMemberProfile = isChatProfile && profile?.groupCode?.isNotBlank() == true
     // 备注接口需要 uid：聊天入口直接用 uid；联系人入口 id 形如 tim_friend_<uid>。
     val remarkUid = uid.ifBlank {
-        if (contactId.startsWith("tim_friend_")) contactId.removePrefix("tim_friend_") else ""
+        when {
+            contactId.startsWith("tim_friend_") -> contactId.removePrefix("tim_friend_")
+            profile?.contact?.id?.startsWith("tim_friend_") == true ->
+                profile!!.contact.id.removePrefix("tim_friend_")
+            else -> ""
+        }
     }
     val showRemarkEntry = !isSelf && isFriend && !isGroupMemberProfile &&
         remarkUid.isNotBlank() && AppDataSources.friendManageSource != null

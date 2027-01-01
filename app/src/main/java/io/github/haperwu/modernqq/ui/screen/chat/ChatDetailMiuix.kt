@@ -762,12 +762,23 @@ internal fun ChatDetailMiuix(
                     )
                     // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
                     .padding(bottom = navigationBarBottom)
-                    .offset {
-                        val shift = keyboardHeightState.value - navigationBarBottom
-                        if (shift > 0.dp) IntOffset(0, -shift.roundToPx()) else IntOffset.Zero
-                    },
+                    .padding(bottom = (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)),
             ) {
                 // 下拉加载更早消息：Miuix 的 PullToRefresh（与消息列表页/KSU 超级用户列表一致的样式）。
+                var lastAutoOlderAt by remember(chat.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
+                LaunchedEffect(listState, hasMoreOlder, isLoadingOlder, initialMessagesLoaded) {
+                    if (!hasMoreOlder || isLoadingOlder || !initialMessagesLoaded) return@LaunchedEffect
+                    snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE }
+                        .collect { firstIdx ->
+                            if (firstIdx <= 2) {
+                                val now = android.os.SystemClock.uptimeMillis()
+                                if (now - lastAutoOlderAt >= 1_200L) {
+                                    lastAutoOlderAt = now
+                                    onLoadOlder()
+                                }
+                            }
+                        }
+                }
                 val pullToRefreshState = rememberPullToRefreshState()
                 val loadOlderTexts = listOf(
                     stringResource(R.string.chat_load_older_pulling),
@@ -801,8 +812,7 @@ internal fun ChatDetailMiuix(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                        .scrollEndHaptic()
-                                .overScrollVertical(),
+                                        .scrollEndHaptic(),
                             // 首帧消息不被顶栏遮住；滚动时消息从顶栏下方穿过（玻璃顶栏可采样到内容）。
                             contentPadding = PaddingValues(
                                 start = 12.dp,
@@ -1681,7 +1691,7 @@ private fun InlinePartsBubbleMiuix(
                             lottiePath = part.superEmojiLottiePath,
                             imagePath = part.superEmojiImagePath,
                             contentDescription = part.faceDescription,
-                            fallbackText = "🙂",
+                            fallbackText = io.github.haperwu.modernqq.data.model.QqFaceEmoji.display(part.faceDescription).ifBlank { part.faceDescription.ifBlank { "🙂" } },
                             modifier = Modifier.fillMaxSize(),
                             clickToPlay = true,
                             playToken = facePlayToken,

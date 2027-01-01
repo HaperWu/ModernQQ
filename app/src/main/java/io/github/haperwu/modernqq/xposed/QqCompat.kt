@@ -181,7 +181,11 @@ internal object QqCompat {
         for (m in methods) {
             val out = runCatching { m.invoke(wrapper, listType) }.getOrNull() as? List<*> ?: continue
             val items = out.filterNotNull()
-            if (items.isNotEmpty()) {
+            // 只接受 RecentContactInfo 列表（带 getChatType()），避免拿到 wrapper 上无关的 Int->List 分表。
+            if (items.isNotEmpty() && items.all { item ->
+                    item.javaClass.methods.any { it.name == "getChatType" && it.parameterCount == 0 }
+                }
+            ) {
                 logNote("listtype-hit", "$P listType=$listType hit ${m.name}(int) count=${items.size}")
                 return items
             }

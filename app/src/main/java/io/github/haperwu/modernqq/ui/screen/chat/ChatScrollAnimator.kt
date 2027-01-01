@@ -89,3 +89,52 @@ internal suspend fun LazyListState.animateToBottomWithSpring(
         )
     }
 }
+
+/**
+ * 单调缓动跟到底部（新消息自动跟随专用）：
+ * 用固定时长的 `FastOutSlowInEasing` 曲线按累计位移差滚动，绝不超调、绝不用无动画 `scrollBy` 瞬移。
+ */
+internal suspend fun LazyListState.smoothFollowBottom(
+    durationMillis: Int = 220,
+    fallbackLastIndex: Int = layoutInfo.totalItemsCount - 1,
+) {
+    if (fallbackLastIndex < 0) return
+    withFrameNanos { }
+    if (!canScrollForward) return
+    val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+    if (fallbackLastIndex - lastVisibleIndex > 2) {
+        animateScrollToItem(fallbackLastIndex, Int.MAX_VALUE)
+        withFrameNanos { }
+        return
+    }
+    val layout0 = layoutInfo
+    val last0 = layout0.visibleItemsInfo.lastOrNull() ?: return
+    val initialGap = (last0.offset + last0.size - (layout0.viewportEndOffset - layout0.afterContentPadding))
+        .coerceAtLeast(0)
+        .toFloat()
+    if (initialGap <= 1f) return
+    val start = android.os.SystemClock.uptimeMillis()
+    var applied = 0f
+    while (canScrollForward) {
+        val elapsed = android.os.SystemClock.uptimeMillis() - start
+        if (elapsed >= durationMillis) break
+        val fraction = FastOutSlowInEasing.transform((elapsed.toFloat() / durationMillis).coerceIn(0f, 1f))
+        val target = initialGap * fraction
+        val step = target - applied
+        if (step > 0.5f) {
+            scrollBy(step)
+            applied += step
+        }
+        withFrameNanos { }
+    }
+    // 收尾只补一小段真实剩余距离（新消息中途再进来也不瞬移）。
+    val layout1 = layoutInfo
+    val last1 = layout1.visibleItemsInfo.lastOrNull()
+    if (canScrollForward && last1 != null && last1.index >= fallbackLastIndex) {
+        val remaining = (last1.offset + last1.size -
+            (layout1.viewportEndOffset - layout1.afterContentPadding)).toFloat()
+        if (remaining in 1f..(last1.size * 0.5f)) {
+            animateScrollBy(remaining, tween(durationMillis = 80))
+        }
+    }
+}

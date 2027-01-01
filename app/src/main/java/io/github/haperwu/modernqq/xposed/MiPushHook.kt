@@ -177,6 +177,10 @@ internal object MiPushHook {
             JUMP_TYPE_TROOP -> 2 to data?.optString("groupcode")?.toLongOrNull()
             else -> 0 to null
         }
+        if (chatType !in setOf(1, 2)) {
+            Log.i(TAG, LOG_PREFIX + "arrived skip non-chat push jumpType=$jumpType title=${invokeString(message, "getTitle").take(24)}")
+            return
+        }
         val uin = peerUin?.takeIf { it > 0L } ?: 0L
         val chatId = if (chatType > 0 && uin > 0L) {
             runCatching {

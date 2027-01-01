@@ -58,7 +58,10 @@ fun GroupAssistantScreen(
         val loaded = withContext(Dispatchers.IO) {
             runCatching { source.loadGroupAssistant() }.getOrNull()
         }
-        data = loaded
+        // 已展示非空列表时，瞬时桥空结果不清屏（原生查看群助手后 listType=2 可能短暂为空）。
+        if (loaded != null && (loaded.groups.isNotEmpty() || data == null)) {
+            data = loaded
+        }
         failed = loaded == null
         loading = false
     }

@@ -74,8 +74,15 @@ class SettingsRepositoryImpl : SettingsRepository {
         set(value) = prefs.edit { putBoolean("enable_double_back_exit", value) }
 
     override var pagerInterceptionMode: Int
-        get() = prefs.getInt("pager_interception_mode", 1)
-        set(value) = prefs.edit { putInt("pager_interception_mode", value.coerceIn(0, 2)) }
+        get() = if (UiAppearanceRecovery.shouldUseSafeAppearance(appContext(), prefs)) {
+            0
+        } else {
+            prefs.getInt("pager_interception_mode", 1)
+        }
+        set(value) {
+            prefs.edit { putInt("pager_interception_mode", value.coerceIn(0, 2)) }
+            UiAppearanceRecovery.onRiskySettingEdited(appContext(), prefs)
+        }
 
     override var enableBlur: Boolean
         get() = prefs.getBoolean("enable_blur", false)
@@ -86,7 +93,8 @@ class SettingsRepositoryImpl : SettingsRepository {
         set(value) = prefs.edit { putBoolean("enable_floating_bottom_bar", value) }
 
     override var enableFloatingBottomBarBlur: Boolean
-        get() = prefs.getBoolean("enable_floating_bottom_bar_blur", false)
+        get() = !UiAppearanceRecovery.shouldUseSafeAppearance(appContext(), prefs) &&
+            prefs.getBoolean("enable_floating_bottom_bar_blur", false)
         set(value) = prefs.edit { putBoolean("enable_floating_bottom_bar_blur", value) }
 
     override var enableLauncherFloatingToolbar: Boolean
@@ -122,8 +130,15 @@ class SettingsRepositoryImpl : SettingsRepository {
         set(value) = prefs.edit { putInt("navigation_bar_mode", value.coerceIn(0, 2)) }
 
     override var floatingNavigationBarStyle: Int
-        get() = prefs.getInt("floating_navigation_bar_style", 1)
-        set(value) = prefs.edit { putInt("floating_navigation_bar_style", value.coerceIn(0, 2)) }
+        get() = if (UiAppearanceRecovery.shouldUseSafeAppearance(appContext(), prefs)) {
+            0
+        } else {
+            prefs.getInt("floating_navigation_bar_style", 1)
+        }
+        set(value) {
+            prefs.edit { putInt("floating_navigation_bar_style", value.coerceIn(0, 2)) }
+            UiAppearanceRecovery.onRiskySettingEdited(appContext(), prefs)
+        }
 
     override var floatingNavigationBarPosition: Int
         get() = prefs.getInt("floating_navigation_bar_position", 0)

@@ -200,6 +200,8 @@ internal object UiHost {
 
         // 模块 UI 里所有 ThemeController / SettingsRepository 都从这里取 Context。
         AppEnvironment.init(moduleContext)
+        // #15：ComposeView 挂载/首帧 draw 前先跑 iOS-like 崩溃自愈与手动恢复标记检查。
+        io.github.haperwu.modernqq.data.repository.UiAppearanceRecovery.checkAndApplyEarly(moduleContext)
         // 第 3 步：把真实 QQ 数据接入 UI（会话列表 → 之后的消息/联系人/发送）。
         QqBridge.install()
         io.github.haperwu.modernqq.data.source.AppDataSources.nativeUiSource = QqNativeUiSource

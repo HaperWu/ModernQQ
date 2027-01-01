@@ -183,7 +183,7 @@ fun ContactsPagerMiuix(
             )
         },
         popupHost = {
-            val searchResults = filterContacts(allContacts, searchStatus.searchText)
+            val searchResults = if (searchStatus.searchText.isBlank()) emptyList() else filterContacts(allContacts, searchStatus.searchText)
             searchStatus.SearchPager(
                 onSearchStatusChange = onSearchStatusChange,
                 defaultResult = {},

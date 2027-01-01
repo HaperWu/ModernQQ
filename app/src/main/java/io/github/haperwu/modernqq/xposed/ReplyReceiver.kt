@@ -52,7 +52,12 @@ internal object ReplyReceiver {
         if (processName(app) != HostPaths.PACKAGE) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == ACTION_MARK_READ) handleMarkRead(context, intent) else handle(context, intent)
+                if (intent.action == ACTION_MARK_READ) {
+                    val pendingResult = goAsync()
+                    handleMarkRead(context, intent, pendingResult)
+                } else {
+                    handle(context, intent)
+                }
             }
         }
         // 通知 action 的 Intent 带 data=modernqq://reply/<chatKey>/<hash>；
@@ -81,11 +86,20 @@ internal object ReplyReceiver {
             .invoke(null) as? String
     }.getOrNull()
 
-    private fun handleMarkRead(context: Context, intent: Intent) {
+    private fun handleMarkRead(
+        context: Context,
+        intent: Intent,
+        pendingResult: BroadcastReceiver.PendingResult,
+    ) {
         val chatId = intent.getStringExtra(EXTRA_CHAT_ID).orEmpty()
-        if (chatId.isBlank()) return
+        val revision = intent.getStringExtra(EXTRA_REVISION).orEmpty()
+        if (chatId.isBlank()) {
+            pendingResult.finish()
+            return
+        }
         if (!QqBridge.replyRouteMatches(chatId, intent.data)) {
             Log.w(TAG, "notify: rejected mark-read route chat=$chatId data=${intent.data}")
+            pendingResult.finish()
             return
         }
         Log.i(TAG, "notify: mark read received chat=$chatId")
@@ -96,10 +110,19 @@ internal object ReplyReceiver {
                 ok = QqBridge.setChatUnread(chatId, false)
             } catch (t: Throwable) {
                 Log.e(TAG, "notify: mark read failed chat=$chatId: ${t.javaClass.simpleName} ${t.message}", t)
+            }
+            try {
+                if (ok) {
+                    Log.i(TAG, "notify: mark read chat=$chatId ok=true, clearing notification")
+                    QqBridge.clearModuleNotification(chatId, revision.ifBlank { null })
+                } else {
+                    // 断网/内核失败时保留原通知和「标为已读」按钮，允许用户稍后重试。
+                    Log.i(TAG, "notify: mark read chat=$chatId failed, keeping notification")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "notify: clear notification failed chat=$chatId: ${t.message}")
             } finally {
-                Log.i(TAG, "notify: mark read chat=$chatId ok=$ok, clearing notification")
-                runCatching { QqBridge.clearModuleNotification(chatId) }
-                    .onFailure { Log.w(TAG, "notify: clear notification failed chat=$chatId: ${it.message}") }
+                runCatching { pendingResult.finish() }
             }
         }, "m3tim-mark-read").apply { isDaemon = true }.start()
     }

@@ -175,3 +175,17 @@
 - 选择：`requestImageUrlDownload` 对无 `rkey` 的 `multimedia.nt.qq.com.cn` 直接跳过，下载先写 `.part` 再 rename，失败清理去重 key 与回调；通知无本地图片时改调 `requestPicThumb`（一次内核请求覆盖缩略图 2 + 原图 1，自带 `pic:` 去重），仅在带 `rkey` 签名 URL 时才走 HTTP；内核下载完成（downType=1/2）和带 rkey 下载完成回调只调 `refreshPostedNotificationImage`，用 `Notification.Builder.recoverBuilder` 给同一活动通知补 `largeIcon`（`setOnlyAlertOnce(true)`），并用 `notifyImageRefreshedIds` 防重复。
 - 原因：图片下载本就该走 `IKernelMsgService.getRichMediaElement`（NTKernel 负责 rkey/鉴权）；原地补 `largeIcon` 不触碰 `notifyLines`/聚合未读数/会话列表，避免重发通知导致的重复消息行与未读虚增。
 - 影响文件：`xposed/QqBridge.kt`（`requestImageUrlDownload`、`handleRichMediaDownloadComplete`、`scheduleNotificationImageRefresh`、新增 `refreshPostedNotificationImage`/`refreshPendingNotifyImagesForElement`）。真机 Zygisk 下验证前台与后台窗口 `image url download failed` 均为 0，原生通知被抑制并由模块通知接管；带图片消息触发的 `refreshPostedNotificationImage` 实际大图回填留待用户后续发图验收。
+
+## 决策 10：通知原生通知压制与刷新机制（v1.2.0，2027-01-01）
+
+- **背景**：
+  1. QQ NT 推送的原生通知（`CHANNEL_ID_SHOW_BADGE`）`category` 为空、标题带 `「(N条新消息)」` 后缀，按 `CATEGORY_MESSAGE` + 精确群名匹配全部漏判，造成模块与原生双通知。
+  2. ColorOS SystemUI 对同一 `notifyId` 原地更新（`onEntryUpdated`）会把通知按钮降级为只剩「浮窗回复」。
+  3. QQ 不在后台时 ColorOS MCS 绕过 QQ 进程直发 `push_oplus_*` 裸通知，服务端载荷无图片 URL 且无内联回复。
+  4. 图片通知到达时内核图片尚未下载完（晚约 120ms 落盘），首次 `imagePath` 为空。
+- **选择**：
+  1. 图片路径就绪后由 `mergeNotifyImagePath` 回填 `notifyLines` 并触发 `refreshOnly` 重发：`refreshOnly` 使用**新 `notifyId`** 分配后立即 `cancel` 旧 id，配 `setOnlyAlertOnce(true)` 避免响铃震动；`setData` 图片 URI 走 QQ `FileProvider7Helper` 与 `HostPaths.FILE_PROVIDER_AUTHORITIES` 并显式授权 SystemUI。
+  2. `CHANNEL_ID_SHOW_BADGE` / `CHANNEL_ID_HIDE_BADGE` 非摘要非推广非通话的通知直接纳入压制/清理，匹配标题前剥除 `(\d+条新消息)` 后缀；`notifyChatInfo` 不缓存回退名「新消息」。
+  3. QQ 不在后台：保留无界面 `AuthenticationService` / 推送进程拉起下的 `PushWarmupHook` 内核监听预热，预热就绪发模块 `m3tim` 通知并清理 `push_oplus_*` 裸通知（`isNotificationTakeoverEnabled` 关闭时不清理）。
+- **原因**：既不破坏原生通知的声音/权限与回退语义，又兼容 ColorOS 通知栏的 UI 行为；无图片 URL 的外部推送只能靠拉取 QQ 内核消息补齐图片与回复入口。
+- **影响文件**：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`、`NativeNotifyHook.kt`、`PushWarmupHook.kt`、`ReplyReceiver.kt`。

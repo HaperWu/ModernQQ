@@ -1,3 +1,139 @@
+## 当前版本状态：v1.2.0（versionCode 39）发版进行中（2027-01-01）
+
+- 本批已将此前未提交的 #15、#16–#19 修复及后续真机回归发现的通知修复（图片内嵌大图、原生 `id=517` 双通知、无头 `m3tim` 替代 `push_oplus` 裸通知）一并纳入 v1.2.0。
+- 版本号：`app/build.gradle.kts` `versionCode = 39` / `versionName = "1.2.0"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=1.2.0` / `versionCode=39`。
+- 关键架构决策已追加到 `DECISIONS.md` 决策 10（通知刷新换 id、原生角标 channel 压制、`push_oplus` 替换策略）。
+- 本批验证命令：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL`；
+  - `python3 tools/package_zygisk.py`（内含 `:app:assembleRelease`）→ 成功；
+  - release APK 4,922,325 B，sha256 `cc4304c560e8c830d37bcb64f31b67c4839e615f43522a3d0d9126d5b3c08972`；
+  - Zygisk ZIP `ModernQQ-v1.2.0-zygisk.zip` 9,429,192 B，sha256 `448960b16f362e7e60b38e5e8e367374931463591f59141b10c660aafaa0e9cf`（内部 `module.prop` `version=v1.2.0` / `versionCode=39`）；
+  - `dexdump` 检查 release APK `classes.dex` 中 `Lio/github/libxposed/api/` 类定义数 = `0`。
+
+## 未提交修复：图片通知始终无图（imagePath 不回填）根因与修复（2027-01-01 12:10）
+
+- **用户反馈与日志实证**：用户回复「没有」（图片通知没图）。统计 PID 8455 在 11:03–12:03 间的日志：`notify: post` 共 83 条，其中 7+ 条 `body=[图片]` 纯图片消息，但 `image=` 全部为非路径的 `-`（`post_with_image=0`）；即图片路径从未进入 `NotifyPreview`。
+- **根因链**（`QqBridge.kt`）：
+  1. 新到图片消息首次构建通知时本地未下载，`notifyPreview` 走 `resolvePicPart` 得到 `imagePath=null`（日志 `notify: pic unresolved source=null thumbs=null url=/download?...`），随后 `scheduleNotificationImageRefresh` 调 `requestPicThumb`（内核下载 120–400ms 后即 `richmedia complete ... err=0 downType=2` 成功）。
+  2. 下载完成回调 `refreshPendingNotifyImagesForElement` → `refreshPostedNotificationImage` 原来只用 `recoverBuilder().setLargeIcon(bitmap)` 改大图，**从不写回 `notifyLines` 对应 `msgId` 行的 `imagePath`**，所以 `buildMessagingStyle` 的 `setMessageData`（29255–29259）永远拿不到路径；且 ColorOS 的 `MessagingStyle` 模板不显式展示 `largeIcon`；下一条文本消息再来重建时通知又被覆盖回纯文字。另外 `notifyImageRefreshedIds` 对同一 notifyId 永久去重，多图/后续图片无法再刷新。
+  3. `maybePostMessageNotification` 的 `refreshOnly=true` 分支直接复用旧 `notifyLines` 列表不更新 `imagePath`（尽管 `appendNotifyLine` 本就支持按 `msgId` 更新行），且摘要文本会被旧图片覆盖。
+- **本次改动**（仅 `QqBridge.kt`）：
+  - 新增 `mergeNotifyImagePath(chatId, msgId, imagePath)`：按 `msgId` 更新 `notifyLines` 中尚无图的对应行，有变化才返回 true。
+  - `refreshPostedNotificationImage`：移除永久去重集合和 `recoverBuilder` 方案，改为解析到 `imagePath` 后调用 `mergeNotifyImagePath` 写回行，再调 `maybePostMessageNotification(chatId, record, refreshOnly = true)` 原地重建通知（保留未读计数、不重发提示音），日志新增 `notify: image path merged ...`。
+  - `maybePostMessageNotification`：`refreshOnly` 分支也先 `mergeNotifyImagePath`，且当行列表非空时用 `lines.last()` 生成最新 `summaryText`，避免历史图片下载完成时把摘要倒退回旧消息。
+  - 加上前一节的 `notificationFileUri`（QQ `FileProvider7Helper` + `HostPaths.FILE_PROVIDER_AUTHORITIES` + `isNotifyUriReadable` + SystemUI 授权）一起生效。
+- **构建与部署**：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 11s`。
+  - `python3 tools/package_zygisk.py`（含 `assembleRelease`）→ `PKG_EXIT=0`，`dexdump` 查 `Lio/github/libxposed/api/` 类数 = `0`；最终 ZIP sha256 `d84293cf24fab9261ad5ef192a8bf0d13def6b8a601377c36ad850f5d78a5865`（size 9,429,411 B）。
+  - `pm install -r` 模块 App + `ksud module install` + `reboot` 完成；重启后 QQ 主进程 PID 8721、`:MSF` 9342、另一子进程 10154 均 `loader backend claimed: zygisk-lsplant`，无 FATAL。
+
+## 未提交修复：QQ 不在后台时 OPPO Push 无图/不能快捷回复（2027-01-01 12:45）
+
+### 13:01 双通知修复追加
+- 用户反馈「现在通知栏有两个 QQ 通知」：`dumpsys` 证实同群同时存在 QQ 原生 `id=517`（`channel=CHANNEL_ID_SHOW_BADGE`）与模块 `m3tim` 通知。
+- 根因 1：QQ NT 推送原生通知 `id=517` 的 `category` 为 `null`，且 `title` 带 `「(7条新消息)」` 后缀，导致 `isNativeChatNotification` 和 `nativeNotificationMatchesChat` 双双漏判，`NativeNotifyHook` 直接放行、`cancelNativeChatNotifications` 也不清它。
+- 根因 2：`notifyChatInfo` 在 `recentChatsCache`/`chatMeta` 未就绪时把回退名「新消息」写进 30s 缓存，导致模块通知标题一直是 `「新消息：xxx」` 且 nativeTitle 弱匹配对不上。
+- 修复（均在 `QqBridge.kt`）：剥掉标题尾部 `（\s*\(\d+条新消息\)$）` 后缀后再匹配；`CHANNEL_ID_SHOW_BADGE/HIDE_BADGE` 不受 `CATEGORY_MESSAGE` 限制（仍排除 summary/promo/recommendation/call 及模块自身通知）；全量清扫无条件清理非摘要的这两个原生聊天 channel；`notifyChatInfo` 不缓存回退名「新消息」，并在无头冷启动缓存为空时 20s 节流异步触发 `loadRecentChats()` 清缓存。
+- 真机验证（13:06，已 `ksud module install` + `reboot` 装机，新 APK 4,922,321 B / ZIP sha256 `4c4b49b235e941df8abbb3f51af943b8640c5245a4222bdcd080efa86df211cd`）：
+  - 无头冷启动（不开 UI，焦点留在桌面）后群消息自然到达：首条 `title=新消息` → 90ms 后 `loadRecentChats` 填充 → 第二条即恢复 `title=PenOSCrack 交流群`；
+  - 日志出现 `notify: held native handled by module id=517`，QQ 原生 `id=517` 被 4s 暂存后丢弃，不再落到通知栏。
+
+### 根因（真机取证）
+- OPPO 的离线推送由 ColorOS 的 `com.heytap.mcs` 系统进程**直接以 QQ 包名发布**，channel = `push_oplus_category_important`（`opPkg=android` / `uid=10370`），完全绕过 QQ 进程里的 `NotificationManager.notify` hook。
+- 用 `aapt2` 和 MCS 数据库取证：腾讯推给 OPPO Push 的服务端载荷里 `logo` 全为 `null`、无图片 URL，`extras` 只有 `title`/`text`（如 `冰岛未语: [图片]`）、加密点击参数，**本身不含图片也不含内联回复**。
+- 只要用户没打开 QQ 主进程，屏幕通知栏就只有这种 `push_oplus` 裸通知（无图片、无快捷回复）。
+- 但 QQ 的 `AuthenticationService`（`com.tencent.mobileqq.contactsync.authenticator.AuthenticationService`，exported 且无权限要求）可以在**不弹任何 Activity**的情况下把 QQ 主进程无头拉起；模块已有的 `PushWarmupHook` 会在 `Application.onCreate` 后无 UI 预热内核监听（`push: background listener ready (no ui)`），随后 QQ 自己拉取离线消息、模块发出带图 + `回复`/`标为已读` 的 `m3tim` 通知。
+
+### 改动
+1. `QqBridge.cancelNativeChatNotifications`（`QqBridge.kt`）：全量清理（`onlyChatId == null` 且接管开启）时额外识别并取消 OPush 裸消息通知（`channel.startsWith("push_oplus")` 或 `extras` 含 `opushMsgTime`，排除 `GROUP_SUMMARY`）。`m3tim` 每次 `notify` 后及 +1.5s 延迟本就会调该清理。
+2. `PushWarmupHook.kt`：无头预热就绪（`ready`）后立即调用 `QqBridge.cleanupNativeChatNotifications()`，并延迟 +1.5s、+7.5s 各补清一次（清理唤醒期间先到达的 OPush 裸通知）；`isNotificationTakeoverEnabled()` 关闭时不清理（保留系统默认推送行为）。
+
+### 构建与真机验证
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 11s`；`python3 tools/package_zygisk.py` → 成功（ZIP 9,430,354 B，sha256 `bd35dc83b0703dfb2707f02051af6731fe8fb9f44b994519f0de2df87f39ad5b`）。
+- 部署：`pm install -r` + `ksud module install` + `reboot`（12:44 装机）。
+- 无头冷启动验证（非模拟点击）：`am force-stop com.tencent.mobileqq`（确认 PID 为空）→ 仅 `am startservice -f 32 -n com.tencent.mobileqq/.contactsync.authenticator.AuthenticationService` → 20 秒后：
+  - `mCurrentFocus` 仍为桌面 `com.android.launcher.Launcher`（无任何界面弹出）；
+  - QQ 主进程 PID 10495 存活，日志 `loader backend claimed: zygisk-lsplant`、`push: kernel msg listener registered`、`push: background listener ready (no ui)`。
+- `dumpsys activity broadcasts` 确认无头主进程内 `ReplyReceiver` 动态广播已注册（action `io.github.haperwu.modernqq.action.REPLY` / `.MARK_READ`，scheme `modernqq` authority `reply`），模块通知的回复 PendingIntent 带 `FLAG_MUTABLE` + 显式包名。
+- 12:53 后续观察：无头预热后 QQ 主进程在后台持续存活（未打开任何界面）；7.5 分钟观察窗内群无新 OPush 离线推送（`OPUSH_LEFT=0`，通知栏中现存 1 条 `m3tim` 且 `actions=2`）。新加的 `cancel opush chat` 等待真实 OPush 冷推送时自然触发（用户可划掉 QQ 后台卡片后让群友发一张图验收）。
+- 边界说明：若用户在系统设置里「强行停止」QQ（`stopped=true`），Android 会禁止 OPPO Push/服务拉起 QQ，离线推送本就无法由 QQ 处理；正常划掉卡片（非强行停止）时走 OPPO Push → MCS → QQ 服务/预热流程。
+
+## 未提交修复：通知图片 URI 的 TIM 遗留 FileProvider 硬编码（2027-01-01 10:58）
+
+- **过夜证据**：测试机连续 8h14m 未重启，QQ PID 9894（02:37 启动）存活无 FATAL，`logcat -b crash` 为 0；但主 logcat 出现 **50 次** `notify: image uri failed: IllegalArgumentException Couldn't find meta-data for provider with authority com.tencent.tim.fileprovider`（真实图片消息通知触发）。
+- **根因**：`QqBridge.notificationFileUri` 硬编码 TIM 的 `"com.tencent.tim.fileprovider"`（QQ manifest 不存在，违反规则 14 收口到 `HostPaths`）；导致图片消息通知的 `MessagingStyle.setData` 附件 URI 全部生成失败，通知缩略图缺图。除 class/activity 反射名外，源码已无其它硬编码宿主 FileProvider authority。
+- **改动**（仅 `QqBridge.kt`）：`notificationFileUri` 改为先用宿主 `FileProvider7Helper.getUriForFile`，再按 `HostPaths.FILE_PROVIDER_AUTHORITIES` 回退；新增 `isNotifyUriReadable`（`contentResolver.openInputStream` 本进程验证）与 `grantNotifyUriToSystemUi`（显式授权 `com.android.systemui` 读权限）；首成功时输出一次日志 `notify: image uri ready via ...`。
+- **装机后验证（10:58–11:02）**：重启后 Zygisk 正常注入（主进程 PID 8455、`:MSF` 9589），无 FATAL；收到 13 条真实群文本消息通知（`image=-`），`image uri failed` 与 `FileProvider uri failed` 计数为 0。`notificationFileUri` 仅当 `notifyLines` 历史行含 `imagePath` 时调用（29255 行），重启后内存历史已清空，这 3 分钟内群里尚无新图片消息，因此 `notify: image uri ready via ...` 分支仍需下一条真实图片消息（或用户在聊天页收到/点开图片消息）触发确认，截图 `/tmp/notifyuri-smoke.png`。
+- **构建/部署**：`compileDebugKotlin`（BUILD SUCCESSFUL 13s）与 `python3 tools/package_zygisk.py`（内部 `assembleRelease` BUILD SUCCESSFUL）通过；APK sha256 `d3290137c2b1326b00695de91ed9737e20f482dc83d5d574ed700ca134ac2136` 后一次最终 ZIP 为 `f963d197cfa39f8dd17c77eabf32700e1c3d42e0f4748de7a92408a0a043e44f`。装机方式：`su -c 'pm install -r ...'` + `ksud module install ...` + `reboot`（未直接热覆盖 modules 目录）。
+
+- **12:22 最终验收通过**（自然到达的真实群消息，未模拟点击）：WhiteGX 发的图片首帧 `image=-`（id `-2076424152`）→ 17ms 后 `notify: image path merged` → 280ms 后 `notify: image uri ready via FileProvider7Helper` → `refreshOnly` 换新 id `-2076424151` 重发并 cancel 旧 id。`dumpsys notification` 确认新 id 的 `actions` 含 `[0] "回复"` 与 `[1] "标为已读"`、`android.largeIcon` 存在、消息 Bundle 带 `uri=content://com.tencent.mobileqq.fileprovider/...` 与 `type=image/*`。通知栏截图 `/tmp/notify-image-shade-final.png`：图片大图直接内嵌显示、发送者头像正常、底部「浮窗回复」「回复」「标为已读」三个按钮齐全（截图后已 `cmd statusbar collapse` 收起通知栏）。
+
+## 未提交修复：issue #15（iOS-like 崩溃自救与撤回通道，2027-01-01 02:36，已装机验证）
+
+> 与 #16–#19 同批在本地工作区，**未 commit / 未 push**，versionCode 38 / versionName 1.1.5。测试机 `7d047e79` 当前 **Zygisk-only**（经 `ksud module install` + `reboot` 更新到含 #15 的最终包，LSPosed 带 `disable` 标记），模块 App 已装最新 release APK。
+
+### 根因与范围核实
+- 「iOS-like 外观」指 Miuix 悬浮底栏 `floating_navigation_bar_style == 2`（`enable_floating_bottom_bar=true` 时走 `FloatingBottomBar` 多层 backdrop + AGSL `Lens` shader），不是独立 `UiMode`；`ui_mode` 只有 `miuix`/`material`。开启后写进 QQ 的 `modernqq_host.xml`（本地优先于模块远端），所以只清模块 App 数据无效、只能清整个 QQ 数据。
+- `pager_interception_mode == 2` 不是风险源：miuix `PagerInterceptionMode` 枚举只有 `Native(0)`/`CrossAxis(1)`，`MainActivity.kt` 会把 2 回退为 `Native`。
+- reporter 原始崩溃栈尚未提供（#15 保留 `needs-info` 标签等 reporter 提供具体 native 堆栈以根治 shader/渲染问题）；本批交付的是完整的防锁死/自愈/撤回通道，避免再次被迫清空 QQ 数据。
+
+### 改动文件与内容
+1. `app/src/main/java/io/github/haperwu/modernqq/data/repository/UiAppearanceRecovery.kt`：
+   - **手动恢复标记**：`<cacheDir>/modernqq_safe_ui.flag`（宿主下即 `/data/user/0/com.tencent.mobileqq/cache/modernqq_safe_ui.flag`），触发后同步 `.commit()` 回滚为 `floating_navigation_bar_style=0`、`pager_interception_mode=0`、`enable_floating_bottom_bar_blur=false`，写恢复报告 `<cacheDir>/modernqq_recovery_report.txt` 并删除 flag。
+   - **防重入 StackOverflow 修复**：`fallbackLatched = true` 与删除 flag 移到 `prefs.edit()...commit()` **之前**（否则 `HostSettingsPrefs.commit()` 同步回调 listener 重读 getter 会无限递归）。
+   - **崩溃循环自动回滚**：存活确认窗口 `60s`，有效时间窗 `120s`，连续 2 次未确认存活即在下次启动自动回滚。
+   - **setter 即时 arm**：新增 `onRiskySettingEdited(context, prefs)`，`isRisky` 只看 `barStyle == 2`；进程内开启 iOS-like 立即写入 `risky_active=true`（不依赖下次进程首次读 getter）。
+   - **早期检查**：新增 `checkAndApplyEarly(context)`。
+2. `app/src/main/java/io/github/haperwu/modernqq/data/repository/SettingsRepositoryImpl.kt`：
+   - `pagerInterceptionMode` 与 `floatingNavigationBarStyle` setter 调 `onRiskySettingEdited`；`enableFloatingBottomBarBlur` getter 也走 `shouldUseSafeAppearance` 保护（避免回滚首帧残留 blur=true）。
+3. `app/src/main/java/io/github/haperwu/modernqq/xposed/UiHost.kt`：
+   - `AppEnvironment.init(moduleContext)` 后立即调用 `UiAppearanceRecovery.checkAndApplyEarly(moduleContext)`，在 ComposeView 首帧组合/draw 前完成回退。
+
+### 验证命令与结果（均为非交互配置级测试，未模拟点击）
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL`；`python3 tools/package_zygisk.py` → 成功（ZIP sha256 `1f74e1d61f60fba34462dfd2d4d160ded689da87d05272e59c11461c64814d5d`）。
+- 装机：`adb push app-release.apk` + `su -c 'pm install -r ...'`；Zygisk 更新：`ksud module install ModernQQ-v1.1.5-zygisk.zip` + `reboot`（注意：**不要直接 `cp` 热覆盖运行中的 `/data/adb/modules/modernqq_zygisk` 文件**，本次实测会导致 ZygiskSU `libzygisk.so` 在 `Zygote_nativeSpecializeAppProcess` 内 SIGSEGV，地址 `0x45060`；`ksud` + 重启后完全正常）。
+- 手动 flag 验证（最终 APK）：在 QQ `cache/` 放 `modernqq_safe_ui.flag` 后重启 QQ，logcat 输出：
+  `W ModernQQ: ui appearance recovery applied: manual recovery file /data/user/0/com.tencent.mobileqq/cache/modernqq_safe_ui.flag (bar 2->0, pager -1->0)`
+  `modernqq_host.xml` 落盘 `style=0`/`pager=0`，flag 已删，报告文件写入 `before: style=2` → `after: style=0...`；截图 `/tmp/ioslike-recovery-test.png` UI 正常，无 FATAL。
+- 崩溃计数回滚验证：预置 `fail_count=1`/`risky_active=true` 后下次启动自动回滚并写 `reason=consecutive risky appearance crashes (2)` 报告。测试后已恢复测试机原始 `modernqq_host.xml`（`style=2`）并重启 QQ，PID 9894 正常存活、iOS-like 在本机正常工作。
+
+### 给 #15 报告者的临时自救（适用于未含本修复的版本）
+- root 执行 `touch /data/user/0/com.tencent.mobileqq/cache/modernqq_safe_ui.flag`（chown 给 QQ 用户）后 `am force-stop com.tencent.mobileqq` 再启动；或直接把 `modernqq_host.xml` 中 `floating_navigation_bar_style` 改为 `0`、`enable_floating_bottom_bar_blur` 改为 `false`（不要只删 key，删 local 会回落读模块远端仍为 2）。
+- 仍请报告者提供开启 iOS-like 崩溃时的 native tombstone / logcat（若含 `Lens` AGSL shader 或 GPU fault 栈，再做渲染层根治）。
+
+## 未提交修复批次：issue #16–#19（2027-01-01 02:22，已装机，待用户验收）
+
+> 代码均在本地工作区，**未 commit / 未 push**，versionCode 保持 38 / versionName 1.1.5（仅工作区覆盖装机）。测试机 `7d047e79` 当前为 **Zygisk-only**（`modernqq_zygisk` 已更新本批 payload 且启用，`zygisk_lsposed/disable` 已存在），模块 App 已装本批 `app-release.apk`。
+
+### 代码改动（Material / Miuix 同步）
+- **#19（w2 / w8 / w10，联系人/搜索/群助手）**：
+  - `ContactsPager.kt`、`ContactsMiuix.kt`、`ContactDetailScreen.kt`、`GroupAssistantScreen.kt`、`QqBridge.kt`：好友空态/资料相关兜底（w2）、搜索上限与分页超时回退（w8）、群助手列表分页与缓存状态（w10）。注：先前误把 `UiAppearanceRecovery.kt` 归入 w2，它实际归属 issue #15（见下节）。
+- **#18（H10 / H-03 / H3，通知）**：
+  - `QqBridge.kt`：H10 修复通知频道注册状态与设置页打开目标 channel；H-03 新消息到达时用 `repostActiveNotifications` 按最新正文原地重发已有活跃通知（替代只追加截断摘要），DELETE 自广播、`clearModuleNotification` 同步取消注册表通知；`ReplyReceiver.kt` 同步广播/刷新参数。
+  - `NativeNotifyHook.kt`、`MiPushHook.kt`、`QqBridge.buildStandbyNotification`：H3 在 `:MSF` 待机通知构建后投递到主进程（`MainNotifyRegistry`）统一替换样式并走 `remoteService`/模块点击入口，保留原生 tag/id/channel。
+- **#16（w3 / w4 / w5 / w9 / w11，聊天与消息）**：
+  - `Message.kt`、`QqBridge.kt`：w3 首帧头像兜底 `selfAvatarPath`/`SelfAvatar.resolve`（`Message.kt` 字段与 `ChatDetailScreen` 同步）；w9 图文混排 `+1` 走消息元素（不再把 `[图片]` 当纯文本重发）。
+  - `KeyboardInsets.kt`、`ChatAutoFollow.kt`、`ChatScrollAnimator.kt`、`ChatDetailScreen.kt`：w4 键盘弹出高度变化时底对齐抬升末条；w5 键盘打开时新消息平滑跟随避免抖动。
+  - `QqBridge.loadOlderMessagesInternal`：w11 拉取 `count+1` 去重推进 `nextSeq`，空页/游标不推进才置 `nextSeq=0` 结束，错误返回 `null`（`hasMoreOlder` 不误判到底）；`ChatDetailMaterial.kt` 与 `ChatDetailMiuix.kt` 同步去掉分页列表 `overScrollVertical` 多余嵌套并补自动加载历史 effect。
+- **#17（w13 / w7 / H5 / w1 / w12，图片/文件/表情）**：
+  - `QqBridge.kt`：w13 原图缓存按 elementId 隔离（非 1 下载类型不写 `downloadedImageOrig[msgId]`、多图不回退他人原图），移除 `pendingRichMediaPaths` 缩略图短路，HTTP 原图原子 tmp→rename 防半截残片。
+  - `QqBridge.kt` + `ChatDetailScreen.kt`（w7）：新增 `receivedFileCache` 与接收目录（`Android/data/.../QQfile_recv`、`/sdcard/Tencent/QQfile_recv`）磁盘扫描，聊天中无 `mediaPath` 的 FILE 消息后台回填，Material/Miuix 同步消费 `resolvedMessages`。
+  - `QqBridge.loadAllChatImages`（H5）：独立游标不污染聊天分页，增量 `mapChatRecordMessages` 去重映射，20s/240 步/单页 6s 超时并打印 `exhausted`。
+  - `QqBridge.kt` + `ChatEmojiPanel.kt`（w1）：`loadFavoriteEmojis` 空结果触发后台 `maybeKickFavEmojiSync`；fav 下载 `.tmp` 加纳秒+线程 id 防覆盖；面板用 `requestGeneration` 丢弃首次慢请求过期结果。
+  - `QqBridge.kt` + `QqFaceEmoji.kt` + `SuperEmojiAnimation` 调用处（w12）：真机已核 `sys_emoji_config.json` 中 `describe="/蛇年快乐"`、`emojiId="429"`、`aniStickerPackId=0`、本机目录 `.../EmojiSystermResource/429` 存在；`superEmojiDiskAsset` 直接从磁盘读 `429` 的 lottie/png，正文 `[/名字]` 拆为 inline super emoji `ChatPart` 渲染，非 super 兜底走 `QqFaceEmoji.display`（Material/Miuix `fallbackText` 同步去掉硬编码 `"🙂"`）。
+  - `ChatImageScreen.kt`：`HorizontalPager` 加 `key`，合并时只收非系统/超级表情且 `imagePath` 非空的项，按 `lastAnchorKey` 定位 `liveTarget` 页防串页。
+
+### 验证命令与结果
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 14s`（`/tmp/compile-i17b.log`）。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`，产物 `app/build/outputs/zygisk/ModernQQ-v1.1.5-zygisk.zip`（9,427,928 B，sha256 `e775442a2376bd62afda82d54889eced63657838d90fc5c1fac6b0b4c80fa0c3`）。
+- `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL`，APK 4,922,385 B，sha256 `1e770ec0e816d4db8454fabba1f3a95a44155e05ac8683f25aad3c486f6970f1`；`dexdump` 查 `Lio/github/libxposed/api/` 类数 = `0`。
+- 装机：`pm install -r` 成功（versionCode 38 / versionName 1.1.5）；热更新 `/data/adb/modules/modernqq_zygisk/{payload,zygisk}` 后重启，Zygisk-only 启动 QQ：PID 9683 存活，日志 `loader backend claimed: zygisk-lsplant`、`ZygiskEntry ready via LSPlant`、`loadRecentChats: 9 conversations, avatars=8...`，`FATAL EXCEPTION` 为 0；截图 `/tmp/smoke-i16-19.png` 显示 Miuix 消息页正常、群预览昵称/头像正常。
+
+### 下一步（需用户点按验收，遵循规则 10 不模拟点击）
+1. 在 Zygisk 模式逐项验收 #19（好友空态/搜索/群助手）、#18（新消息连发覆盖、待机通知点击跳转）、#16（自己发图首帧头像、键盘弹起/收消息不遮挡不抖、图文 `+1`、向上翻更早历史）。
+2. 验收 #17（图片左右滑不串页且加载全量、QQfile_recv 已下载文件重进显示已下载、收藏表情首开加载、发/看 `[/蛇年快乐]`）。
+3. 用户确认验收后再决定 bump 版本、git commit/push、Release 以及在 GitHub #16–#19 评论并勾选已验项。
+
 ## 最新发布：v1.1.5（versionCode 38，2027-01-01 01:44）
 
 - 提交与标签：release 提交 `2f044fa`（`release: v1.1.5 (versionCode 38)`）已推送 `main`；远端 tag `38-1.1.5` 指向 `2f044fa`。

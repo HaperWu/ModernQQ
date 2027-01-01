@@ -84,6 +84,7 @@ fun ContactsPager(
                 miuixSearchStatus = miuixSearchStatus.copy(
                     searchText = "",
                     current = SearchStatus.Status.COLLAPSED,
+                    resultStatus = SearchStatus.ResultStatus.DEFAULT,
                 )
             }
             materialSearchText = ""
@@ -96,8 +97,17 @@ fun ContactsPager(
             groups = groups,
             searchStatus = miuixSearchStatus,
             onSearchStatusChange = { status ->
-                miuixSearchStatus = status
-                materialSearchText = status.searchText
+                // SuperSearchBar 展开后按 resultStatus 分发 defaultResult()/result()，
+                // 这里统一按关键词是否为空推导，避免联系人搜索永远停在空的 defaultResult。
+                val next = status.copy(
+                    resultStatus = if (status.searchText.isBlank()) {
+                        SearchStatus.ResultStatus.DEFAULT
+                    } else {
+                        SearchStatus.ResultStatus.SHOW
+                    },
+                )
+                miuixSearchStatus = next
+                materialSearchText = next.searchText
             },
             bottomInnerPadding = bottomInnerPadding,
             onAddContact = onAddContact,
