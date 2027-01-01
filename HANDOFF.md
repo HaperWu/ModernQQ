@@ -1,4 +1,73 @@
 
+## 已发版 v1.3.1（versionCode 83，2027-01-02 01:10）
+
+- 用户指令 `v0.3.1` 经确认为笔误，按 **v1.3.1** 发版。
+- `build.gradle.kts`：`versionCode = 83`、`versionName = "1.3.1"`；LSPosed `app/src/main/resources/META-INF/xposed/module.prop` 同步为 `version=1.3.1` / `versionCode=83`；Zygisk `module.prop` 由 `tools/package_zygisk.py` 自动生成 `version=v1.3.1` / `versionCode=83`。
+- 包含 v1.3.0 后的全部未提交改动（联系人首页「频道」移入「其他」、服务号/频道/关联QQ官方图标、服务号行去小喇叭、Miuix 卡片配色修复、MD3「其他」格子图标改 `MoreHoriz`）。
+- 构建验证：`compileDebugKotlin` BUILD SUCCESSFUL in 22s；`assembleRelease` BUILD SUCCESSFUL in 1m 19s；`package_zygisk.py` 产出 `ModernQQ-v1.3.1-zygisk.zip`（payload `classes.dex` 内 `Lio/github/libxposed/api/` 定义类数 = 0）。
+- 产物 sha256：APK `6406cc0c6b4616c350aa2397a62e4f6459a1ae2db3cc3892b4c8a7e7728d1282`；Zygisk zip `f524c04490332e2045618c9f77e53abd4905e193ce31193b7d2824a1054f6024`。
+- tag `83-1.3.1`，GitHub Release `v1.3.1 (versionCode 83)` 已上传 APK 与 Zygisk zip 两个产物；测试机 `7d047e79` 已安装同包并 force-stop QQ。
+
+## 当前最新：修正 MD3 联系人首页「其他」入口图标（2027-01-02 01:03，已装机）
+
+- 用户澄清（m07948）：是联系人首页顶部快捷入口格子里「其他」控件的图标不对（不是 OthersChatsScreen 里面的行）。
+- 根因：`ContactsMaterial.kt` 的 `materialQuickEntries` 中 `R.string.contacts_robots`（字符串值「其他」）仍用旧机器人页遗留的 `Icons.Filled.SmartToy`。Miuix 对应项为 `MiuixIcons.Messages`（用户未要求改 Miuix）。
+- 改动：仅 `ContactsMaterial.kt` 将 `Route.Others` 图标改为 `Icons.Filled.MoreHoriz`（并补 import、移除无用的 SmartToy import）。
+- 版本不变（1.3.0 / 82），未 commit/push。`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 14s`（8 executed）；`install -r` Success；已 `force-stop com.tencent.mobileqq`。
+
+## 当前最新：MD3「联系人 → 其他」服务号图标与 Miuix 统一为 Promotions（2027-01-02 00:59，已装机）
+
+- 原因：MD3 分支此前用的是 Material `Icons.Filled.Campaign` 实心喇叭 + `MaterialTheme.colorScheme.primary`（随 MD3 主题变紫/绿），与用户指定的 `MiuixIcons.Promotions` 不一致。
+- 改动：`OthersChatsScreen.kt` 的 `OthersChatRowMaterial` 服务号分支改用 `MiuixIcons.Promotions`（`ImageVector` 在 Material `Icon` 直接绘制），tint 固定 QQ 蓝 `#1677FF`，尺寸 36.dp、48.dp 居中 Box 不变。`Campaign` import 若已无引用则后续清理（仅 warning）。
+- 版本不变（1.3.0 / 82），未 commit/push。`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 14s`（8 executed）；`install -r` Success；已 `force-stop com.tencent.mobileqq`。
+
+## 当前最新：服务号列表 QQ提醒 小喇叭图标一并去掉（2027-01-02 00:55，已装机）
+
+- 用户反馈「QQ提醒还没删掉」：Miuix 分支里 `badgeReminder` 用的正是 `MiuixIcons.Promotions`（喇叭）。
+- `ServiceFolderScreen.kt`：`FolderRowMaterial` / `folderRowCardMiuix` 标题右侧小图标条件收紧为仅 `row.isRobot` 显示机器人标记，QQ提醒与普通服务号对话均不显示。
+- `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 13s`（8 executed）；`install -r` Success；已 `force-stop com.tencent.mobileqq`。
+
+## 当前最新：服务号列表内对话去掉标题后小喇叭图标（2027-01-02 00:43，已装机）
+
+- `ui/screen/contacts/ServiceFolderScreen.kt`：`FolderRowMaterial` 和 `folderRowCardMiuix` 中，普通服务号会话（非 `badgeReminder` 且非 `isRobot`）不再渲染标题右侧的 `Icons.Filled.Campaign` / `MiuixIcons.Promotions` 小图标（含前面的 4.dp Spacer 一起省掉）；QQ提醒（铃铛）和机器人小图标保留。清理了无用的 `Campaign` import。
+- 版本不变（1.3.0 / 82），未 commit/push。`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 14s`（8 executed）；`install -r` Success；已 `force-stop com.tencent.mobileqq`。
+
+## 当前最新：「其他」页服务号/频道与「我的关联QQ账号」图标对齐（2027-01-02 00:41，已装机，待用户验收）
+
+- **需求**：服务号图标改 `MiuixIcons.Promotions`；频道图标参考 `/sdcard/pd1.jpg`（蓝圆 `#0366FF` + 白方环 `#`）；「我的关联QQ账号」参考 `/sdcard/gl.jpg`（蓝圆白企鹅+链接）。版本未 bump（仍 1.3.0 / 82），未 commit/push。
+- **图标资源**（新增 `app/src/main/res/drawable-nodpi/`）：
+  - `ic_subaccount_avatar.png`：QQ 官方资源 `icon_recent_subaccount`（156x156 RGBA，与 gl.jpg 一致）。
+  - `ic_guild_entry_avatar.png`：由 pd1.jpg 圆区（排除右侧文字）4x 超采样解混生成的 192x192 干净图标。
+- **改动文件**（两套 UI 同步）：
+  - `ui/component/ChatAvatar.kt`：`avatarIcon == "guild_entry"` / `"associated"` 绘制上述两个官方 PNG。
+  - `ui/screen/contacts/OthersChatsScreen.kt`：`guildEntry.avatarIcon` 改为 `"guild_entry"`；服务号行（`isServiceFolder || id == SERVICE_FOLDER_CHAT_ID`）Miuix 分支用 `MiuixIcon(MiuixIcons.Promotions, tint = colorScheme.primary)`，Material 分支用 `Icons.Filled.Campaign`，均置于 48.dp 居中 Box（icon size 36.dp），其余行仍走 `ChatAvatar`。
+  - `ui/screen/contacts/ServiceFolderScreen.kt`：`FolderRow` 增加 `avatarIcon` 并在 Material/Miuix 两个 `ChatAvatar` 透传 `row.avatarIcon`（修复此前 FolderRow 漏传 `avatarIcon` 导致图标分支不生效的问题）。
+  - `xposed/QqBridge.kt`：`isAssociatedAccount` 会话 `avatarPath` 置 null（走 `avatarIcon = "associated"` 固定官方图标，不再拉子账号头像），移除无用的 `associatedAccountAvatarPath()`。
+- **验证**：`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 14s`（8 executed，非 UP-TO-DATE）；`adb -s 7d047e79 install -r ...` → Success；`am force-stop com.tencent.mobileqq` 已执行并拉起 SplashActivity。按规则未模拟点按，待用户桌面点开 QQ 查看：
+  - 「联系人 → 其他」：服务号喇叭图标、频道蓝圆白框 `#` 图标。
+  - 「联系人 → 其他 → 服务号」：列表内「我的关联QQ账号」显示 gl.jpg 蓝圆企鹅链图标。
+
+## 修正：「其他」页 Miuix 模式误用 MD3 TonalCard（2027-01-02 00:29，已装机）
+
+- **根因**：上一轮改 `OthersChatsScreen.kt` 时 Miuix 分支 `othersCardItemMiuix` 误用了 Material3 `TonalCard`（`MaterialTheme.colorScheme.surfaceBright` 底色）。
+- **修复**：改回 Miuix 原生 `groupedCardItems(keyPrefix="othersFlat")` + `CardItem`（底层 `CardSegment` 用 `MiuixTheme.colorScheme.surfaceContainer`、squircle 16.dp、内容与联系人主页卡片一致），行内用 `Modifier.clickable` + `MiuixText`（`colorScheme.onSurface`/`onSurfaceVariantSummary`）。Material 分支仍保留 `TonalCard`。已验证 Miuix 函数体内无 `TonalCard`。
+- **构建与安装**：`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 9s`；`adb -s 7d047e79 install -r app-release.apk` → `Success`，已 `am force-stop com.tencent.mobileqq`。未 commit/push，版本仍 `1.3.0 (versionCode 82)`。
+
+## 当前最新：公众号与频道移到「联系人 → 其他」（2027-01-02，已装机未提交）
+
+- **改动文件**（Material/Miuix 同步）：`ServiceFolderScreen.kt`、`OthersChatsScreen.kt`、`ContactsMaterial.kt`、`ContactsMiuix.kt`、`ContactsPager.kt`，另更新 `HANDOFF.md`/`TODO.md`。
+- **内容**：
+  - `ServiceFolderScreen.kt`：`serviceChats` 过滤加 `!isPublicAccountChatItem(it)`（`chatType=30` / `avatarIcon="public_account"`），公众号移出服务号聚合页。
+  - `OthersChatsScreen.kt`（「其他」页）：平铺 3 行（无分组标题）：`服务号`（进 `Route.ServiceFolder`）、`公众号`（优先取 liveChats 真实 `chatType=30` 会话并保留 `avatarIcon="public_account"` 蓝图标，缺失时以 `tim_30_0` 兜底；点击 `openNativeServiceEntry`→`openNativeChatById`→`openNativeRecent`，全失败回退模块聊天页）、`频道`（`avatarIcon="guild"`，点击走原 `ContactsPager.onOpenGuild` 逻辑：有已加入频道进 `Route.MyGuilds`，否则切原生频道主页）。
+  - 联系人首页顶部快捷卡片移除「频道」（剩 新朋友/群聊/标签/其他 4 个），清理 `hostPage` 字段与 `onOpenGuild` 参数传递。
+- **版本与状态**：`versionName` 仍为 `1.3.0`、`versionCode` `82`（在已发布 tag `82-1.3.0` 之后的本地改动，未 commit/push）。
+- **验证**：`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 15s`；已 `adb -s 7d047e79 install -r app-release.apk`（`Success`，LSPosed 模式）并 `am force-stop com.tencent.mobileqq`，等用户桌面点开 QQ 验收。
+
+## 当前最新：服务号页去掉分组标题平铺（2027-01-02，已装机未发版）
+
+- 「联系人 → 其他 → 服务号」（`ui/screen/contacts/ServiceFolderScreen.kt`）去掉「通知」和「服务号」分组标题（删除 `FolderSectionHeaderMaterial`/`FolderSectionHeaderMiuix`），QQ提醒与普通服务号/机器人共用 `rows` 平铺在一个列表（Miuix 用同一组 `groupedCardItems`）。Material 与 Miuix 同步修改。
+- 版本 `1.3.0 (versionCode 82)` 不变（在 `82-1.3.0` tag 之后的本地改动，未 commit/push）。`assembleRelease` 通过并已 `adb install -r` 到 `7d047e79`（LSPosed 模式），force-stop QQ 待用户桌面打开验收。
+
 ## 当前最新：发布 v1.3.0（versionCode 82）正式版（2027-01-02）
 
 - 版本 `versionCode = 82` / `versionName = "1.3.0"`（`module.prop` 同步 `1.3.0 / 82`）。

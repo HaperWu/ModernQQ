@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -89,16 +88,23 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
+/** 公众号（chatType=30，旧称订阅号）会话判定，用于从服务号聚合页排除并在「其他」页单独展示。 */
+internal fun isPublicAccountChatItem(chat: ChatItem): Boolean =
+    chat.id == QqBridge.SUBSCRIPTION_CHAT_ID ||
+        chat.id.removePrefix("tim_").substringBefore('_') == "30" ||
+        chat.avatarIcon == "public_account"
+
 /**
- * 联系人「其他」页：对应 QQ 原生联系人里的「其他」分类，当前只保留「服务号」聚合入口。
- * 数据来自 [LiveChats]：
- * - 服务号：chatType=1008 / 1030（见 QqBridge.isServiceAccountChat）
- * - 机器人：IRobotServiceApi.isRobotUin 对 peerUin / peerUid 的判定（见 QqBridge.isRobotChat），
- *   已收进服务号聚合页二级列表（ServiceFolderScreen），本页不再单独分组。
+ * 联系人「其他」页：平铺展示「服务号」聚合入口、「公众号」和「频道」。
+ * - 服务号：进入服务号聚合页（ServiceFolderScreen，含 QQ提醒 与普通服务号）；
+ * - 公众号：chatType=30，点击直接打开宿主原生公众号页；
+ * - 频道：原联系人首页「频道」快捷入口移到这里，点击行为与原入口一致。
  */
 @Composable
 fun OthersChatsScreen() {
     val liveChats by LiveChats.liveFlow.collectAsStateWithLifecycle()
+    val navigator = LocalNavigator.current
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(Unit) {
         if (AppDataSources.hasLiveDataSource && LiveChats.peek() == null) {
@@ -116,27 +122,78 @@ fun OthersChatsScreen() {
             isServiceFolder = true,
         )
     }
-    // 服务号分组只展示「服务号」聚合入口（对应宿主 chatType=60 目录）：
-    // 服务号/订阅号/QQ提醒/游戏消息/关联QQ账号等通知全部收在聚合页里面，
-    // 不再在「服务号」入口外面单独列出，避免同一个会话出现两份。
-    val serviceChats = remember(folderEntry) {
-        listOf(folderEntry)
+    // 公众号优先用 liveChats 里的真实会话，找不到时用固定 id tim_30_0 兜底（原生跳转按 chatType=30 识别）。
+    val publicAccountEntry = remember(liveChats) {
+        val real = liveChats.orEmpty().firstOrNull { isPublicAccountChatItem(it) }
+        if (real != null) {
+            real.copy(name = "公众号", avatarIcon = "public_account")
+        } else {
+            ChatItem(
+                id = QqBridge.SUBSCRIPTION_CHAT_ID,
+                name = "公众号",
+                lastMessage = "",
+                timeLabel = "",
+                avatarSeed = 30,
+                avatarIcon = "public_account",
+            )
+        }
     }
-    // 机器人会话已收进「服务号」聚合页（ServiceFolderScreen）的二级列表里，
-    // 「其他」页不再单独列出机器人分组，避免同一个会话出现两份。
-    val robotChats = remember(liveChats) { emptyList<ChatItem>() }
+    val guildTitle = stringResource(R.string.contacts_guild)
+    val guildEntry = remember(guildTitle) {
+        ChatItem(
+            id = "guild_entry",
+            name = guildTitle,
+            lastMessage = "",
+            timeLabel = "",
+            avatarSeed = 16,
+            avatarIcon = "guild_entry",
+        )
+    }
+
+    // 「频道」= 查看我加入的频道：先拉宿主 GPS 的频道列表，进模块列表页；
+    // 列表拿不到时退回切到原生频道 tab（与联系人首页原入口完全一致）。
+    val onOpenGuild: () -> Unit = {
+        val guilds = AppDataSources.hostPageSource?.loadJoinedGuilds()
+        if (!guilds.isNullOrEmpty()) {
+            navigator.push(Route.MyGuilds)
+        } else {
+            AppDataSources.nativeUiSource?.switchToNativeUi()
+            val launched = AppDataSources.hostPageSource?.openNativeGuildHome() == true
+            if (!launched) {
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.feature_coming_soon,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    val onOpenRow: (ChatItem) -> Unit = { item ->
+        when {
+            item.id == "guild_entry" -> onOpenGuild()
+            item.isServiceFolder || item.id == QqBridge.SERVICE_FOLDER_CHAT_ID ->
+                navigator.push(Route.ServiceFolder)
+            isPublicAccountChatItem(item) -> {
+                val opened = QqBridge.openNativeServiceEntry(item.id) ||
+                    QqBridge.openNativeChatById(item.id, item.name) ||
+                    QqBridge.openNativeRecent(item.id, item.name)
+                if (!opened) navigator.push(Route.ChatDetail(item.id))
+            }
+            else -> navigator.push(Route.ChatDetail(item.id))
+        }
+    }
 
     when (LocalUiMode.current) {
-        UiMode.Material -> OthersChatsMaterial(serviceChats, robotChats)
-        UiMode.Miuix -> OthersChatsMiuix(serviceChats, robotChats)
+        UiMode.Material -> OthersChatsMaterial(listOf(folderEntry, publicAccountEntry, guildEntry), onOpenRow)
+        UiMode.Miuix -> OthersChatsMiuix(listOf(folderEntry, publicAccountEntry, guildEntry), onOpenRow)
     }
 }
 
 @Composable
-private fun OthersChatsMaterial(serviceChats: List<ChatItem>, robotChats: List<ChatItem>) {
+private fun OthersChatsMaterial(rows: List<ChatItem>, onOpenRow: (ChatItem) -> Unit) {
     val navigator = LocalNavigator.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val empty = serviceChats.isEmpty() && robotChats.isEmpty()
 
     ExpressiveScaffold(
         topBar = {
@@ -168,71 +225,19 @@ private fun OthersChatsMaterial(serviceChats: List<ChatItem>, robotChats: List<C
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (empty) {
-                item(key = "empty") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 72.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.robot_chats_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                if (serviceChats.isNotEmpty()) {
-                    item(key = "header_service") {
-                        OthersSectionHeaderMaterial(stringResource(R.string.others_service_accounts))
-                    }
-                    items(serviceChats, key = { "service_${it.id}" }) { chat ->
-                        OthersChatRowMaterial(
-                            chat = chat,
-                            isService = true,
-                            onClick = {
-                                if (chat.isServiceFolder || chat.id == QqBridge.SERVICE_FOLDER_CHAT_ID) {
-                                    navigator.push(Route.ServiceFolder)
-                                } else {
-                                    navigator.push(Route.ChatDetail(chat.id))
-                                }
-                            },
-                        )
-                    }
-                }
-                if (robotChats.isNotEmpty()) {
-                    item(key = "header_robot") {
-                        OthersSectionHeaderMaterial(stringResource(R.string.others_robots))
-                    }
-                    items(robotChats, key = { "robot_${it.id}" }) { chat ->
-                        OthersChatRowMaterial(
-                            chat = chat,
-                            isService = false,
-                            onClick = { navigator.push(Route.ChatDetail(chat.id)) },
-                        )
-                    }
-                }
+            items(rows, key = { it.id }) { item ->
+                OthersChatRowMaterial(
+                    chat = item,
+                    onClick = { onOpenRow(item) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun OthersSectionHeaderMaterial(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
-    )
-}
-
-@Composable
 private fun OthersChatRowMaterial(
     chat: ChatItem,
-    isService: Boolean,
     onClick: () -> Unit,
 ) {
     TonalCard(
@@ -245,41 +250,46 @@ private fun OthersChatRowMaterial(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ChatAvatar(
-                name = chat.name,
-                seed = chat.avatarSeed,
-                size = 48.dp,
-                isGroup = false,
-                avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = chat.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(Modifier.width(4.dp))
+            if (chat.isServiceFolder || chat.id == QqBridge.SERVICE_FOLDER_CHAT_ID) {
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
-                        imageVector = if (isService) Icons.Filled.Campaign else Icons.Filled.SmartToy,
-                        contentDescription = stringResource(
-                            if (isService) R.string.others_service_accounts else R.string.robot_badge,
-                        ),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp),
+                        imageVector = MiuixIcons.Promotions,
+                        contentDescription = chat.name,
+                        tint = androidx.compose.ui.graphics.Color(0xFF1677FF),
+                        modifier = Modifier.size(36.dp),
                     )
                 }
-                Spacer(Modifier.height(3.dp))
+            } else {
+                ChatAvatar(
+                    name = chat.name,
+                    seed = chat.avatarSeed,
+                    size = 48.dp,
+                    isGroup = false,
+                    avatarPath = chat.avatarPath,
+                    avatarIcon = chat.avatarIcon,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = chat.lastMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = chat.name,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (chat.lastMessage.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = chat.lastMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Icon(
@@ -292,13 +302,12 @@ private fun OthersChatRowMaterial(
 }
 
 @Composable
-private fun OthersChatsMiuix(serviceChats: List<ChatItem>, robotChats: List<ChatItem>) {
+private fun OthersChatsMiuix(rows: List<ChatItem>, onOpenRow: (ChatItem) -> Unit) {
     val navigator = LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
     val enableBlur = LocalEnableBlur.current
     val backdrop = rememberPageBackdrop(enableBlur)
-    val empty = serviceChats.isEmpty() && robotChats.isEmpty()
 
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
         Scaffold(
@@ -342,57 +351,14 @@ private fun OthersChatsMiuix(serviceChats: List<ChatItem>, robotChats: List<Chat
                 contentPadding = innerPadding,
                 overscrollEffect = null,
             ) {
-                if (empty) {
-                    item(key = "empty") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 72.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            MiuixText(
-                                text = stringResource(R.string.robot_chats_empty),
-                                fontSize = 14.sp,
-                                color = colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                    }
-                } else {
-                    if (serviceChats.isNotEmpty()) {
-                        item(key = "header_service") {
-                            OthersSectionHeaderMiuix(stringResource(R.string.others_service_accounts))
-                        }
-                        groupedCardItems(
-                            keyPrefix = "othersService",
-                            outerTopPadding = 0.dp,
-                            outerBottomPadding = 6.dp,
-                            items = serviceChats.map { chat ->
-                                othersCardItemMiuix(chat, isService = true) {
-                                    if (chat.isServiceFolder || chat.id == QqBridge.SERVICE_FOLDER_CHAT_ID) {
-                                        navigator.push(Route.ServiceFolder)
-                                    } else {
-                                        navigator.push(Route.ChatDetail(chat.id))
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    if (robotChats.isNotEmpty()) {
-                        item(key = "header_robot") {
-                            OthersSectionHeaderMiuix(stringResource(R.string.others_robots))
-                        }
-                        groupedCardItems(
-                            keyPrefix = "othersRobot",
-                            outerTopPadding = 0.dp,
-                            outerBottomPadding = 6.dp,
-                            items = robotChats.map { chat ->
-                                othersCardItemMiuix(chat, isService = false) {
-                                    navigator.push(Route.ChatDetail(chat.id))
-                                }
-                            },
-                        )
-                    }
-                }
+                groupedCardItems(
+                    keyPrefix = "othersFlat",
+                    outerTopPadding = 12.dp,
+                    outerBottomPadding = 6.dp,
+                    items = rows.map { item ->
+                        othersCardItemMiuix(chat = item) { onOpenRow(item) }
+                    },
+                )
                 item(key = "bottom_padding") {
                     Spacer(
                         Modifier.height(
@@ -406,20 +372,8 @@ private fun OthersChatsMiuix(serviceChats: List<ChatItem>, robotChats: List<Chat
     }
 }
 
-@Composable
-private fun OthersSectionHeaderMiuix(title: String) {
-    MiuixText(
-        text = title,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        color = colorScheme.primary,
-        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp),
-    )
-}
-
 private fun othersCardItemMiuix(
     chat: ChatItem,
-    isService: Boolean,
     onClick: () -> Unit,
 ): CardItem = CardItem(chat.id) {
     Row(
@@ -429,43 +383,48 @@ private fun othersCardItemMiuix(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ChatAvatar(
-            name = chat.name,
-            seed = chat.avatarSeed,
-            size = 48.dp,
-            isGroup = false,
-            avatarPath = rememberContactAvatarPath(chat.id, chat.avatarPath),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MiuixText(
-                    text = chat.name,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(4.dp))
+        if (chat.isServiceFolder || chat.id == QqBridge.SERVICE_FOLDER_CHAT_ID) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 MiuixIcon(
-                    imageVector = if (isService) MiuixIcons.Promotions else MiuixIcons.Messages,
-                    contentDescription = stringResource(
-                        if (isService) R.string.others_service_accounts else R.string.robot_badge,
-                    ),
+                    imageVector = MiuixIcons.Promotions,
+                    contentDescription = chat.name,
                     tint = colorScheme.primary,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(36.dp),
                 )
             }
-            Spacer(Modifier.height(3.dp))
+        } else {
+            ChatAvatar(
+                name = chat.name,
+                seed = chat.avatarSeed,
+                size = 48.dp,
+                isGroup = false,
+                avatarPath = chat.avatarPath,
+                avatarIcon = chat.avatarIcon,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
             MiuixText(
-                text = chat.lastMessage,
-                fontSize = 12.sp,
-                color = colorScheme.onSurfaceVariantSummary,
+                text = chat.name,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (chat.lastMessage.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                MiuixText(
+                    text = chat.lastMessage,
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         MiuixIcon(

@@ -5148,22 +5148,6 @@ internal object QqBridge {
      * 就是「我加入的频道」；每个元素是 `IGProGuildInfo`，用 getter 反射取 id / 名称 / 人数 / 头像。
      */
     /** 「我的关联QQ账号」伪会话：用第一个已绑定子账号的头像（拿不到就返回 null，UI 回落到图标）。 */
-    private fun associatedAccountAvatarPath(): String? = runCatching {
-        val api = qrouteApiClass("com.tencent.mobileqq.subaccount.api.ISubAccountApi")?.first ?: return null
-        val list = api.javaClass.methods
-            .firstOrNull { it.name == "getAllSubAccountInfo" && it.parameterCount == 0 }
-            ?.let { it.invoke(api) } as? Collection<*> ?: return null
-        val first = list.firstOrNull() ?: return null
-        val uin = listOf("getSubUin", "getUin", "getSubuin").firstNotNullOfOrNull { name ->
-            (invokeGetter(first, name) as? Number)?.toLong()
-        } ?: first.javaClass.declaredFields.firstNotNullOfOrNull { f ->
-            runCatching { f.isAccessible = true }.getOrNull()
-            (runCatching { f.get(first) }.getOrNull() as? Number)?.toLong()
-        } ?: return null
-        if (uin <= 0L) return null
-        kernelAvatarPathByUin(uin)
-    }.getOrNull()
-
     /** 频道头像：guildId → 本地缓存路径。 */
     private val guildAvatarPaths = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -5692,13 +5676,11 @@ internal object QqBridge {
         }
         cacheContact(chatId, meta)
         // 群头像：缓存命中直接填；未命中则后台下载（loadRecentChats 不阻塞），完成后 refreshChatsSoon 回填。
-        val avatarPath = if (isTroopAssistant || dataLineKind != 0 || chatType == 30) {
-            null // 群助手/设备会话/公众号文件夹用固定图标（UI 渲染）
+        val avatarPath = if (isTroopAssistant || dataLineKind != 0 || chatType == 30 || isAssociatedAccount) {
+            null // 群助手/设备会话/公众号文件夹/我的关联QQ账号用官方固定图标（UI 渲染）
         } else if (isGuild) {
             // 频道头像：CDN 地址来自 IGPSService.getGuildAvatarUrl，缓存到本地后回填。
             guildAvatarFile(peerUid, blocking = false)
-        } else if (isAssociatedAccount) {
-            associatedAccountAvatarPath()
         } else if (isGroup) {
             scheduleGroupAvatarDownload(meta, meta.groupCode)
         } else {

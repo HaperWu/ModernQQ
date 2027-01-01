@@ -26,10 +26,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.haperwu.modernqq.R
 
 /**
  * 聊天气泡 / 联系人通用圆形头像。
@@ -53,6 +55,26 @@ fun ChatAvatar(
 ) {
     if (avatarIcon == "public_account") {
         PublicAccountAvatar(modifier = modifier, size = size)
+        return
+    }
+    if (avatarIcon == "guild_entry") {
+        // 官方「频道」入口图标：蓝圆底 + 白色方环 + 白色 #（参考 pd1.jpg）
+        Image(
+            painter = painterResource(R.drawable.ic_guild_entry_avatar),
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
+        return
+    }
+    if (avatarIcon == "associated") {
+        // 官方「我的关联QQ账号」图标：蓝圆底 + 白企鹅 + 链接（与 gl.jpg 一致）
+        Image(
+            painter = painterResource(R.drawable.ic_subaccount_avatar),
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
         return
     }
     // 按显示尺寸解码：列表 40~48dp 只需 ~144px，避免小头像全按 256px 解码占内存/带宽。

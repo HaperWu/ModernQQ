@@ -24,9 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,17 +63,14 @@ private data class ContactQuickEntry(
     val titleRes: Int,
     val icon: ImageVector,
     val route: Route,
-    /** true = 这一项没有自己的本地页面，点了直接进宿主原生页（频道）。 */
-    val hostPage: Boolean = false,
 )
 
+// 「频道」已移到「联系人 → 其他」页，联系人首页只保留这 4 个快捷入口。
 private val materialQuickEntries = listOf(
     ContactQuickEntry(R.string.contacts_new_friends, Icons.Filled.PersonAdd, Route.NewFriends),
     ContactQuickEntry(R.string.contacts_group_chats, Icons.Filled.Groups, Route.GroupChats),
     ContactQuickEntry(R.string.contacts_tags, Icons.AutoMirrored.Filled.Label, Route.Tags),
-    ContactQuickEntry(R.string.contacts_robots, Icons.Filled.SmartToy, Route.Others),
-    // 「频道」没有自己的页面，点了直接进宿主原生频道主界面（见 onOpenGuild）。
-    ContactQuickEntry(R.string.contacts_guild, Icons.Filled.Forum, Route.Main, hostPage = true),
+    ContactQuickEntry(R.string.contacts_robots, Icons.Filled.MoreHoriz, Route.Others),
 )
 
 /**
@@ -87,7 +84,6 @@ fun ContactsPagerMaterial(
     onSearchTextChange: (String) -> Unit,
     bottomInnerPadding: Dp,
     onAddContact: () -> Unit = {},
-    onOpenGuild: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val listState = rememberLazyListState()
@@ -177,7 +173,6 @@ fun ContactsPagerMaterial(
             item(key = "quick_entries") {
                 ContactsQuickEntriesMaterial(
                     onClick = { route -> navigator.push(route) },
-                    onOpenGuild = onOpenGuild,
                 )
             }
             groups.forEach { (letter, contacts) ->
@@ -200,7 +195,6 @@ fun ContactsPagerMaterial(
 @Composable
 private fun ContactsQuickEntriesMaterial(
     onClick: (Route) -> Unit,
-    onOpenGuild: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -211,7 +205,7 @@ private fun ContactsQuickEntriesMaterial(
         materialQuickEntries.forEach { entry ->
             TonalCard(
                 modifier = Modifier.weight(1f),
-                onClick = { if (entry.hostPage) onOpenGuild() else onClick(entry.route) },
+                onClick = { onClick(entry.route) },
             ) {
                 Column(
                     modifier = Modifier

@@ -1,4 +1,10 @@
 - [x] 发版 v1.1.5（versionCode 38）：提交 `2f044fa`、tag `38-1.1.5`、主仓与 Xposed-Modules-Repo 镜像仓 Release 均已完成并核对 sha256；测试机模块 App 与 Zygisk 模块文件均已更新到 v1.1.5，LSPosed 模式启动回归通过。
+- [ ] 验收已发版 v1.3.1（versionCode 83，tag `83-1.3.1`）上的联系人首页/「其他」/服务号图标改动（含 MD3「其他」格子 `MoreHoriz` 图标（原旧遗留机器人 `SmartToy` 图标；2027-01-02 01:03 装机，`assembleRelease` BUILD SUCCESSFUL in 1m 14s，`install -r` Success）。
+- [ ] 验收「服务号」内对话不显示小喇叭图标（2027-01-02 00:43 装机）：`ServiceFolderScreen` QQ提醒与普通服务号行标题右侧均不再显示喇叭图标，仅机器人行保留标记。`assembleRelease` BUILD SUCCESSFUL in 1m 14s，`install -r` Success。
+- [ ] 验收「其他」页与服务号页图标（2027-01-02 00:41 已装机未 commit，versionCode 82）：`OthersChatsScreen` 服务号图标 Material 与 Miuix 均用 `MiuixIcons.Promotions`（MD3 tint 固定 QQ 蓝 `#1677FF`），频道入口图标改 `avatarIcon="guild_entry"`（`ChatAvatar` 绘 `ic_guild_entry_avatar.png`，匹配 pd1.jpg），服务号内「我的关联QQ账号」改官方 `ic_subaccount_avatar.png`（匹配 gl.jpg，`FolderRow` 补传 `avatarIcon`）。`assembleRelease` BUILD SUCCESSFUL in 1m 14s，`install -r` Success。待用户桌面打开 QQ 验收。
+- [ ] 复验「其他」页 Miuix 配色：已把 Miuix 分支的 `TonalCard` 改回 `groupedCardItems` + `CardItem`（Miuix `surfaceContainer` 底色），已装到 `7d047e79`，待用户从桌面打开 QQ 看 Miuix 下颜色是否正常。
+- [ ] 验收入口迁移：①「服务号」页不再出现「公众号」；②「联系人 → 其他」平铺显示 `服务号` / `公众号` / `频道`，公众号点击进原生公众号页、频道点击进我加入的频道/原生频道主页；③联系人首页顶部快捷卡片不再显示「频道」（剩 4 个）。已装机 `7d047e79`，未 commit/push。
+- [ ] 验收服务号页平铺改动：「联系人 → 其他 → 服务号」已无「通知」「服务号」分组标题，`QQ提醒` 在最前与普通服务号平铺（Material/Miuix 均已改，已装到 `7d047e79`，待用户从桌面打开 QQ 确认；未 commit/push）。
 
 ## 当前交接快照（2027-01-01，Zygisk / LSPosed 双模式）
 

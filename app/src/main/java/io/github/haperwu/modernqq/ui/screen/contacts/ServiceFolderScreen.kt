@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
@@ -105,6 +104,7 @@ private data class FolderRow(
     val avatarName: String,
     val avatarSeed: Int,
     val avatarPath: String?,
+    val avatarIcon: String? = null,
     val isReminder: Boolean,
     val isRobot: Boolean = false,
     val onClick: () -> Unit,
@@ -122,9 +122,9 @@ private fun formatReminderTime(timeMs: Long): String {
  *
  * 宿主把「QQ提醒」等系统通知以会话形式（chatType=132）注入最近会话，点进聊天页没有消息可渲染；
  * 这里统一收进服务号聚合页：
- * - 通知区：QQ提醒（好友生日等）入口，点击进入 [ReminderListScreen] 查看提醒正文；
- * - 服务号区：其余真实服务号会话（chatType=30/103/116/118/131/201/1008/1030）；其中 30 订阅号点击直接进宿主原生公众号页面；
- * - 机器人区：私聊机器人会话（IRobotServiceApi.isRobotUin）也收进本页，点击进模块内聊天页。
+ * 不再按「通知」/「服务号」分组，QQ提醒（`chatType=132`，点击进入原生提醒或 [ReminderListScreen]）
+ * 与普通服务号会话（chatType=103/116/118/131/201/1008/1030 等）及私聊机器人会话平铺在同一个列表里。
+ * 公众号（chatType=30）不在本页，已移到「联系人 → 其他」。
  */
 @Composable
 fun ServiceFolderScreen() {
@@ -143,9 +143,10 @@ fun ServiceFolderScreen() {
         loaded = true
     }
 
+    // 公众号（chatType=30）已移到「联系人 → 其他」独立入口，不再收进本页。
     val serviceChats = remember(liveChats) {
         liveChats.orEmpty()
-            .filter { it.isServiceAccount && !it.isGroup && !it.isServiceFolder && !it.isNotification }
+            .filter { it.isServiceAccount && !it.isGroup && !it.isServiceFolder && !it.isNotification && !isPublicAccountChatItem(it) }
             .sortedByDescending { it.timeLabel }
     }
     // 私聊机器人会话（IRobotServiceApi.isRobotUin）同样收进服务号二级页，不再在首页/「其他」页单独出现。
@@ -191,9 +192,7 @@ fun ServiceFolderScreen() {
     }
     val serviceRows = remember(serviceChats, robotChats) {
         val serviceItems = serviceChats.map { chat ->
-            // chatType=30 在 QQ 里旧称「订阅号」，现已弃用并更名为「公众号」；
-            // 列表仍沿用宿主返回的名字「订阅号」，这里统一显示为「公众号」。
-            val displayTitle = if (chat.id == QqBridge.SUBSCRIPTION_CHAT_ID) "公众号" else chat.name
+            val displayTitle = chat.name
             FolderRow(
                 key = chat.id,
                 title = displayTitle,
@@ -202,6 +201,7 @@ fun ServiceFolderScreen() {
                 avatarName = displayTitle,
                 avatarSeed = chat.avatarSeed,
                 avatarPath = chat.avatarPath,
+                avatarIcon = chat.avatarIcon,
                 isReminder = false,
                 // 「QQ邮箱提醒」保留模块内聊天页（邮件卡片渲染和点击正常）；其余入口直接打开
                 // 宿主对应的原生页面：30=公众号（QPublicFragmentActivity +
@@ -228,6 +228,7 @@ fun ServiceFolderScreen() {
                 avatarName = chat.name,
                 avatarSeed = chat.avatarSeed,
                 avatarPath = chat.avatarPath,
+                avatarIcon = chat.avatarIcon,
                 isReminder = false,
                 isRobot = true,
                 // 机器人会话有完整消息，直接用模块内聊天页（Markdown / 内联键盘均已支持）。
@@ -277,20 +278,13 @@ private fun ServiceFolderMaterial(rows: List<FolderRow>, accountsEmpty: Boolean)
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "header_notifications") {
-                FolderSectionHeaderMaterial(stringResource(R.string.service_folder_notifications))
+            itemsIndexed(
+                items = rows,
+                key = { _, row -> row.key },
+            ) { _, row ->
+                FolderRowMaterial(row, badgeReminder = row.isReminder)
             }
-            item(key = "row_reminder") {
-                FolderRowMaterial(rows.first(), badgeReminder = true)
-            }
-            if (rows.size > 1) {
-                item(key = "header_accounts") {
-                    FolderSectionHeaderMaterial(stringResource(R.string.others_service_accounts))
-                }
-                itemsIndexed(rows.drop(1)) { _, row ->
-                    FolderRowMaterial(row, badgeReminder = false)
-                }
-            } else if (accountsEmpty) {
+            if (rows.size <= 1 && accountsEmpty) {
                 item(key = "accounts_empty") {
                     Text(
                         text = stringResource(R.string.service_folder_empty_accounts),
@@ -302,16 +296,6 @@ private fun ServiceFolderMaterial(rows: List<FolderRow>, accountsEmpty: Boolean)
             }
         }
     }
-}
-
-@Composable
-private fun FolderSectionHeaderMaterial(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
-    )
 }
 
 @Composable
@@ -332,6 +316,7 @@ private fun FolderRowMaterial(row: FolderRow, badgeReminder: Boolean) {
                 size = 48.dp,
                 isGroup = false,
                 avatarPath = rememberContactAvatarPath(row.key, row.avatarPath),
+                avatarIcon = row.avatarIcon,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -343,17 +328,15 @@ private fun FolderRowMaterial(row: FolderRow, badgeReminder: Boolean) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        imageVector = when {
-                            badgeReminder -> Icons.Filled.Notifications
-                            row.isRobot -> Icons.Filled.SmartToy
-                            else -> Icons.Filled.Campaign
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp),
-                    )
+                    if (row.isRobot) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.SmartToy,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
@@ -432,26 +415,13 @@ private fun ServiceFolderMiuix(rows: List<FolderRow>, accountsEmpty: Boolean) {
                 contentPadding = innerPadding,
                 overscrollEffect = null,
             ) {
-                item(key = "header_notifications") {
-                    FolderSectionHeaderMiuix(stringResource(R.string.service_folder_notifications))
-                }
                 groupedCardItems(
-                    keyPrefix = "folderReminder",
-                    outerTopPadding = 0.dp,
+                    keyPrefix = "folderFlat",
+                    outerTopPadding = 8.dp,
                     outerBottomPadding = 6.dp,
-                    items = listOf(folderRowCardMiuix(rows.first(), badgeReminder = true)),
+                    items = rows.map { row -> folderRowCardMiuix(row, badgeReminder = row.isReminder) },
                 )
-                if (rows.size > 1) {
-                    item(key = "header_accounts") {
-                        FolderSectionHeaderMiuix(stringResource(R.string.others_service_accounts))
-                    }
-                    groupedCardItems(
-                        keyPrefix = "folderService",
-                        outerTopPadding = 0.dp,
-                        outerBottomPadding = 6.dp,
-                        items = rows.drop(1).map { row -> folderRowCardMiuix(row, badgeReminder = false) },
-                    )
-                } else if (accountsEmpty) {
+                if (rows.size <= 1 && accountsEmpty) {
                     item(key = "accounts_empty") {
                         MiuixText(
                             text = stringResource(R.string.service_folder_empty_accounts),
@@ -473,17 +443,6 @@ private fun ServiceFolderMiuix(rows: List<FolderRow>, accountsEmpty: Boolean) {
     }
 }
 
-@Composable
-private fun FolderSectionHeaderMiuix(title: String) {
-    MiuixText(
-        text = title,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
-        color = colorScheme.primary,
-        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp),
-    )
-}
-
 private fun folderRowCardMiuix(row: FolderRow, badgeReminder: Boolean): CardItem =
     CardItem(row.key) {
         Row(
@@ -499,6 +458,7 @@ private fun folderRowCardMiuix(row: FolderRow, badgeReminder: Boolean): CardItem
                 size = 48.dp,
                 isGroup = false,
                 avatarPath = rememberContactAvatarPath(row.key, row.avatarPath),
+                avatarIcon = row.avatarIcon,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -512,17 +472,15 @@ private fun folderRowCardMiuix(row: FolderRow, badgeReminder: Boolean): CardItem
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    MiuixIcon(
-                        imageVector = when {
-                            badgeReminder -> MiuixIcons.Promotions
-                            row.isRobot -> MiuixIcons.Messages
-                            else -> MiuixIcons.Promotions
-                        },
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    if (row.isRobot) {
+                        Spacer(Modifier.width(4.dp))
+                        MiuixIcon(
+                            imageVector = MiuixIcons.Messages,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.height(3.dp))
                 MiuixText(
