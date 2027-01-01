@@ -1,4 +1,4 @@
-## 当前版本状态：v1.2.0（versionCode 39）发版进行中（2027-01-01）
+## 当前版本状态：v1.2.0（versionCode 39）已发布（2027-01-01）
 
 - 本批已将此前未提交的 #15、#16–#19 修复及后续真机回归发现的通知修复（图片内嵌大图、原生 `id=517` 双通知、无头 `m3tim` 替代 `push_oplus` 裸通知）一并纳入 v1.2.0。
 - 版本号：`app/build.gradle.kts` `versionCode = 39` / `versionName = "1.2.0"`；`app/src/main/resources/META-INF/xposed/module.prop` 同步 `version=1.2.0` / `versionCode=39`。
@@ -88,6 +88,15 @@
    - `pagerInterceptionMode` 与 `floatingNavigationBarStyle` setter 调 `onRiskySettingEdited`；`enableFloatingBottomBarBlur` getter 也走 `shouldUseSafeAppearance` 保护（避免回滚首帧残留 blur=true）。
 3. `app/src/main/java/io/github/haperwu/modernqq/xposed/UiHost.kt`：
    - `AppEnvironment.init(moduleContext)` 后立即调用 `UiAppearanceRecovery.checkAndApplyEarly(moduleContext)`，在 ComposeView 首帧组合/draw 前完成回退。
+
+### v1.2.0 发布与同步结果（13:21 完成）
+- 提交与 tag：`1198ce6 release: v1.2.0 (versionCode 39)`，tag `39-1.2.0`，均已推送到 `HaperWu/ModernQQ`（`git push origin main` 与 `git push origin 39-1.2.0` 均成功）。
+- 主仓 Release：https://github.com/HaperWu/ModernQQ/releases/tag/39-1.2.0 （`v1.2.0 (versionCode 39)`，非草稿、已设为 Latest）
+  - `ModernQQ-v1.2.0.apk`：4,922,325 B，远端 digest `sha256:cc4304c560e8c830d37bcb64f31b67c4839e615f43522a3d0d9126d5b3c08972`（与本地一致）；
+  - `ModernQQ-v1.2.0-zygisk.zip`：9,429,192 B，远端 digest `sha256:448960b16f362e7e60b38e5e8e367374931463591f59141b10c660aafaa0e9cf`（与本地一致）。
+- LSPosed 镜像仓 `Xposed-Modules-Repo/io.github.haperwu.modernqq`：release `39-1.2.0`（`ModernQQ v1.2.0`）已自动同步，APK `ModernQQ-v1.2.0.apk` 4,922,325 B，digest `sha256:cc4304c560e8c830d37bcb64f31b67c4839e615f43522a3d0d9126d5b3c08972`（与本地一致；镜像 Zygisk zip 在主仓）。
+- 测试机 `7d047e79`：已用 `pm install -r` + `ksud module install` + `reboot` 安装正式 v1.2.0 包；`versionCode=39` / `versionName=1.2.0`，QQ PID 6277 存活，日志 `loader backend claimed: zygisk-lsplant`、`onPackageReady com.tencent.mobileqq first=true`，Zygisk 模式运行正常。
+- GitHub issues 已同步：#16–#19 各发修复明细评论并加 `needs-verification` 标签（保持 open 等报告者验证）；#15 发防锁死/自救说明并保留 `needs-info` 等 native tombstone；#13 发汇总回链评论。
 
 ### 验证命令与结果（均为非交互配置级测试，未模拟点击）
 - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL`；`python3 tools/package_zygisk.py` → 成功（ZIP sha256 `1f74e1d61f60fba34462dfd2d4d160ded689da87d05272e59c11461c64814d5d`）。
