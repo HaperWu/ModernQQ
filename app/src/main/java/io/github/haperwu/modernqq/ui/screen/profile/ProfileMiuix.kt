@@ -294,6 +294,7 @@ private fun ProfileHeaderMiuix(
             isGroup = false,
             isOnline = profile.isOnline,
             onDismiss = { showAvatarPreview = false },
+            avatarUin = profile.timId,
         )
     }
     Card(

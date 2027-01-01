@@ -463,6 +463,7 @@ private fun ContactDetailHeaderMiuix(
             isGroup = false,
             isOnline = contact.isOnline,
             onDismiss = { showAvatarPreview = false },
+            avatarUin = detail.timId,
         )
     }
     Card(

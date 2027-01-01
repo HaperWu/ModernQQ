@@ -1,6 +1,7 @@
 package io.github.haperwu.modernqq.ui.screen.chat
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.content.ContentValues
 import android.widget.Toast
 import android.os.Build
@@ -397,6 +398,9 @@ internal fun ChatInfoAvatarPreview(
     isGroup: Boolean,
     isOnline: Boolean,
     onDismiss: () -> Unit,
+    // QQ 号 / 群号：长按保存时抓 qlogo 方形原图（本地缓存多是圆形显示图）。
+    avatarUin: String? = null,
+    avatarGroupCode: String? = null,
 ) {
     val context = LocalContext.current
     val savedText = stringResource(R.string.chat_avatar_saved)
@@ -427,7 +431,7 @@ internal fun ChatInfoAvatarPreview(
                     onLongClick = {
                         scope.launch {
                             val ok = withContext(Dispatchers.IO) {
-                                saveAvatarToGallery(context, avatarPath)
+                                saveAvatarToGallery(context, avatarPath, avatarUin, avatarGroupCode)
                             }
                             Toast.makeText(
                                 context,
@@ -458,20 +462,45 @@ internal fun ChatInfoAvatarPreview(
 }
 
 /**
- * 把头像图片落到系统相册（Pictures/ModernQQ）。API 29+ 走 MediaStore，低版本直接写公共 Pictures 目录。
- * 拿不到本地文件（头像还没下载、或只是占位渐变）时返回 false。
+ * 把头像图片落到系统相册（Pictures/ModernQQ）。
+ * 优先按 QQ 号 / 群号抓 qlogo 方形原图（和 QQ 原生「保存头像」一致）：宿主本地缓存的
+ * proavatar / CDN 兜底文件常是圆形（带透明角）的显示图，直接复制进相册会得到圆头像。
+ * 抓不到原图（无 uin、断网、返回非图片）时再回退复制本地头像文件。
  */
-private fun saveAvatarToGallery(context: Context, avatarPath: String?): Boolean {
-    val file = avatarPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile } ?: return false
-    // QQ 的头像缓存文件名常是 `xxx.0` 这类，扩展名不可直接信；只认常见图片后缀。
-    val ext = file.extension.lowercase().takeIf { it in setOf("png", "jpg", "jpeg", "webp", "gif") } ?: "jpg"
-    val fileName = "modernqq_avatar_${System.currentTimeMillis()}.$ext"
+private fun saveAvatarToGallery(
+    context: Context,
+    avatarPath: String?,
+    avatarUin: String? = null,
+    avatarGroupCode: String? = null,
+): Boolean {
+    val bytes = downloadSquareAvatarBytes(avatarUin, avatarGroupCode)
+        ?: avatarPath?.takeIf { it.isNotBlank() }
+            ?.let { File(it) }
+            ?.takeIf { it.isFile }
+            ?.let { runCatching { it.readBytes() }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+        ?: return false
+    val ext = when {
+        // PNG
+        bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "png"
+        // GIF
+        bytes.size >= 4 && bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() &&
+            bytes[2] == 0x46.toByte() -> "gif"
+        // WebP: RIFF....WEBP
+        bytes.size >= 12 && bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() &&
+            bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte() &&
+            bytes[8] == 0x57.toByte() && bytes[9] == 0x45.toByte() &&
+            bytes[10] == 0x42.toByte() && bytes[11] == 0x50.toByte() -> "webp"
+        else -> "jpg"
+    }
     val mime = when (ext) {
         "png" -> "image/png"
         "webp" -> "image/webp"
         "gif" -> "image/gif"
         else -> "image/jpeg"
     }
+    val fileName = "modernqq_avatar_${System.currentTimeMillis()}.$ext"
     return runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -483,8 +512,7 @@ private fun saveAvatarToGallery(context: Context, avatarPath: String?): Boolean 
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return false
-            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-                ?: return false
+            resolver.openOutputStream(uri)?.use { out -> out.write(bytes) } ?: return false
             resolver.update(
                 uri,
                 ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
@@ -498,8 +526,36 @@ private fun saveAvatarToGallery(context: Context, avatarPath: String?): Boolean 
                 "ModernQQ",
             )
             if (!dir.isDirectory && !dir.mkdirs()) return false
-            file.copyTo(File(dir, fileName), overwrite = true)
+            File(dir, fileName).writeBytes(bytes)
             true
         }
     }.getOrDefault(false)
+}
+
+/** 抓 QQ 头像 CDN 的方形原图：好友 `q1.qlogo.cn/g?b=qq&nk=<uin>&s=640`，群 `p.qlogo.cn/gh/<g>/<g>/640`。 */
+private fun downloadSquareAvatarBytes(uin: String?, groupCode: String?): ByteArray? {
+    val u = uin?.trim().orEmpty()
+    val g = groupCode?.trim().orEmpty()
+    val url = when {
+        g.isNotEmpty() && g.all(Char::isDigit) -> "https://p.qlogo.cn/gh/$g/$g/640"
+        u.isNotEmpty() && u.all(Char::isDigit) -> "https://q1.qlogo.cn/g?b=qq&nk=$u&s=640"
+        else -> return null
+    }
+    return runCatching {
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 8_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Version/4.0 Chrome/126.0 Mobile Safari/537.36",
+        )
+        val body = connection.inputStream.use { it.readBytes() }
+        connection.disconnect()
+        // 必须是真图片（拒绝错误页 / 空响应），否则回退本地文件。
+        body.takeIf {
+            it.size > 128 && BitmapFactory.decodeByteArray(it, 0, it.size) != null
+        }
+    }.getOrNull()
 }

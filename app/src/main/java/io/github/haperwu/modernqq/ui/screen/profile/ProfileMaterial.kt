@@ -265,6 +265,7 @@ private fun ProfileHeaderMaterial(
             isGroup = false,
             isOnline = profile.isOnline,
             onDismiss = { showAvatarPreview = false },
+            avatarUin = profile.timId,
         )
     }
     TonalCard(modifier = Modifier.fillMaxWidth()) {
