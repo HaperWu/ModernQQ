@@ -407,6 +407,9 @@ interface MessageSource {
     /** 打开 ARK 卡片（QQ JumpActivity / JumpAction 分发；http(s) 兜底 ACTION_VIEW）；已拉起返回 true。 */
     fun openArkUrl(url: String): Boolean = false
 
+    /** 打开 QQ 群相册卡片的原生 QZone 页面（IQZoneGroupAlbumArkUtil / IQZoneRouteApi）；已拉起返回 true。 */
+    fun openNativeGroupAlbum(url: String): Boolean = false
+
     /** 触发文件下载（非阻塞，仅发内核 richmedia 请求）；返回是否已发出。 */
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean = false
 

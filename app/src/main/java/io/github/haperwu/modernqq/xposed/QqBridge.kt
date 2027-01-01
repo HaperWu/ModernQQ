@@ -8735,6 +8735,56 @@ internal object QqBridge {
     }
 
     /**
+     * QQ 群相册卡片的原生点击链路（QQ 9.3.90 反编译确认）：
+     * - `h5.qzone.qq.com/groupphoto/inqq/photo|detail/...`（md 群相册卡片）→
+     *   QRoute `IQZoneGroupAlbumArkUtil.handleGroupArkUrl(context, url)`，内部 URLDecoder 后
+     *   调用 `IQZoneRouteApi.launchQZoneScheme` 打开原生相册详情/上传页；直接丢浏览器会一直转圈。
+     * - `mqzone://arouse/groupalbum/...`（lua 群相册卡片）→
+     *   QRoute `IQZoneRouteApi.launchQZoneScheme(context, url)`；JumpAction 不分发该 scheme，点了没反应。
+     * 仅处理群相册相关链接，其他卡片返回 false 继续原流程。
+     */
+    fun openNativeGroupAlbum(url: String): Boolean {
+        if (!isHost || url.isBlank()) return false
+        val isScheme = url.startsWith("mqzone://", true) || url.startsWith("mqqzone://", true)
+        val isGroupPhoto = url.contains("h5.qzone.qq.com/groupphoto/inqq/", ignoreCase = true)
+        if (!isScheme && !isGroupPhoto) return false
+        val context = hostActivity() ?: appContext() ?: hostContext() ?: run {
+            Log.w(TAG, "openNativeGroupAlbum: no context")
+            return false
+        }
+        return runCatching {
+            if (isGroupPhoto) {
+                val util = qrouteApiClass("com.tencent.qzonehub.api.utils.IQZoneGroupAlbumArkUtil")
+                if (util != null) {
+                    val ok = util.first.javaClass.getMethod(
+                        "handleGroupArkUrl", Context::class.java, String::class.java,
+                    ).invoke(util.first, context, url) as? Boolean == true
+                    if (ok) {
+                        Log.i(TAG, "openNativeGroupAlbum: IQZoneGroupAlbumArkUtil url=${url.take(120)}")
+                        DiagLog.record(null, "native groupAlbum: IQZoneGroupAlbumArkUtil url=${url.take(160)}")
+                        return true
+                    }
+                }
+            }
+            if (isScheme) {
+                val route = qrouteApiClass("com.tencent.qzonehub.api.IQZoneRouteApi")
+                if (route != null) {
+                    route.first.javaClass.getMethod(
+                        "launchQZoneScheme", Context::class.java, String::class.java,
+                    ).invoke(route.first, context, url)
+                    Log.i(TAG, "openNativeGroupAlbum: IQZoneRouteApi url=${url.take(120)}")
+                    DiagLog.record(null, "native groupAlbum: IQZoneRouteApi url=${url.take(160)}")
+                    return true
+                }
+            }
+            false
+        }.getOrElse { t ->
+            Log.w(TAG, "openNativeGroupAlbum failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
+    }
+
+    /**
      * 用 QQ 自己的 GrabHbViewModel 走原生红包领取（和 AIO 点击完全一致）：
      * 内部会先取 pskey → 发 hb_pre_grap 预领取请求拿到 hb_pre_data → 再开 PayBridgeActivity。
      * 直接用 MsgRecord 是为了让 QQ 自己序列化 protobuf/解密，避免手抄参数导致
@@ -32523,6 +32573,8 @@ internal class QqMessageSource : MessageSource {
     override fun openLocalFile(path: String): Boolean = QqBridge.openLocalFile(path)
 
     override fun openArkUrl(url: String): Boolean = QqBridge.openArkUrl(url)
+
+    override fun openNativeGroupAlbum(url: String): Boolean = QqBridge.openNativeGroupAlbum(url)
 
     override fun openRedPacketMsg(chatId: String, msgId: Long): Boolean =
         QqBridge.openRedPacketMsg(chatId, msgId)
