@@ -3198,6 +3198,7 @@ internal fun openArkCardFallback(
         DiagLog.record(null, "arkCard: no url to open")
         return
     }
+    DiagLog.record(null, "arkCard: click url=${url.take(140)} cands=${urls.size}")
     for (candidate in urls) {
         if (tryOpenArkUrl(context, candidate, forceExternal)) {
             DiagLog.record(null, "arkCard: opened url=${candidate.take(160)}")
@@ -3216,7 +3217,17 @@ private fun tryOpenArkUrl(
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
     // 群相册卡片（md/lua）：原生点击走 QZone 的 IQZoneGroupAlbumArkUtil / IQZoneRouteApi，
     // 不是普通 JumpAction/浏览器；这两类链接先试原生路由。
+    val lowerUrl = url.lowercase(Locale.ROOT)
+    val groupAlbumLink = lowerUrl.contains("h5.qzone.qq.com/groupphoto/inqq/") ||
+        lowerUrl.startsWith("mqzone://arouse/groupalbum/") ||
+        lowerUrl.startsWith("mqqzone://arouse/groupalbum/")
     if (AppDataSources.messageSource?.openNativeGroupAlbum(url) == true) return true
+    if (groupAlbumLink) {
+        // 原生路由失败也不要再丢给浏览器/JumpAction：h5 会被 QQ 内置浏览器一直转圈，
+        // mqzone scheme 的 JumpAction 无返回值会被误判成功；直接判失败换下一个候选链接。
+        DiagLog.record(null, "native groupAlbum: unresolved url=${url.take(140)}")
+        return false
+    }
     val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
     if (isHttp) {

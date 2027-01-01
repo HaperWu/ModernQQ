@@ -263,7 +263,8 @@ internal object UiHost {
         hosted[activity] = composeView
         DiagLog.record(
             activity,
-            "hosted compose ui on ${activity.javaClass.name}, moduleRes=${moduleResources != null}",
+            "hosted compose ui on ${activity.javaClass.name}, moduleRes=${moduleResources != null}, " +
+                "v=${io.github.haperwu.modernqq.BuildConfig.VERSION_NAME}(${io.github.haperwu.modernqq.BuildConfig.VERSION_CODE})",
         )
     }
 

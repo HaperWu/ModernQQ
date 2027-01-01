@@ -8744,54 +8744,65 @@ internal object QqBridge {
      */
     fun openNativeGroupAlbum(url: String): Boolean {
         if (!isHost || url.isBlank()) return false
-        val isScheme = url.startsWith("mqzone://", true) || url.startsWith("mqqzone://", true)
-        val isGroupPhoto = url.contains("h5.qzone.qq.com/groupphoto/inqq/", ignoreCase = true)
+        val lower = url.lowercase(java.util.Locale.ROOT)
+        val isScheme = lower.startsWith("mqzone://arouse/groupalbum/") ||
+            lower.startsWith("mqqzone://arouse/groupalbum/")
+        val isGroupPhoto = lower.contains("h5.qzone.qq.com/groupphoto/inqq/")
         if (!isScheme && !isGroupPhoto) return false
-        val context = hostActivity() ?: appContext() ?: hostContext() ?: run {
+        val ctx = hostActivity() ?: appContext() ?: hostContext() ?: run {
             DiagLog.record(null, "native groupAlbum: no context url=${url.take(80)}")
             return false
         }
+        // 1) h5 群相册链接（photo=创建/相册页，detail=动态详情）：
+        //    交回 QQ 自己的 IQZoneGroupAlbumArkUtil.handleGroupArkUrl，它会 URLDecoder 后转成
+        //    mqzone://arouse/groupalbum/albumdetail|feeddetail 再走 QZone 原生路由。
         if (isGroupPhoto) {
             val util = qrouteApiClass("com.tencent.qzonehub.api.utils.IQZoneGroupAlbumArkUtil")
             if (util == null) {
-                DiagLog.record(null, "native groupAlbum: arkUtil api=null")
+                DiagLog.record(null, "native groupAlbum: arkUtil api=null url=${url.take(100)}")
             } else {
                 val r = runCatching {
-                    util.first.javaClass.getMethod(
+                    util.second.getMethod(
                         "handleGroupArkUrl", Context::class.java, String::class.java,
-                    ).invoke(util.first, context, url) as? Boolean == true
+                    ).invoke(util.first, ctx, url) as? Boolean == true
                 }
                 DiagLog.record(
                     null,
-                    "native groupAlbum: arkUtil=${r.getOrNull()} " +
-                        "err=${r.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(80) }}",
+                    "native groupAlbum: arkUtil handled=${r.getOrNull()} " +
+                        "err=${r.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(80) }} " +
+                        "url=${url.take(100)}",
                 )
                 if (r.getOrNull() == true) return true
             }
+            // arkUtil 没接管时的兜底：按它相同的规则把 photo 链接转成相册详情 scheme 再拉起
+            val m = Regex("""groupphoto/inqq/photo/([^/?#]+)/([^/?#]+)""", RegexOption.IGNORE_CASE)
+                .find(url)
+            if (m != null) {
+                val scheme = "mqzone://arouse/groupalbum/albumdetail?groupid=${m.groupValues[1]}" +
+                    "&albumid=${m.groupValues[2]}&action=0"
+                if (launchQZoneScheme(ctx, scheme)) return true
+            }
         }
+        // 2) mqzone://arouse/groupalbum/...（lua 群相册动态卡片）：直接 QZone 原生路由。
+        if (isScheme && launchQZoneScheme(ctx, url)) return true
+        return false
+    }
+
+    /** 调用 QZone 原生路由 IQZoneRouteApi.launchQZoneScheme(Context, scheme)。 */
+    private fun launchQZoneScheme(context: Context, schemeUrl: String): Boolean {
         val route = qrouteApiClass("com.tencent.qzonehub.api.IQZoneRouteApi")
         if (route == null) {
-            DiagLog.record(null, "native groupAlbum: routeApi=null")
+            DiagLog.record(null, "native groupAlbum: routeApi=null scheme=${schemeUrl.take(100)}")
             return false
         }
-        // 抽取要拉起原生页的 mqzone scheme：lua 卡片本身就是；md 卡片从路径拼相册详情。
-        val schemeUrl = if (isScheme) {
-            url
-        } else {
-            Regex("""groupphoto/inqq/photo/([^/?#]+)/([^/?#]+)""").find(url)?.let { m ->
-                "mqzone://arouse/groupalbum/albumdetail?groupid=${m.groupValues[1]}" +
-                    "&albumid=${m.groupValues[2]}&action=0"
-            }.orEmpty()
-        }
-        if (schemeUrl.isEmpty()) return false
         val r = runCatching {
-            route.first.javaClass.getMethod(
+            route.second.getMethod(
                 "launchQZoneScheme", Context::class.java, String::class.java,
             ).invoke(route.first, context, schemeUrl)
         }
         DiagLog.record(
             null,
-            "native groupAlbum: routeScheme=${r.isSuccess} scheme=${schemeUrl.take(100)} " +
+            "native groupAlbum: launchQZoneScheme ok=${r.isSuccess} scheme=${schemeUrl.take(100)} " +
                 "err=${r.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(80) }}",
         )
         return r.isSuccess
@@ -13242,20 +13253,35 @@ internal object QqBridge {
      */
     private fun arkExtractCandidateUrls(rawData: String, jumpUrl: String): List<String> {
         val out = LinkedHashSet<String>()
+        fun unescapeUnicode(u: String): String = u
+            .replace("\\/", "/")
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\u002F", "/", ignoreCase = true)
+            .replace("\\u003D", "=", ignoreCase = true)
+            .replace("\\u003F", "?", ignoreCase = true)
         fun addUrl(raw: String?) {
-            var u = raw?.trim().orEmpty()
+            var u = unescapeUnicode(raw?.trim().orEmpty())
             if (u.isEmpty()) return
-            u = u.replace("\\/", "/")
             if (u.startsWith("//")) u = "https:$u"
-            if (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true)) {
+            val isMqScheme = u.startsWith("mqzone://", ignoreCase = true) ||
+                u.startsWith("mqqzone://", ignoreCase = true)
+            if (!isMqScheme && !u.startsWith("http://", ignoreCase = true) &&
+                !u.startsWith("https://", ignoreCase = true)
+            ) {
                 if (!u.contains('.') || u.contains(' ')) return
                 u = "https://$u"
             }
             u = u.trimEnd('"', '\'', ',', ';', ')', ']', '}', ' ', '\n', '\r', '\\')
             if (u.length < 8) return
-            if (Regex("\\.(png|jpe?g|gif|webp|bmp|ico|svg)(\\?.*)?$", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(u)
-            ) return
+            if (!isMqScheme) {
+                val host = runCatching { android.net.Uri.parse(u).host }.getOrNull()
+                    ?.lowercase(java.util.Locale.ROOT).orEmpty()
+                // 封面/图标等图床不算跳转链接（群相册封面 qungz.photo.store.qq.com 等）
+                if (host.endsWith(".photo.store.qq.com") || host.endsWith(".qzonestyle.gtimg.cn")) return
+                if (Regex("\\.(png|jpe?g|gif|webp|bmp|ico|svg)(\\?.*)?$", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(u)
+                ) return
+            }
             out.add(u)
         }
         if (jumpUrl.isNotBlank()) addUrl(jumpUrl)
@@ -13294,7 +13320,7 @@ internal object QqBridge {
             }
             walk(root, 0)
         }
-        val normalized = rawData.replace("\\/", "/")
+        val normalized = unescapeUnicode(rawData)
         // QQ空间原生 scheme（群相册/动态详情 mqzone://）：优先保留，供点击时走宿主原生空间页；
         // 之前只收 http 链接，导致相册卡片被降级成浏览器打开 h5。
         if (out.size < 16) {
@@ -13322,11 +13348,12 @@ internal object QqBridge {
     /** 是否 QQ 空间动态类占位文本（与卡片元素同发时优先显示卡片，与原生 QQ 一致）。 */
     private fun isFeedPlaceholderText(text: String): Boolean {
         val t = text.trim()
-        if (t.isEmpty() || t.length > 14) return false
-        return t == "发布了动态" || t == "更新了动态" || t == "分享了动态" ||
-            t == "发布了一条动态" || t == "更新了一条动态" || t == "发表了动态" ||
-            t == "发表了说说" || t == "发布了说说" || t == "发布了新动态" ||
-            t.endsWith("发布了动态") || t.endsWith("更新了动态")
+        if (t.isEmpty() || t.length > 24) return false
+        return t.contains("发布了动态") || t.contains("更新了动态") ||
+            t.contains("发表了动态") || t.contains("分享了动态") ||
+            t.contains("发布了说说") || t.contains("发表了说说") ||
+            t.contains("更新了说说") || t.contains("发布了新动态") ||
+            t == "发布了照片" || t == "更新了照片" || t == "发布了视频"
     }
 
     /** 诊断：动态占位文本消息只取样前几条，把每个元素的原始载荷打出来（定位卡片数据在哪）。 */
@@ -13339,6 +13366,7 @@ internal object QqBridge {
             if (element == null) continue
             val type = (invokeGetter(element, "getElementType") as? Number)?.toInt()
             sb.append(" | [").append(i).append("] type=").append(type)
+                .append(" cls=").append(element.javaClass.simpleName)
             (invokeGetter(element, "getTextElement")?.let { invokeGetter(it, "getContent") } as? String)
                 ?.let { sb.append(" text=").append(it.replace(Regex("\\s+"), " ").take(80)) }
             (invokeGetter(element, "getArkElement")?.let { invokeGetter(it, "getBytesData") } as? String)
@@ -15398,15 +15426,12 @@ internal object QqBridge {
         // 且文本元素排在前面；按顺序遍历会先命中纯文本，只显示一个「发布了动态」气泡。
         // 这里先记录首条文本：若它是动态占位文案，则先找同消息里的结构消息/ARK 卡片，
         // 找到就按卡片展示，并把整条消息的元素（含原始 ARK/XML）打进诊断日志便于后续核对。
-        val firstText = elements.firstNotNullOfOrNull { element ->
-            if (element == null) return@firstNotNullOfOrNull null
-            if ((invokeGetter(element, "getElementType") as? Number)?.toInt() != ELEMENT_TYPE_TEXT) {
-                return@firstNotNullOfOrNull null
-            }
-            val text = invokeGetter(element, "getTextElement")
-            (text?.let { invokeGetter(it, "getContent") } as? String)?.trim()
-        }.orEmpty()
-        val feedPlaceholder = isFeedPlaceholderText(firstText)
+        val elementTexts = elements.mapNotNull { element ->
+            if (element == null) return@mapNotNull null
+            val text = invokeGetter(element, "getTextElement") ?: return@mapNotNull null
+            (invokeGetter(text, "getContent") as? String)?.trim()
+        }
+        val feedPlaceholder = elementTexts.any { isFeedPlaceholderText(it) }
         if (feedPlaceholder) dumpFeedMessage(elements, msgId)
         // 旧版结构消息（QQ空间「发布了动态」等，MsgElement.structMsgElement 承载 XML）。
         describeStructMsgElement(elements, msgId)?.let { return it }
