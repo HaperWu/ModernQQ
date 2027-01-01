@@ -1,4 +1,21 @@
 
+### v1.2.4 发布与同步结果（22:40 完成）
+- 提交与 tag：`7eb0aae release: v1.2.4 (versionCode 43)`，tag `43-1.2.4` 均在 `HaperWu/ModernQQ`（本地与远端 commit SHA 完全一致）。
+- 版本号：`app/build.gradle.kts` `versionCode = 43` / `versionName = "1.2.4"`；`app/src/main/resources/META-INF/xposed/module.prop` 与 Zygisk ZIP 内 `module.prop`（`version=v1.2.4` / `versionCode=43`）均已同步。
+- GitHub Release：https://github.com/HaperWu/ModernQQ/releases/tag/43-1.2.4 （`v1.2.4 (versionCode 43)`，非草稿、非 prerelease，`releases/latest` 已指向 `43-1.2.4`）。
+- 资产与 sha256（已与 GitHub API `digest` 核对一致）：
+  - `ModernQQ-v1.2.4.apk`（4,959,701 B）：`823d9ce6656bb2b50ed1ae5d471e8e13f6383acabd38051e9af5c306162b0274`
+  - `ModernQQ-v1.2.4-zygisk.zip`（9,489,063 B）：`822d703c72c47ff554f0032cf4734ecf4a6833e5418599b6a22da1780fdd4ce6`
+- LSPosed 镜像仓 `Xposed-Modules-Repo/io.github.haperwu.modernqq`：release `43-1.2.4`（`ModernQQ v1.2.4`，非 draft）已同步，APK sha256 与主仓一致。
+- 内容（相对 v1.2.3）：设置新增「支持戳一戳」开关（默认关闭，Material/Miuix 同步）；开启后群/私聊双击对方头像经官方 `PaiYiPaiHandler.C2`（OIDB `0xed3`）发送原版戳一戳，`busiId=1061` `<gtip>` XML 灰条按 `Haper👉戳了戳你` / `你👉戳了戳Haper` 纯居中无胶囊文字显示（不再发表情气泡）。详见 `DECISIONS.md` 决策 12。
+- 验证命令与结果：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 35s`。
+  - `python3 tools/package_zygisk.py` → 成功产出 ZIP；`dexdump` `Class descriptor` 统计 payload 内 `Lio/github/libxposed/api/` 类定义数 = `0`（注意普通 `grep` 字符串会命中 21 处引用常量，须查 `Class descriptor`）。
+  - 测试机 `7d047e79` 已 `install -r` 正式 v1.2.4 APK，`dumpsys package` 确认 `versionCode=43` / `versionName=1.2.4` 并 `am force-stop` QQ（当前为 LSPosed 模式）。
+- 发版踩坑记录（下次避免）：
+  1. 本机直连 `github.com:443`（`57.155.223.240`）超时，而 `api.github.com` 与 `uploads.github.com` 直连正常。改用 `gh api` Git Data API（blobs → tree → 精确 author/committer/message 的 commit，SHA 与本地完全一致）更新 `refs/heads/main` 与 tag ref，再用 `uploads.github.com` 上传 Release 资产。
+  2. 切勿先建非 draft Release 再传 APK——`release: published` 事件会立刻触发 `sync-module-repo.yml` 因「release 里没有 apk 资产」失败；下次应先建 draft → 传资产 → 发布（发布 draft 触发 published）或事后 `gh workflow run sync-module-repo.yml -f tag=...` 补同步（本次已用 dispatch 成功补同步）。
+
 ## 当前最新：戳一戳按 c1/c2.jpg 原版灰条对齐（2027-01-01 22:24，已装机自测，待用户确认）
 
 - **测试机模式**：`7d047e79` 为 **LSPosed 模式**（`modernqq_zygisk` 保持 `disable` 不动），`./gradlew :app:assembleRelease --console=plain` 后 `adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` 生效。
