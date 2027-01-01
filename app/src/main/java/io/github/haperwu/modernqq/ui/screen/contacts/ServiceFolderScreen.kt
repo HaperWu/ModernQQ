@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -105,6 +106,7 @@ private data class FolderRow(
     val avatarSeed: Int,
     val avatarPath: String?,
     val isReminder: Boolean,
+    val isRobot: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -121,7 +123,8 @@ private fun formatReminderTime(timeMs: Long): String {
  * 宿主把「QQ提醒」等系统通知以会话形式（chatType=132）注入最近会话，点进聊天页没有消息可渲染；
  * 这里统一收进服务号聚合页：
  * - 通知区：QQ提醒（好友生日等）入口，点击进入 [ReminderListScreen] 查看提醒正文；
- * - 服务号区：其余真实服务号会话（chatType=30/103/116/118/131/201/1008/1030）；其中 30 订阅号点击直接进宿主原生公众号页面。
+ * - 服务号区：其余真实服务号会话（chatType=30/103/116/118/131/201/1008/1030）；其中 30 订阅号点击直接进宿主原生公众号页面；
+ * - 机器人区：私聊机器人会话（IRobotServiceApi.isRobotUin）也收进本页，点击进模块内聊天页。
  */
 @Composable
 fun ServiceFolderScreen() {
@@ -143,6 +146,12 @@ fun ServiceFolderScreen() {
     val serviceChats = remember(liveChats) {
         liveChats.orEmpty()
             .filter { it.isServiceAccount && !it.isGroup && !it.isServiceFolder && !it.isNotification }
+            .sortedByDescending { it.timeLabel }
+    }
+    // 私聊机器人会话（IRobotServiceApi.isRobotUin）同样收进服务号二级页，不再在首页/「其他」页单独出现。
+    val robotChats = remember(liveChats) {
+        liveChats.orEmpty()
+            .filter { it.isRobot && !it.isGroup && !it.isServiceAccount && !it.isServiceFolder && !it.isNotification }
             .sortedByDescending { it.timeLabel }
     }
     val notifChats = remember(liveChats) {
@@ -180,8 +189,8 @@ fun ServiceFolderScreen() {
             ),
         )
     }
-    val serviceRows = remember(serviceChats) {
-        serviceChats.map { chat ->
+    val serviceRows = remember(serviceChats, robotChats) {
+        val serviceItems = serviceChats.map { chat ->
             // chatType=30 在 QQ 里旧称「订阅号」，现已弃用并更名为「公众号」；
             // 列表仍沿用宿主返回的名字「订阅号」，这里统一显示为「公众号」。
             val displayTitle = if (chat.id == QqBridge.SUBSCRIPTION_CHAT_ID) "公众号" else chat.name
@@ -210,6 +219,22 @@ fun ServiceFolderScreen() {
                 },
             )
         }
+        val robotItems = robotChats.map { chat ->
+            FolderRow(
+                key = chat.id,
+                title = chat.name,
+                summary = chat.displaySummary,
+                timeLabel = chat.timeLabel,
+                avatarName = chat.name,
+                avatarSeed = chat.avatarSeed,
+                avatarPath = chat.avatarPath,
+                isReminder = false,
+                isRobot = true,
+                // 机器人会话有完整消息，直接用模块内聊天页（Markdown / 内联键盘均已支持）。
+                onClick = { navigator.push(Route.ChatDetail(chat.id)) },
+            )
+        }
+        serviceItems + robotItems
     }
 
     when (LocalUiMode.current) {
@@ -320,7 +345,11 @@ private fun FolderRowMaterial(row: FolderRow, badgeReminder: Boolean) {
                     )
                     Spacer(Modifier.width(4.dp))
                     Icon(
-                        imageVector = if (badgeReminder) Icons.Filled.Notifications else Icons.Filled.Campaign,
+                        imageVector = when {
+                            badgeReminder -> Icons.Filled.Notifications
+                            row.isRobot -> Icons.Filled.SmartToy
+                            else -> Icons.Filled.Campaign
+                        },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(15.dp),
@@ -485,7 +514,11 @@ private fun folderRowCardMiuix(row: FolderRow, badgeReminder: Boolean): CardItem
                     )
                     Spacer(Modifier.width(4.dp))
                     MiuixIcon(
-                        imageVector = if (badgeReminder) MiuixIcons.Promotions else MiuixIcons.Messages,
+                        imageVector = when {
+                            badgeReminder -> MiuixIcons.Promotions
+                            row.isRobot -> MiuixIcons.Messages
+                            else -> MiuixIcons.Promotions
+                        },
                         contentDescription = null,
                         tint = colorScheme.primary,
                         modifier = Modifier.size(14.dp),

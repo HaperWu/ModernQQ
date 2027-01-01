@@ -59,12 +59,13 @@ class ChatViewModel : ViewModel() {
 
     /**
      * 首页不再插入「频道」伪会话；同时清掉历史/推送数据里可能残留的入口。
-     * 服务号/订阅号/QQ提醒/游戏消息/关联QQ账号等通知类会话统一收进「服务号」聚合目录
+     * 服务号/订阅号/QQ提醒/游戏消息/关联QQ账号/机器人等会话统一收进「服务号」聚合目录
      * （tim_60_0，isServiceFolder 行保留作为入口），不再在首页单独占一行。
      */
     private fun composeHomeChats(chats: List<ChatItem>): List<ChatItem> =
         dedupeChatsById(chats).filterNot {
-            it.id == ChannelEntryChatId || it.isNotification || (it.isServiceAccount && !it.isServiceFolder)
+            it.id == ChannelEntryChatId || it.isNotification || it.isRobot ||
+                (it.isServiceAccount && !it.isServiceFolder)
         }
 
     /** 宿主里先展示空列表并异步拉真实会话；独立 App 直接用示例数据。 */

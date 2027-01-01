@@ -90,11 +90,11 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /**
- * 联系人「其他」页：对应 QQ 原生联系人里的「其他」分类，把服务号和机器人会话合并展示。
+ * 联系人「其他」页：对应 QQ 原生联系人里的「其他」分类，当前只保留「服务号」聚合入口。
  * 数据来自 [LiveChats]：
  * - 服务号：chatType=1008 / 1030（见 QqBridge.isServiceAccountChat）
- * - 机器人：IRobotServiceApi.isRobotUin 对 peerUin / peerUid 的判定（见 QqBridge.isRobotChat）
- * 两组按「服务号」「机器人」分组；同一会话只归入其中一组（服务号优先）。
+ * - 机器人：IRobotServiceApi.isRobotUin 对 peerUin / peerUid 的判定（见 QqBridge.isRobotChat），
+ *   已收进服务号聚合页二级列表（ServiceFolderScreen），本页不再单独分组。
  */
 @Composable
 fun OthersChatsScreen() {
@@ -122,11 +122,9 @@ fun OthersChatsScreen() {
     val serviceChats = remember(folderEntry) {
         listOf(folderEntry)
     }
-    val robotChats = remember(liveChats) {
-        liveChats.orEmpty()
-            .filter { it.isRobot && !it.isGroup && !it.isServiceAccount && !it.isNotification }
-            .sortedByDescending { it.timeLabel }
-    }
+    // 机器人会话已收进「服务号」聚合页（ServiceFolderScreen）的二级列表里，
+    // 「其他」页不再单独列出机器人分组，避免同一个会话出现两份。
+    val robotChats = remember(liveChats) { emptyList<ChatItem>() }
 
     when (LocalUiMode.current) {
         UiMode.Material -> OthersChatsMaterial(serviceChats, robotChats)
