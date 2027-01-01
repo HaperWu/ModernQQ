@@ -3192,7 +3192,15 @@ internal fun openArkCardFallback(
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .distinct()
-        .sortedBy { if (it.startsWith("http://", true) || it.startsWith("https://", true)) 0 else 1 }
+        .sortedBy { url ->
+            // QQ空间原生 scheme（mqzone://，群相册/动态详情）必须排在 http 前面：
+            // 1.3.22 为修收集表等 http 卡片把 http 提前，导致相册卡片改开 h5 网页、原生相册页失效。
+            when {
+                url.startsWith("mqzone://", true) || url.startsWith("mqqzone://", true) -> 0
+                url.startsWith("http://", true) || url.startsWith("https://", true) -> 1
+                else -> 2
+            }
+        }
     if (urls.isEmpty()) {
         Log.w(MediaLogTag, "openArkCard: no url")
         DiagLog.record(null, "arkCard: no url to open")
@@ -3217,6 +3225,11 @@ private fun tryOpenArkUrl(
     val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
     if (isHttp) {
+        // QQ空间卡片（群相册/动态）：h5.qzone 链接优先交给宿主 JumpAction，QQ 会跳到原生空间/相册页；
+        // 直接走浏览器容器只能看到 h5 网页（相册卡片「修坏了」的原因之一）。宿主失败再回退浏览器。
+        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+        val isQzone = host == "qzone.qq.com" || host.endsWith(".qzone.qq.com")
+        if (isQzone && AppDataSources.messageSource?.openArkUrl(url) == true) return true
         // 普通 http(s) 链接不要先走 QQ JumpAction：它对网页链接往往「调用成功但什么都不打开」，
         // 因此一律先用能真正显示页面的容器（QQ 宿主内：QQ 域名走 QQ 浏览器，第三方走
         // Custom Tabs / 系统浏览器）；都失败再交给宿主 JumpAction/JumpActivity 兜底。

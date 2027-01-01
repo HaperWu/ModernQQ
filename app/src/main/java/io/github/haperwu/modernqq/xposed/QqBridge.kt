@@ -257,6 +257,9 @@ internal object QqBridge {
     /** ARK bytesData 首次日志：每个 app 只打一次完整 JSON（截断 2000 字符），供真机核对结构。 */
     private val loggedArkRawApps = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** 旧版结构消息（StructMsgElement XML，如 QQ空间动态卡片）采样日志去重（serviceID|标题）。 */
+    private val loggedStructMsg = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** 聊天记录类 ARK 检测日志去重（同一条消息只打一次）。 */
     private val loggedChatRecordArk = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
@@ -13229,12 +13232,181 @@ internal object QqBridge {
             walk(root, 0)
         }
         val normalized = rawData.replace("\\/", "/")
+        // QQ空间原生 scheme（群相册/动态详情 mqzone://）：优先保留，供点击时走宿主原生空间页；
+        // 之前只收 http 链接，导致相册卡片被降级成浏览器打开 h5。
+        if (out.size < 16) {
+            Regex("""mqzone://[^\s"'<>\\]+""", RegexOption.IGNORE_CASE).findAll(normalized).forEach { m ->
+                if (out.size < 16) {
+                    val u = m.value.trimEnd('"', '\'', ',', ';', ')', ']', '}', ' ', '\n', '\r', '\\')
+                    if (u.length > 10) out.add(u)
+                }
+            }
+        }
         if (out.size < 16) {
             Regex("""https?://[^\s"'<>\\]+""").findAll(normalized).forEach { m ->
                 if (out.size < 16) addUrl(m.value)
             }
         }
         return out.toList().take(16)
+    }
+
+    /**
+     * 旧版结构消息（MsgElement.structMsgElement.xmlContent）：QQ 空间动态、部分推送卡片等
+     * 仍以 structmsg XML 承载，而不是 ArkElement JSON。消息里常同时带一个 TextElement
+     * （如「发布了动态」），若不先处理就会只显示成纯文本气泡。
+     * 返回 null 表示没有结构消息或 XML 里解析不出任何卡片字段（调用方继续原逻辑）。
+     */
+    private fun describeStructMsgElement(elements: List<*>, msgId: Long): ElementInfo? {
+        for (element in elements) {
+            if (element == null) continue
+            val structMsg = invokeGetter(element, "getStructMsgElement") ?: continue
+            val xml = (invokeGetter(structMsg, "getXmlContent") as? String)?.trim().orEmpty()
+            if (xml.isEmpty()) continue
+            val elementId = (invokeGetter(element, "getElementId") as? Number)?.toLong() ?: 0L
+            val info = describeStructMsgXml(xml, elementId, msgId)
+            if (info != null) return info
+        }
+        return null
+    }
+
+    /**
+     * 解析 structmsg XML（`<msg brief url serviceID><item><title/><summary/><picture cover/> ...`）。
+     * 只提取卡片通用字段：标题、摘要、预览图、跳转链接、来源。解析失败不接管。
+     */
+    private fun describeStructMsgXml(xml: String, elementId: Long, msgId: Long): ElementInfo? {
+        var brief = ""
+        var rootUrl = ""
+        var serviceId = ""
+        var sourceName = ""
+        var sourceIcon = ""
+        var sourceUrl = ""
+        var tagText = ""
+        val titles = ArrayList<String>()
+        val summaries = ArrayList<String>()
+        val pictures = ArrayList<String>()
+        val urls = ArrayList<String>()
+        runCatching {
+            val parser = org.xmlpull.v1.XmlPullParserFactory.newInstance().newPullParser()
+            parser.setInput(java.io.StringReader(xml))
+            fun readText(): String {
+                val sb = StringBuilder()
+                var depth = 1
+                while (depth > 0) {
+                    when (parser.next()) {
+                        org.xmlpull.v1.XmlPullParser.START_TAG -> depth++
+                        org.xmlpull.v1.XmlPullParser.END_TAG -> depth--
+                        org.xmlpull.v1.XmlPullParser.TEXT,
+                        org.xmlpull.v1.XmlPullParser.CDSECT,
+                        -> sb.append(parser.text.orEmpty())
+                        org.xmlpull.v1.XmlPullParser.END_DOCUMENT -> {
+                            depth = 0
+                        }
+                    }
+                }
+                return sb.toString().replace(Regex("\\s+"), " ").trim()
+            }
+            var event = parser.eventType
+            while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (event == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                    val tagName = parser.name?.lowercase().orEmpty()
+                    fun attr(vararg keys: String): String {
+                        for (key in keys) {
+                            val value = parser.getAttributeValue(null, key)?.trim()
+                            if (!value.isNullOrEmpty()) return value
+                        }
+                        return ""
+                    }
+                    when (tagName) {
+                        "msg" -> {
+                            brief = attr("brief")
+                            rootUrl = attr("url")
+                            serviceId = attr("serviceID", "serviceId", "serviceid")
+                        }
+                        "source" -> {
+                            sourceName = attr("name")
+                            sourceIcon = attr("icon")
+                            sourceUrl = attr("url")
+                        }
+                        "picture", "img" -> {
+                            val cover = attr("cover", "coverUrl", "src", "url")
+                            if (cover.isNotEmpty() && pictures.none { it == cover }) pictures.add(cover)
+                        }
+                        "title" -> readText().takeIf { it.isNotEmpty() }?.let {
+                            if (titles.none { t -> t == it }) titles.add(it)
+                        }
+                        "summary", "desc" -> readText().takeIf { it.isNotEmpty() }?.let {
+                            if (summaries.none { s -> s == it }) summaries.add(it)
+                        }
+                    }
+                    // 通用属性兜底：不同模板把图片/跳转放在 <item>/<picture>/<source> 上。
+                    attr("cover", "coverUrl").takeIf { it.isNotEmpty() }?.let {
+                        if (pictures.none { p -> p == it }) pictures.add(it)
+                    }
+                    attr("url", "jumpUrl", "qqdocurl", "href").takeIf { it.isNotEmpty() }?.let {
+                        if (urls.none { u -> u == it }) urls.add(it)
+                    }
+                    attr("tag", "tagName").takeIf { tagText.isBlank() && it.isNotEmpty() }?.let {
+                        tagText = it
+                    }
+                }
+                event = parser.next()
+            }
+        }.onFailure { t ->
+            Log.w(TAG, "structMsg: xml parse failed msg=$msgId ${t.javaClass.simpleName} ${t.message}")
+        }
+        val title = titles.firstOrNull().orEmpty()
+        val summary = summaries.firstOrNull().orEmpty()
+        val previewUrl = arkNormalizeUrl(pictures.firstOrNull().orEmpty())
+        // 跳转优先级：卡片自身 url（msg/item）> 来源主页（source），避免「QQ空间」来源链接盖掉动态详情。
+        val rawJump = rootUrl.ifBlank { urls.firstOrNull().orEmpty().ifBlank { sourceUrl } }
+        val jumpUrl = arkNormalizeUrl(rawJump)
+        if (title.isBlank() && summary.isBlank() && brief.isBlank() &&
+            previewUrl.isBlank() && jumpUrl.isBlank()
+        ) {
+            return null
+        }
+        // 只接管 QQ空间动态这类信息流卡片（serviceID=1 / 来源「QQ空间」/ XML 带 qzone），
+        // 其他结构消息（红包、系统通知等）保持原有解析路径，避免误伤。
+        val feedLike = serviceId == "1" ||
+            sourceName.contains("空间") ||
+            xml.contains("qzone", ignoreCase = true) ||
+            xml.contains("发布了动态")
+        if (!feedLike) return null
+        val displayTitle = arkFirstNonBlank(title, brief, summary, sourceName, "卡片")
+        val displayDesc = arkFirstNonBlank(summary, "").takeUnless {
+            it == displayTitle || it == title || it == brief
+        }.orEmpty()
+        val displaySource = arkFirstNonBlank(sourceName, arkPromptPrefix(brief), "分享")
+        val key = "$serviceId|${displayTitle.take(24)}|${summary.take(24)}"
+        if (loggedStructMsg.add(key) && loggedStructMsg.size <= 6) {
+            DiagLog.record(
+                null,
+                "structMsgSample: serviceID=$serviceId title=${title.take(60)} " +
+                    "summary=${summary.take(60)} pic=${previewUrl.take(100)} " +
+                    "jump=${jumpUrl.take(120)} source=$sourceName icon=${sourceIcon.take(80)} " +
+                    "brief=${brief.take(60)} xml=${xml.replace(Regex("\\s+"), " ").take(2500)}",
+            )
+        }
+        Log.i(
+            TAG,
+            "structMsg: serviceID=$serviceId title=${displayTitle.take(60)} desc=${displayDesc.take(60)} " +
+                "pic=${previewUrl.take(100)} jump=${jumpUrl.take(120)} source=$displaySource",
+        )
+        return ElementInfo(
+            type = ChatMessageType.ARK,
+            content = displayTitle,
+            elementId = elementId,
+            arkApp = "com.tencent.structmsg",
+            arkSource = displaySource,
+            arkTitle = displayTitle,
+            arkDesc = displayDesc,
+            arkTag = tagText.take(20),
+            arkPreviewUrl = previewUrl,
+            arkPreviewPath = arkPreviewPath(previewUrl),
+            arkJumpUrl = jumpUrl,
+            arkCandidateUrls = arkExtractCandidateUrls(xml, jumpUrl),
+            arkPrompt = brief.ifBlank { displaySource },
+        )
     }
 
     private fun describeArkElement(ark: Any, msgId: Long, elementId: Long): ElementInfo? {
@@ -15109,6 +15281,10 @@ internal object QqBridge {
     }
 
     private fun describeElements(elements: List<*>, msgId: Long): ElementInfo {
+        // 旧版结构消息（QQ空间「发布了动态」等，MsgElement.structMsgElement 承载 XML）：
+        // 这类消息常与一条「发布了动态」的 TextElement 同时下发，若按顺序遍历会先命中纯文本，
+        // 因此先整体扫一遍，有可解析的结构消息就直接按卡片展示。
+        describeStructMsgElement(elements, msgId)?.let { return it }
         for ((index, element) in elements.withIndex()) {
             if (element == null) continue
             // 聊天记录（合并转发）：elementType 不固定，直接用 multiForwardMsgElement 判断
