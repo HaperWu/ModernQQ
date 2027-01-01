@@ -195,8 +195,9 @@ fun ServiceFolderScreen() {
                 avatarPath = chat.avatarPath,
                 isReminder = false,
                 // 「QQ邮箱提醒」保留模块内聊天页（邮件卡片渲染和点击正常）；其余入口直接打开
-                // 宿主对应的原生页面：30=公众号（ServiceAccountFolderActivityNew）、
-                // 116=游戏消息（IGameMsgBoxApi.openGameMsgBox）、131=关联QQ账号
+                // 宿主对应的原生页面：30=公众号（QPublicFragmentActivity +
+                // ServiceAccountFolderListFragment，新版公众号页）、116=游戏消息
+                // （IGameMsgBoxApi.openGameMsgBox）、131=关联QQ账号
                 // （AssociatedAccountActivity）；其他服务号走原生会话跳转；全失败才回退模块聊天页。
                 onClick = {
                     val mailReminder = chat.id.startsWith("tim_103_") && chat.name.contains("邮箱")

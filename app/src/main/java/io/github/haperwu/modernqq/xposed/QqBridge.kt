@@ -22007,8 +22007,11 @@ internal object QqBridge {
     /**
      * 服务号聚合页各通知入口的原生跳转。
      *
-     * - 30（订阅号/公众号，tim_30_0）：`ServiceAccountFolderActivityNew`，即 QQ 的「公众号」页
-     *   （已关注 + 发现更多 + 文章卡片流）；旧的 `SubscriptFeedsActivity` 不是这个页面。
+     * - 30（原订阅号，现「公众号」，tim_30_0）：宿主新版公众号页
+     *   `ServiceAccountFolderListFragment`（已关注 + 发现更多 + 双列文章卡片流），
+     *   通过 `QPublicFragmentActivity.start(context, intent, fragmentClass)` 启动。
+     *   旧的 `SubscriptFeedsActivity` 与 `ServiceAccountFolderActivityNew`（订阅/发现 两个 tab）
+     *   都是已弃用的旧订阅号页面，不能再用。
      * - 116（游戏消息，folder:game_message）：QQ 游戏消息盒子
      *   `IGameMsgBoxApi.openGameMsgBox(context, false, Bundle())`。
      * - 131（我的关联QQ账号）：`AssociatedAccountActivity`。
@@ -22019,16 +22022,68 @@ internal object QqBridge {
         if (!isHost || !chatId.startsWith("tim_")) return false
         val type = chatId.removePrefix("tim_").substringBefore('_').toIntOrNull() ?: return false
         return when (type) {
-            30 -> launchHostActivity(
-                "com.tencent.biz.pubaccount.serviceAccountFolder.ServiceAccountFolderActivityNew",
-                "subscriptionFolder",
-            )
+            30 -> openNativePublicAccountFolder()
             131 -> launchHostActivity(
                 "com.tencent.mobileqq.activity.AssociatedAccountActivity",
                 "associatedAccount",
             )
             116 -> openNativeGameMsgBox()
             else -> false
+        }
+    }
+
+    /**
+     * 打开宿主新版「公众号」页面（`ServiceAccountFolderListFragment`）。
+     *
+     * 宿主原生点击服务号会话时（`PublicAccountItemClickUseCase`），
+     * 30 号会话在灰度命中后会调用
+     * `ServiceAccountFolderListFragment.Companion.d(context, traceId)`，
+     * 其内部就是 `QPublicFragmentActivity.start(context, intent, ServiceAccountFolderListFragment::class.java)`，
+     * intent 只带 `extra_trace_id`（标题“公众号”/“已关注的公众号”由 fragment 根据
+     * `extra_followed_list_mode` 决定，这里不传即“公众号”）。
+     */
+    private fun openNativePublicAccountFolder(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val startContext: android.content.Context = activity ?: context
+        val cl = hostClassLoader() ?: return false
+        return runCatching {
+            val fragmentClass = Class.forName(
+                "com.tencent.biz.pubaccount.serviceAccountFolder.fragment.ServiceAccountFolderListFragment",
+                false,
+                cl,
+            )
+            val hostClass = Class.forName(
+                "com.tencent.mobileqq.activity.QPublicFragmentActivity",
+                false,
+                cl,
+            )
+            val start = hostClass.methods.firstOrNull {
+                it.name == "start" &&
+                    java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 3 &&
+                    it.parameterTypes[0] == android.content.Context::class.java &&
+                    it.parameterTypes[1] == android.content.Intent::class.java &&
+                    it.parameterTypes[2] == Class::class.java
+            } ?: run {
+                DiagLog.record(null, "native publicAccountFolder: QPublicFragmentActivity.start missing")
+                return@runCatching false
+            }
+            val intent = android.content.Intent().apply {
+                putExtra("extra_trace_id", "paTrace " + System.currentTimeMillis())
+                if (activity == null) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            start.invoke(null, startContext, intent, fragmentClass)
+            Log.i(TAG, "native publicAccountFolder: launched ServiceAccountFolderListFragment")
+            DiagLog.record(null, "native publicAccountFolder: launched")
+            true
+        }.getOrElse { e ->
+            val msg = "native publicAccountFolder failed: ${e.javaClass.simpleName} ${e.message}"
+            Log.w(TAG, msg)
+            DiagLog.record(null, msg)
+            false
         }
     }
 
