@@ -8,7 +8,8 @@
 - 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。
 
 ### 待办（按优先级）
-- [ ] 图片查看器「转发」与「编辑（QQ 原生图片编辑器）」已实装并装机（未提交，Material/Miuix 同步）：请从桌面打开 QQ 点开图片，测顶栏转发进选人页、编辑进 QQ 图片编辑器后返回聊天输入框预览并发送。另上一轮「拍照后自动删除照片」开关也一并在本批装机包内待验收。
+- [ ] v1.2.3 已发布（tag `42-1.2.3`，含图片查看器转发/编辑与「拍照后自动删除照片」开关）：等用户真机点按验收后，按反馈决定是否勾选 issue 或继续修复。
+- [ ] **图片查看器「转发」与「编辑（QQ 原生图片编辑器）」已随 v1.2.3 发版并装机**（Material/Miuix 同步）：请从桌面打开 QQ 点开图片，测顶栏转发进选人页、编辑进 QQ 图片编辑器后返回聊天输入框预览并发送。另上一轮「拍照后自动删除照片」开关也一并在本批装机包内待验收。
 - [ ] 用户验收新开关「设置 → 拍照后自动删除照片」（未提交）：默认开启（拍完复制进缓存后删相册原图），关闭后照片保留在系统相册；Material/Miuix 已同步，测试机已装机。验收后如要发版再决定 bump / commit。
 - [ ] **公众号文件夹原生页与改名已装机待用户验收**（列表 `chatType=30` 名称已改为「公众号」，16:37 重新装机）（16:34 已 `pm install -r` + 替换 Zygisk payload + force-stop QQ）：直启 `com.tencent.mobileqq.activity.QPublicFragmentActivity`（17:24 更新装机，加 `public_fragment_class=ServiceAccountFolderListFragment`，失败回退 `ServiceAccountFolderActivityNew`）；公众号名称与图标（`#0088FE` 蓝圆底白方页双横线）已同步改并装机；请用户从桌面打开 QQ 验证图标与点击进原生公众号页。
 - [ ] 验收小程序与订阅号修复（未提交，已装机）：腾讯会议恢复原小程序跳转；腾讯文档（1108338344）/微云（1107999468）小程序主线程 MiniSDK 直启 + m.q.qq.com 短链兜底；订阅号聚合项（chatType=30）点击进原生 `mqqapi://qsubscribe` 页、标已读不崩。

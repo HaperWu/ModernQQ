@@ -20,6 +20,21 @@
 
 - 17:30 公众号图标按参考图重绘（用户提供 `/sdcard/gzh.jpg`，已 pull 到 `/tmp/gzh.jpg`）：PIL 取样参考图蓝色主色精确为 `#0088FE`（QQ 品牌蓝），结构为纯蓝圆底 + 白色圆角方页 + 两条长短蓝色横线（几何比例从像素实测换算）。新增共享组件 `ui/component/PublicAccountAvatar.kt`（纯 Canvas，Material/Miuix 通用），在 `ChatAvatar` 里 `avatarIcon == "public_account"` 短路绘制（不触网解码头像）；`QqBridge.mapRecentContact` 对 `chatType == 30` 设 `avatarPath=null` 和 `avatarIcon="public_account"`。`compileDebugKotlin`（12s）与 `package_zygisk.py` 通过；已 `pm install -r` + 原子替换 Zygisk payload + force-stop QQ（APK sha256 `ff3c865fdd7f0ab3576304b1d6ec1e0e00e76bc58440464fe10f77fd907c150b`，ZIP sha256 `cb01fc3d43b32014fe0e06740000c82f0d66ccbd6e41d1bcdc3a7ed1c7b16a62`），待用户从桌面打开验收。
 
+## 最新发布：v1.2.3（versionCode 42，2027-01-01 19:03）
+
+- 发布提交：`release: v1.2.3 (versionCode 42)`（`bfb226b`），tag `42-1.2.3` 已 push 到 `HaperWu/ModernQQ`。
+- GitHub Release：https://github.com/HaperWu/ModernQQ/releases/tag/42-1.2.3
+- 资产与 sha256（已与 GitHub API `digest` 校验一致）：
+  - `ModernQQ-v1.2.3.apk`（4,952,945 B）：`4566678392c9db23968fa09df30cde25a1df47e32ca8374b05faca15efb64afc`
+  - `ModernQQ-v1.2.3-zygisk.zip`（9,477,289 B，内含 `module.prop` `version=v1.2.3` / `versionCode=42`）：`dda6a65d5c8be128bcf00bc64dfccef09ba278daec74045fc9f5fb779169a3d9`
+- 内容（相对 v1.2.2 `068067f` 仅以下两项新功能）：
+  1. 图片查看器顶栏新增「转发」（复用 `Route.Forward` 选人转发页）与「编辑（QQ 原生图片编辑器 `IAELaunchEditPic`）」（Material / Miuix 同步）；桥接 `startImageEdit` 增加 `autoSendWhenUnhandled` 参数，查看器传 `false` 时未投递结果只保留 `LiveEvents` 暂存绝不自动发送，返回 `ChatDetailScreen` 后进输入框预览条由用户确认发送。
+  2. 设置新增「拍照后自动删除照片」开关（默认 `true`，Material / Miuix 同步），`ChatDetailScreen` 拍照回调 `deleteSource` 改为读取 `SettingsRepositoryImpl().autoDeleteCameraPhoto`。
+- 验证命令与结果：
+  - `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 14s`。
+  - `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；`dexdump` 校验 `Lio/github/libxposed/api/` 类数 = `0`。
+  - 发布包同时已 `pm install -r` 并部署到测试机 `7d047e79` 的 Zygisk 模块目录。
+
 ## 未提交修复：订阅号文件夹打开原生页上一版未生效的原因与修正（2027-01-01 16:33）
 
 - 根因（已用代码核对与 logcat 证实）：
