@@ -2062,6 +2062,10 @@ internal object QqBridge {
     @Volatile
     private var lastAntiRecallDiagAt = 0L
 
+    /** 每个会话上次写过的防撤回合并结果签名，仅在变化时记日志。 */
+    private val lastAntiRecallMergeSig =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** 防撤回诊断日志：短期限频后写入 modernqq-diag.log，便于真机确认开关/快照/回调是否命中。 */
     private fun diagAntiRecall(message: String, force: Boolean = false) {
         val now = android.os.SystemClock.uptimeMillis()
@@ -2337,7 +2341,13 @@ internal object QqBridge {
                 )
             }
             if (missing.isNotEmpty() || marked.any { it.recalled }) {
-                diagAntiRecall("merge chat=$chatId present=${messages.size} missing=${missing.size} -> ${merged.size}")
+                // 轮询时该分支每 1.5s 命中一次，只在结果变化时写诊断日志，避免刷爆 128KB 诊断文件。
+                val signature = "${messages.size}|${missing.size}|${merged.size}"
+                if (lastAntiRecallMergeSig.put(chatId, signature) != signature) {
+                    diagAntiRecall(
+                        "merge chat=$chatId present=${messages.size} missing=${missing.size} -> ${merged.size}",
+                    )
+                }
             }
             merged
         }.getOrDefault(messages)
@@ -6939,6 +6949,12 @@ internal object QqBridge {
 
     /** 诊断：最多采样 3 条微信互通小程序（lua，如腾讯文档收集表）卡片原始 JSON，便于定位打不开的卡片。 */
     private val luaArkSampleCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 诊断：已采样过原始 JSON 的 ARK (app|view) 集合。 */
+    private val arkDiagKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** 诊断：最多采样 3 条带 QQ scheme 链接的 Markdown 元素原文（定位「闪传」等非机器人 Markdown 消息）。 */
+    private val mdSampleCount = java.util.concurrent.atomic.AtomicInteger(0)
 
 
     /** 由 QqUiHook 的 CreateGroupProfileShareRsp.onResult hook 回调写入。 */
@@ -12941,6 +12957,37 @@ internal object QqBridge {
         values.firstOrNull { it.isNotBlank() }?.trim() ?: ""
 
     /** 来源名推断：prompt 后缀 → meta source/nickname/host.nick/desc → linkInfo.title → app 映射。 */
+    /** 整条 Markdown 只有一个 QQ 内部 scheme 链接（如 `[闪传](mqqapi://...)`）。 */
+    private val qqSingleLinkMarkdownRegex =
+        Regex("""^\s*\[([^\]\n]{1,60})\]\((mqqapi://[^)\s]+)\)\s*$""")
+
+    /**
+     * QQ 的非机器人消息（如「闪传」）也会用 Markdown 元素承载：
+     * 整条内容只有一个 QQ 内部 scheme 链接。按 Markdown 渲染会只剩一行蓝色链接文字，
+     * 看不出是什么、点击也未必能走通；改映射成可点击卡片，点击走 openArkCard/openArkUrl
+     * （宿主 JumpAction/JumpActivity），与原生卡片行为一致。
+     * 机器人的行内命令（mqqapi://aio/inlinecmd）与 @ 提及（mqqapi://markdown/mention）不在此列。
+     */
+    private fun qqSingleLinkMarkdownCard(markdown: String): ElementInfo? {
+        val trimmed = markdown.trim()
+        if (trimmed.isEmpty()) return null
+        val m = qqSingleLinkMarkdownRegex.matchEntire(trimmed) ?: return null
+        val label = m.groupValues[1].trim()
+        val url = arkNormalizeUrl(m.groupValues[2].replace("\\/", "/"))
+        if (label.isEmpty() || url.isEmpty()) return null
+        if (url.startsWith("mqqapi://aio/", ignoreCase = true) ||
+            url.startsWith("mqqapi://markdown/", ignoreCase = true)
+        ) return null
+        return ElementInfo(
+            type = ChatMessageType.ARK,
+            content = label,
+            arkTitle = label,
+            arkJumpUrl = url,
+            arkPrompt = "点击打开",
+            arkApp = "qq.markdown.link",
+        )
+    }
+
     private fun arkInferSource(
         app: String,
         prompt: String,
@@ -13224,6 +13271,13 @@ internal object QqBridge {
         }
         val app = arkText(root, "app").ifBlank { arkText(root, "appid") }
         val arkView = arkText(root, "view")
+        // 诊断：每种 (app,view) 首次出现时采样一份原始 JSON（最多 6 种），方便定位打不开/显示不对的卡片。
+        run {
+            val key = "$app|$arkView"
+            if (app.isNotBlank() && arkDiagKeys.add(key) && arkDiagKeys.size <= 6) {
+                DiagLog.record(null, "arkRawSample: app=$app view=$arkView raw=${rawData.take(2400)}")
+            }
+        }
         // 自己发送的聊天记录：QQ 侧是 com.tencent.multimsg/contact 的 ARK，统一映射成 CHAT_RECORD 卡片。
         val chatRecordInfo = runCatching {
             describeMultiMsgArkRecord(root, app, arkView, msgId, elementId, rawData)
@@ -14937,6 +14991,9 @@ internal object QqBridge {
                     val md = invokeGetter(element, "getMarkdownElement")
                     val raw = (md?.let { invokeGetter(it, "getContent") } as? String).orEmpty()
                     val headerless = raw.replace(Regex("^\\s*\\[\\]\\([^)]*\\)\\s*\\n?"), "")
+                    if (headerless.contains("mqqapi://") && mdSampleCount.getAndIncrement() < 3) {
+                        DiagLog.record(null, "mdSample: ${raw.replace("\n", "\\n").take(1500)}")
+                    }
                     markdownRaw = if (markdownRaw.isBlank()) headerless else markdownRaw + "\n" + headerless
                     val plain = headerless
                         .replace(Regex("```[\\s\\S]*?```"), "")
@@ -14991,7 +15048,7 @@ internal object QqBridge {
             val part = parts[0]
             if (part.isSystemFace) return describeElements(elements, msgId) to emptyList()
             return when (part.kind) {
-                ChatPartKind.TEXT -> ElementInfo(
+                ChatPartKind.TEXT -> qqSingleLinkMarkdownCard(markdownRaw) ?: ElementInfo(
                     ChatMessageType.TEXT,
                     part.text,
                     atList = collectAtList(elements),
@@ -15353,6 +15410,10 @@ internal object QqBridge {
                     // 官方协议头（首段空链接 + percent 编码 JSON，如 [](%7B%22version%22%3A2%7D)）：
                     // 官方客户端渲染/预览时剥掉，不剥会显示整串转义。
                     val headerless = raw.replace(Regex("^\\s*\\[\\]\\([^)]*\\)\\s*\\n?"), "")
+                    if (headerless.contains("mqqapi://") && mdSampleCount.getAndIncrement() < 3) {
+                        DiagLog.record(null, "mdSample: ${raw.replace("\n", "\\n").take(1500)}")
+                    }
+                    qqSingleLinkMarkdownCard(headerless)?.let { return it }
                     val plain = headerless
                         .replace(Regex("```[\\s\\S]*?```"), "")
                         .replace(Regex("[#>*_`~]"), "")
@@ -24950,29 +25011,12 @@ internal object QqBridge {
         text: String,
     ): Boolean {
         val jumpContext: Context = activity ?: context
-        // 1) IJumpApi.doJumpAction(Context, String)
-        val viaApi = runCatching {
-            val apiClass = Class.forName("com.tencent.mobileqq.jump.api.IJumpApi", false, cl)
-            val api = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
-                .getMethod("api", Class::class.java)
-                .invoke(null, apiClass) ?: return@runCatching false
-            val method = apiClass.methods.firstOrNull {
-                it.name == "doJumpAction" && it.parameterCount == 2 &&
-                    it.parameterTypes[0] == Context::class.java
-            } ?: return@runCatching false
-            method.invoke(api, jumpContext, text)
-            true
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "qr: JumpAction via IJumpApi failed: ${t.javaClass.simpleName} ${t.message}",
-            )
-            false
-        }
-        if (viaApi) return true
-        // 2) 兜底：bp.b(BaseQQAppInterface, context, url) → bl.a()
-        return runCatching {
-            val runtime = appRuntime ?: appRuntime() ?: return@runCatching false
+        // 1) 优先 bp.b(BaseQQAppInterface, context, url) → bl.a()：它返回「是否真的有
+        //    JumpAction 处理了这个链接」。IJumpApi.doJumpAction 内部同款但无返回值——
+        //    对普通 https 链接会静默无操作却看起来成功，导致后面的 JumpActivity/浏览器
+        //    兜底永远不执行（表现为点卡片没反应）。
+        val viaBp: Boolean? = runCatching<Boolean?> {
+            val runtime = appRuntime ?: appRuntime() ?: return@runCatching null
             val baseQQClass = Class.forName(
                 "com.tencent.common.app.business.BaseQQAppInterface", false, cl,
             )
@@ -24982,7 +25026,7 @@ internal object QqBridge {
                     "qr: JumpAction via bp.b skipped (runtime=${runtime.javaClass.simpleName} " +
                         "not BaseQQAppInterface)",
                 )
-                return@runCatching false
+                return@runCatching null
             }
             val bpClass = Class.forName("com.tencent.mobileqq.utils.bp", false, cl)
             val blClass = Class.forName("com.tencent.mobileqq.utils.bl", false, cl)
@@ -25001,6 +25045,30 @@ internal object QqBridge {
             Log.w(
                 TAG,
                 "qr: JumpAction via bp.b failed: ${t.javaClass.simpleName} ${t.message}",
+            )
+            null
+        }
+        if (viaBp == true) return true
+        if (viaBp == false) {
+            DiagLog.record(null, "jumpAction: unhandled url=${text.take(140)}")
+            return false
+        }
+        // 2) bp 路线不可用（类缺失/runtime 不匹配）时再退回 IJumpApi.doJumpAction(Context, String)
+        return runCatching {
+            val apiClass = Class.forName("com.tencent.mobileqq.jump.api.IJumpApi", false, cl)
+            val api = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+                .getMethod("api", Class::class.java)
+                .invoke(null, apiClass) ?: return@runCatching false
+            val method = apiClass.methods.firstOrNull {
+                it.name == "doJumpAction" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Context::class.java
+            } ?: return@runCatching false
+            method.invoke(api, jumpContext, text)
+            true
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "qr: JumpAction via IJumpApi failed: ${t.javaClass.simpleName} ${t.message}",
             )
             false
         }

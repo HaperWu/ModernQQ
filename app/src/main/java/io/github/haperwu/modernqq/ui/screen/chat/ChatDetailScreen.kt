@@ -3199,26 +3199,19 @@ private fun tryOpenArkUrl(
     val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
     if (isHttp) {
-        // QQ 宿主内：QQ 自家链接（空间/资料卡/群/文档等）和 lua 互通卡片（如腾讯文档收集表）
-        // 先交给 QQ 原生 JumpAction，和原生聊天里点卡片一致；失败或普通第三方链接再走
-        // Custom Tabs / 浏览器。
-        val hostNative = AppDataSources.messageSource != null &&
-            (isQqNativeHost(uri) || forceExternal)
-        if (hostNative && AppDataSources.messageSource?.openArkUrl(url) == true) return true
-        if (ExternalLink.open(context, url, forceExternal)) return true
-        // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpAction 再试一次（部分链接只有 QQ 能路由）。
+        // 普通 http(s) 链接不要先走 QQ JumpAction：它对网页链接往往「调用成功但什么都不打开」，
+        // 因此一律先用能真正显示页面的容器（QQ 宿主内：QQ 域名走 QQ 浏览器，第三方走
+        // Custom Tabs / 系统浏览器）；都失败再交给宿主 JumpAction/JumpActivity 兜底。
+        // 宿主内不再对 lua 卡片强制外部浏览器：模块就在 QQ 里，QQ 浏览器带有 QQ 登录态，
+        // 腾讯文档收集表等 QQ 域名页面直接在 QQ 浏览器里就能打开。
+        val hostAvailable = AppDataSources.messageSource != null
+        if (ExternalLink.open(context, url, forceExternal && !hostAvailable)) return true
         return AppDataSources.messageSource?.openArkUrl(url) == true
     }
     return AppDataSources.messageSource?.openArkUrl(url) == true ||
         AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
 }
 
-/** 是否是 QQ 自家域名（*.qq.com）：这类链接优先交给 QQ 原生 JumpAction 路由（空间/资料卡/群等）。 */
-private fun isQqNativeHost(uri: Uri?): Boolean {
-    val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
-    if (host.isEmpty()) return false
-    return host == "qq.com" || host.endsWith(".qq.com")
-}
 
 /**
  * ARK 卡片点击跳转（旧入口，保留供兼容）：
