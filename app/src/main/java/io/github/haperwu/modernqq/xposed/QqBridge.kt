@@ -21973,35 +21973,50 @@ internal object QqBridge {
     }
 
     /**
-     * 打开宿主原生「订阅号 / 公众号」页面（`SubscriptFeedsActivity`）。
+     * 参考宿主原生「最近会话」点击路由：`RecentUtil.g(Context, QQAppInterface, uin, type, title, boolean)`
+     * → `RecentUtil.h(...)` 按 chatType 分派到 QQ 对应的原生界面
+     * （订阅号/公众号、游戏消息、我的关联QQ账号、其他服务号等）。
      *
-     * 订阅号（chatType=30、tim_30_0）里不是普通聊天消息，而是公众号文章卡片流
-     * （已关注 + 发现更多，见用户截图）；模块自绘聊天页只渲染消息列表，无法呈现
-     * 这种卡片流，所以点击订阅号直接进宿主原生页面，由 QQ 自己渲染卡片并处理点击。
+     * 这些会话在模块聊天页里大多没有可渲染的消息，除了 QQ 邮箱提醒外都直接交给宿主原生页面，
+     * 和原生 QQ 最近会话点击行为保持一致（与 [openNativeQQReminder] 同样属于原生跳转）。
      */
-    fun openNativeSubscription(): Boolean {
+    fun openNativeRecent(chatId: String, title: String): Boolean {
         if (!isHost) return false
+        if (!chatId.startsWith("tim_")) return false
+        val rest = chatId.removePrefix("tim_")
+        val type = rest.substringBefore('_').toIntOrNull() ?: return false
+        val peer = rest.substringAfter('_', "")
         val context = appContext() ?: return false
         ensureCallActivityTracker()
-        val activity = lastResumedActivity.get()
+        val activity: android.content.Context = lastResumedActivity.get() ?: context
         val cl = hostClassLoader() ?: return false
+        val runtime = appRuntime() ?: run {
+            Log.w(TAG, "openNativeRecent: no runtime type=$type")
+            return false
+        }
+        val clazz = runCatching {
+            Class.forName("com.tencent.mobileqq.activity.recent.RecentUtil", false, cl)
+        }.getOrNull() ?: run {
+            Log.w(TAG, "openNativeRecent: RecentUtil missing type=$type")
+            DiagLog.record(null, "openNativeRecent: RecentUtil missing")
+            return false
+        }
+        val method = clazz.methods.firstOrNull {
+            it.name == "g" && it.parameterCount == 6 &&
+                it.parameterTypes[0] == android.content.Context::class.java
+        } ?: run {
+            Log.w(TAG, "openNativeRecent: RecentUtil.g missing type=$type")
+            DiagLog.record(null, "openNativeRecent: RecentUtil.g missing")
+            return false
+        }
         return runCatching {
-            val clazz = Class.forName(
-                "com.tencent.biz.pubaccount.subscript.SubscriptFeedsActivity",
-                false,
-                cl,
-            )
-            val intent = android.content.Intent().apply {
-                setClassName(context.packageName, clazz.name)
-                if (activity == null) addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            if (activity != null) activity.startActivity(intent) else context.startActivity(intent)
-            Log.i(TAG, "openNativeSubscription: launched " + clazz.name +
-                " via=" + (if (activity != null) activity.javaClass.simpleName else "appContext"))
-            DiagLog.record(null, "openNativeSubscription: launched")
+            val ret = method.invoke(null, activity, runtime, peer, type, title, false)
+            Log.i(TAG, "openNativeRecent: type=$type peer=${peer.take(32)} ret=$ret")
+            DiagLog.record(null, "openNativeRecent: type=$type peer=${peer.take(32)} ret=$ret")
             true
         }.getOrElse { e ->
-            val msg = "openNativeSubscription failed: ${e.javaClass.simpleName} ${e.message}"
+            val msg = "openNativeRecent failed type=$type peer=${peer.take(24)}: " +
+                "${e.javaClass.simpleName} ${e.message}"
             Log.w(TAG, msg)
             DiagLog.record(null, msg)
             false
