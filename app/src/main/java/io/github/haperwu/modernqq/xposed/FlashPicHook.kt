@@ -1,42 +1,26 @@
 package io.github.haperwu.modernqq.xposed
 
-import android.os.SystemClock
 import android.util.Log
 import io.github.haperwu.modernqq.hook.HookHost
 
 /**
- * 「闪照以普通图片查看」开关对应的宿主 Hook。
+ * 闪照按普通图片查看（常驻生效，不再提供设置开关）。
  *
- * QQ 用 `MsgRecord.subMsgType` 的 8192 位标记闪照；开启开关后：
+ * QQ 用 `MsgRecord.subMsgType` 的 8192 位标记闪照；本模块默认让闪照以普通图片下载与查看：
  * - `AIOMsgItem.getMsgRecord()` 返回的 MsgRecord 去掉 8192 位（QQ 原生界面/内部组件按普通图片下载显示）；
  * - `MsgRecord.getSubMsgType()` 返回值去掉 8192 位（兜底其它 Java 读取点）。
  *
- * ModernQQ 自己的消息映射路径（QqBridge.mapMsgRecord）同样会清位并按普通图片处理图片下载。
+ * ModernQQ 消息映射（QqBridge.mapMsgRecord）直接读 `subMsgType` 原始字段识别闪照并打「闪照」角标，
+ * 不受 `getSubMsgType()` hook 清位影响。
  * 所有 hook 失败都只会被 runCatching 吞掉，不影响宿主启动。
  */
 internal object FlashPicHook {
 
     private const val TAG = "ModernQQ"
     private const val SUB_MSG_TYPE_FLASH_PIC = 8192
-    private const val SETTING_CACHE_MS = 1_000L
 
     @Volatile
     private var installed = false
-
-    @Volatile
-    private var settingCheckedAt = 0L
-
-    @Volatile
-    private var settingEnabled = false
-
-    /** 读开关（1 秒 TTL 缓存：避免在 getMsgRecord 的高频调用里反复读 prefs）。 */
-    internal fun isEnabled(): Boolean {
-        val now = SystemClock.uptimeMillis()
-        if (now - settingCheckedAt < SETTING_CACHE_MS) return settingEnabled
-        settingEnabled = runCatching { QqBridge.isFlashPicEnabled() }.getOrDefault(false)
-        settingCheckedAt = now
-        return settingEnabled
-    }
 
     fun install(module: HookHost, classLoader: ClassLoader) {
         if (installed) return
@@ -49,7 +33,7 @@ internal object FlashPicHook {
             } ?: return@runCatching
             module.hook(method).intercept { chain ->
                 val result = chain.proceed()
-                if (result != null && isEnabled()) {
+                if (result != null) {
                     runCatching { clearFlashFlag(result) }
                 }
                 result
@@ -69,7 +53,7 @@ internal object FlashPicHook {
             module.hook(method).intercept { chain ->
                 val result = chain.proceed()
                 val sub = (result as? Number)?.toInt() ?: return@intercept result
-                if ((sub and SUB_MSG_TYPE_FLASH_PIC) != 0 && isEnabled()) {
+                if ((sub and SUB_MSG_TYPE_FLASH_PIC) != 0) {
                     sub and SUB_MSG_TYPE_FLASH_PIC.inv()
                 } else {
                     result

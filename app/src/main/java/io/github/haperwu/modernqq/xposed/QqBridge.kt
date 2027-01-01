@@ -2001,12 +2001,6 @@ internal object QqBridge {
     @Volatile
     private var antiRecallSettingValue = false
 
-    @Volatile
-    private var flashPicSettingAt = 0L
-
-    @Volatile
-    private var flashPicSettingValue = false
-
     /** 防撤回开关（默认关）。三级读取链：HostSettingsPrefs → modernqq_host.xml → 模块远端偏好。 */
     internal fun isAntiRecallEnabled(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
@@ -2020,17 +2014,24 @@ internal object QqBridge {
         return antiRecallSettingValue
     }
 
-    /** 闪照按普通图片查看开关（默认关）。 */
-    internal fun isFlashPicEnabled(): Boolean {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - flashPicSettingAt < 1_000L) return flashPicSettingValue
-        flashPicSettingValue = runCatching {
-            readNotificationSettingBool(
-                io.github.haperwu.modernqq.data.repository.KEY_ENABLE_FLASH_PIC, false,
-            )
-        }.getOrDefault(false)
-        flashPicSettingAt = now
-        return flashPicSettingValue
+    /**
+     * 直接反射读 `MsgRecord.subMsgType` 原始字段（不经过 `getSubMsgType()`），
+     * 避免 [FlashPicHook] 清位后识别不到闪照、漏画「闪照」角标。
+     */
+    private fun rawSubMsgType(record: Any): Int {
+        val direct = runCatching {
+            var cls: Class<*>? = record.javaClass
+            while (cls != null) {
+                val field = runCatching { cls.getDeclaredField("subMsgType") }.getOrNull()
+                if (field != null) {
+                    field.isAccessible = true
+                    return@runCatching (field.getInt(record))
+                }
+                cls = cls.superclass
+            }
+            null
+        }.getOrNull()
+        return direct ?: ((invokeGetter(record, "getSubMsgType") as? Number)?.toInt() ?: 0)
     }
 
     /** 当前登录账号的内核 uid（撤回推送解析 C2C 对端用；未就绪时返回 null）。 */
@@ -12910,11 +12911,10 @@ internal object QqBridge {
         val recordSeq = (invokeGetter(record, "getMsgSeq") as? Number)?.toLong() ?: 0L
         val elements = invokeGetter(record, "getElements") as? List<*> ?: emptyList<Any?>()
         // 闪照：QQ 内核用 MsgRecord.subMsgType 的 8192 位（部分版本还看 msgType=-2000/-2006）
-        // 标记闪照，普通图片链路上会被当成一次性消息。开启开关后清掉该位并按普通图片处理。
-        val subMsgTypeRaw = (invokeGetter(record, "getSubMsgType") as? Number)?.toInt() ?: 0
+        // 标记闪照。闪照固定按普通图片处理（清 8192 位），同时保留 isFlashPic 供预览图右下角标使用。
+        val subMsgTypeRaw = rawSubMsgType(record)
         val msgTypeRaw = (invokeGetter(record, "getMsgType") as? Number)?.toInt() ?: 0
-        val flashPic = isFlashPicEnabled() &&
-            ((subMsgTypeRaw and 8192) != 0 || msgTypeRaw == -2000 || msgTypeRaw == -2006)
+        val flashPic = (subMsgTypeRaw and 8192) != 0 || msgTypeRaw == -2000 || msgTypeRaw == -2006
         if (flashPic) {
             val cleared = runCatching { FlashPicHook.clearFlashFlag(record) }.getOrDefault(false)
             Log.i(

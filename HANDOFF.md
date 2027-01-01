@@ -1,4 +1,28 @@
 
+## 已发版 v1.3.2（versionCode 84，2027-01-02 01:24）
+
+- 用户输入 `v0.3.2` 后紧跟确认 `v1.3.2`，按 **v1.3.2** 发版（包含 v1.3.1 之后的全部未 commit 改动：「查看系统消息原文」设置、闪照固定普通图查看并移除开关、闪照预览右下角「闪照」角标）。
+- `build.gradle.kts`：`versionCode = 84`、`versionName = "1.3.2"`；LSPosed `module.prop` 同步 `version=1.3.2` / `versionCode=84`；Zygisk `module.prop` 自动为 `version=v1.3.2` / `versionCode=84`。
+- 构建验证：`compileDebugKotlin` BUILD SUCCESSFUL in 17s；`assembleRelease` BUILD SUCCESSFUL in 1m 26s；`package_zygisk.py` 产出 `ModernQQ-v1.3.2-zygisk.zip`（payload `classes.dex` 内 `Lio/github/libxposed/api/` 定义类数 = 0）。
+- 产物 sha256：APK `71c1cc8caebd5af23ffb7e42fab01cf2cfba3087d89713edf47263e068a95f03`；Zygisk zip `7c92e1bf9a2e5528f4040ed1a9c9db1d8a710a25cfc719678410b2d4736b364e`。
+- tag `84-1.3.2`，GitHub Release `v1.3.2 (versionCode 84)` 上传 APK 与 Zygisk zip；测试机 `7d047e79` 已安装同包并 force-stop QQ。
+
+## 闪照固定普通图查看 + 预览图右下角「闪照」标记（2027-01-02，已装机未 commit）
+
+- 需求（m08042）：闪照预览图右下角加「闪照」标记，并移除「闪照以普通照片打开」（原设置项「闪照以普通图片查看」）开关——因为本身已按普通照片打开。
+- 闪照固定按普通图处理：`FlashPicHook` 去掉 `isEnabled()` 开关判断常驻清 `subMsgType` 的 `8192` 位；`QqBridge.isFlashPicEnabled()` 删除，`mapMsgRecord` 无条件下发闪照判定并用 `rawSubMsgType(record)` 直接反射读字段 `subMsgType`（绕过 `getSubMsgType()` hook 清位），保持 `isFlashPic` 与清位/直下兜底逻辑生效。
+- 移除设置项：`enableFlashPic` / `setFlashPic` / `onSetFlashPic` / `KEY_ENABLE_FLASH_PIC` / `settings_flash_pic` 及 `Visibility` 图标 import 全部清理（遗留 prefs 键值残留无害，不再读写）；「查看系统消息原文」开关现紧邻「防撤回」下方。
+- 「闪照」角标：`strings.xml` 加 `chat_flash_pic_badge`（「闪照」），`ChatDetailMaterial.kt` `ImageBubbleMaterial` 与 `ChatDetailMiuix.kt` `ImageBubbleMiuix` 在外层缩略图 Box 内加 `Alignment.BottomEnd` 半透明黑底白字圆角标（padding 6.dp、圆角 6.dp、10.sp），不拦截点击进入大图。
+- 构建验证：`./gradlew :app:compileDebugKotlin --console=plain` BUILD SUCCESSFUL in 30s；`./gradlew :app:assembleRelease --console=plain` BUILD SUCCESSFUL in 1m 31s；已 `adb -s 7d047e79 install -r` 并 force-stop QQ；版本号仍为 `83 / 1.3.1` 未 bump。
+
+## 新增「查看系统消息原文」设置（2027-01-02，已装机未 commit）
+
+- 需求（m08006）：在设置中添加「查看系统消息原文」功能。
+- 行为：默认关闭（保持原有逻辑：仅未识别兜底灰条可点击查看原文）；开启后，聊天里所有系统消息/灰条（撤回、入群、戳一戳等）都可点击弹出「系统消息原文」弹层，显示 XML/JSON/结构化快照（本地纯文本灰条无快照时显示原始文本）。从设置页切回聊天页时通过 `ON_RESUME` 自动重读开关。
+- 存储键：`enable_view_system_raw`（`SettingsRepository.enableViewSystemRaw`），位于设置页「防撤回」下方（后续已移除原「闪照以普通图片查看」项），Material/Miuix 两套设置 UI 同步添加（`Icons.Filled.Description`）。
+- 改动文件（10 个）：`SettingsRepository.kt`、`SettingsRepositoryImpl.kt`、`SettingsUiState.kt`、`SettingsViewModel.kt`、`SettingsScreen.kt`、`strings.xml`、`SettingsMaterial.kt`、`SettingsMiuix.kt`、`ChatDetailMaterial.kt`（`SystemMessageMaterial`）、`ChatDetailMiuix.kt`（`SystemMessageMiuix`）。
+- 构建验证：`./gradlew :app:compileDebugKotlin --console=plain` BUILD SUCCESSFUL in 10s；`./gradlew :app:assembleRelease --console=plain` BUILD SUCCESSFUL in 1m 20s；已 `adb -s 7d047e79 install -r`（Success）并 `am force-stop com.tencent.mobileqq`，版本号保持 `83 / 1.3.1` 未 bump。
+
 ## 已发版 v1.3.1（versionCode 83，2027-01-02 01:10）
 
 - 用户指令 `v0.3.1` 经确认为笔误，按 **v1.3.1** 发版。

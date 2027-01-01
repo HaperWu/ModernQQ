@@ -2027,6 +2027,24 @@ private fun ImageBubbleMaterial(message: ChatMessage, position: ChatBubblePositi
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
+        if (message.isFlashPic) {
+            // 闪照标记：固定显示在预览缩略图右下角，不影响点击进入大图。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_flash_pic_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    color = androidx.compose.ui.graphics.Color.White,
+                )
+            }
+        }
     }
 }
 
@@ -2599,9 +2617,29 @@ private fun SystemMessageMaterial(
     plain: Boolean = false,
 ) {
     var showRaw by remember { mutableStateOf(false) }
-    // 只有解析失败（unknown，正文落到兜底文案）的灰条才提供「查看原文」诊断入口；
-    // 正常解析出的提示（撤回/入群等）点击不应弹出内部 GrayTipElement 原文。
-    val hasRaw = unknown && raw.isNotBlank()
+    // 「查看系统消息原文」设置：开启后任意系统消息都可点击查看原文；回到页面时（ON_RESUME）重新读取。
+    var allowViewRaw by remember {
+        mutableStateOf(
+            runCatching { io.github.haperwu.modernqq.data.repository.SettingsRepositoryImpl().enableViewSystemRaw }
+                .getOrDefault(false),
+        )
+    }
+    val rawLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(rawLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                allowViewRaw = runCatching {
+                    io.github.haperwu.modernqq.data.repository.SettingsRepositoryImpl().enableViewSystemRaw
+                }.getOrDefault(false)
+            }
+        }
+        rawLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { rawLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // 默认仍只给未识别灰条提供入口；开启「查看系统消息原文」后所有灰条均可点击（无载荷快照时展示原始文本）。
+    val effectiveRaw = if (allowViewRaw) raw.ifBlank { text } else raw
+    val hasRaw = if (allowViewRaw) effectiveRaw.isNotBlank() else (unknown && raw.isNotBlank())
+
     val hint = stringResource(R.string.chat_system_raw_hint)
     Box(
         modifier = Modifier
@@ -2645,7 +2683,7 @@ private fun SystemMessageMaterial(
     if (hasRaw) {
         SystemMessageRawDialogMaterial(
             show = showRaw,
-            raw = raw,
+            raw = effectiveRaw,
             onDismiss = { showRaw = false },
         )
     }

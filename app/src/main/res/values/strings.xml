@@ -205,8 +205,9 @@
     <string name="card_jump_saved">已保存</string>
     <string name="settings_anti_recall">防撤回</string>
     <string name="settings_anti_recall_summary">拦截撤回事件，在 ModernQQ 内保留被撤回的消息（标注「已撤回」；仅内存保留，重启后失效）</string>
-    <string name="settings_flash_pic">闪照以普通图片查看</string>
-    <string name="settings_flash_pic_summary">闪照按普通图片处理，可直接查看与保存</string>
+    <string name="settings_view_system_raw">查看系统消息原文</string>
+    <string name="settings_view_system_raw_summary">开启后点击聊天里的任意系统消息（灰条）即可查看 XML/JSON 等原始内容</string>
+    <string name="chat_flash_pic_badge">闪照</string>
     <string name="profile_qzone">QQ 空间</string>
     <string name="profile_qzone_open_failed">无法打开 QQ 空间</string>
 

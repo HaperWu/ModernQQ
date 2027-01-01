@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -310,20 +310,20 @@ fun SettingPagerMiuix(
                                 onCheckedChange = actions.onSetAntiRecall,
                             )
                         },
-                        CardItem("flashPic") {
+                        CardItem("viewSystemRaw") {
                             SwitchPreference(
-                                title = stringResource(R.string.settings_flash_pic),
-                                summary = stringResource(R.string.settings_flash_pic_summary),
+                                title = stringResource(R.string.settings_view_system_raw),
+                                summary = stringResource(R.string.settings_view_system_raw_summary),
                                 startAction = {
                                     Icon(
-                                        imageVector = Icons.Filled.Visibility,
+                                        imageVector = Icons.Filled.Description,
                                         contentDescription = null,
                                         modifier = Modifier.padding(end = 6.dp),
                                         tint = colorScheme.onBackground,
                                     )
                                 },
-                                checked = uiState.enableFlashPic,
-                                onCheckedChange = actions.onSetFlashPic,
+                                checked = uiState.enableViewSystemRaw,
+                                onCheckedChange = actions.onSetViewSystemRaw,
                             )
                         },
                         CardItem("notificationMode") {

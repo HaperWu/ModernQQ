@@ -310,6 +310,8 @@
 - [x] P2-4 TimBridge 渐进拆分设计文档（`392e71f`，新增 `docs/QqBridge渐进拆分.md`）
 
 ## 语音（进行中）
+- [ ] 验收闪照（未 commit，已装机到 `7d047e79`）：1) 设置里「闪照以普通图片查看」开关已移除，「查看系统消息原文」开关仍在（在「防撤回」下方）；2) 闪照无需开关即按普通图片打开/查看，且聊天页闪照预览缩略图右下角有黑底白字「闪照」小角标。
+- [ ] 验收「查看系统消息原文」设置（未 commit，已装机到 `7d047e79`）：桌面打开 QQ → 我的 → 设置 →「闪照以普通图片查看」下方找到「查看系统消息原文」（默认关）；开启后回聊天页点击任意系统灰条（如撤回/戳一戳提示）应弹出 XML/JSON 原文弹层；关闭后仅未识别灰条保留入口。
 - [ ] 真机验收：下拉打开通知栏看一眼再关闭后，模块 `m3tim_messages` 通知仍在（不被 QQ 焦点恢复时的 TPUSH 清理误删）；且「标为已读」、新消息 `previousId` 替换仍能正常消掉旧通知。已在 `NativeNotifyHook.kt` 加 `tpushCleanScope`（`ThirdPushProcessorImpl.d/e` 线程局部作用域）保留 `m3tim_messages`，已随 v1.2.5（versionCode 44）发布并安装到测试机 `7d047e79`（LSPosed）；注意此前 22:20 旧进程未被首次 force-stop 终止导致测试未覆盖新代码，现已确认终止，等用户桌面点开 QQ 验收。
 
 - 已修：QQ 9.2.55 的两个入口变更 —— 播放方法 `A(String,int)` → `z(String,int)`（fallback `v`/`u`，封装在 `QqBridge.invokePlay`）；设备 helper 初始化 `L()` 不存在导致 `audioplayer.e` 为 null → 新增 `ensureVoiceDevice()`（实测 `H()` 生效）。

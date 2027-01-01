@@ -75,8 +75,8 @@ data class SettingsUiState(
     val cardJumpPackages: String = "tv.danmaku.bili, com.bilibili.app.in, com.xingin.xhs",
     /** 防撤回（在 ModernQQ 内保留被撤回的原消息）开关。 */
     val enableAntiRecall: Boolean = false,
-    /** 闪照以普通图片方式查看/保存开关。 */
-    val enableFlashPic: Boolean = false,
+    /** 允许点击任意系统消息查看原文（XML/JSON 等原始载荷）。 */
+    val enableViewSystemRaw: Boolean = false,
 )
 
 @Immutable
@@ -103,5 +103,5 @@ data class SettingsScreenActions(
     val onSetEnableCardAppJump: (Boolean) -> Unit = {},
     val onSetCardJumpPackages: (String) -> Unit = {},
     val onSetAntiRecall: (Boolean) -> Unit = {},
-    val onSetFlashPic: (Boolean) -> Unit = {},
+    val onSetViewSystemRaw: (Boolean) -> Unit = {},
 )

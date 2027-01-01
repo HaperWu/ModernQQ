@@ -73,7 +73,7 @@ class SettingsViewModel(
                     enableCardAppJump = repo.enableCardAppJump,
                     cardJumpPackages = repo.cardJumpPackages,
                     enableAntiRecall = repo.enableAntiRecall,
-                    enableFlashPic = repo.enableFlashPic,
+                    enableViewSystemRaw = repo.enableViewSystemRaw,
                 )
             }
         }
@@ -169,9 +169,9 @@ class SettingsViewModel(
         _uiState.update { it.copy(enableAntiRecall = enabled) }
     }
 
-    fun setFlashPic(enabled: Boolean) {
-        repo.enableFlashPic = enabled
-        _uiState.update { it.copy(enableFlashPic = enabled) }
+    fun setViewSystemRaw(enabled: Boolean) {
+        repo.enableViewSystemRaw = enabled
+        _uiState.update { it.copy(enableViewSystemRaw = enabled) }
     }
 
     fun setDoubleTapPlusOne(enabled: Boolean) {

@@ -20,13 +20,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
@@ -250,11 +250,11 @@ fun SettingPagerMaterial(
                     },
                     {
                         SegmentedSwitchItem(
-                            icon = Icons.Filled.Visibility,
-                            title = stringResource(id = R.string.settings_flash_pic),
-                            summary = stringResource(id = R.string.settings_flash_pic_summary),
-                            checked = uiState.enableFlashPic,
-                            onCheckedChange = actions.onSetFlashPic,
+                            icon = Icons.Filled.Description,
+                            title = stringResource(id = R.string.settings_view_system_raw),
+                            summary = stringResource(id = R.string.settings_view_system_raw_summary),
+                            checked = uiState.enableViewSystemRaw,
+                            onCheckedChange = actions.onSetViewSystemRaw,
                         )
                     },
                     {

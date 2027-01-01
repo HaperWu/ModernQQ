@@ -76,6 +76,6 @@ interface SettingsRepository {
     var cardJumpPackages: String
     /** 防撤回（在 ModernQQ 内保留被撤回的原消息）开关（默认关）。 */
     var enableAntiRecall: Boolean
-    /** 闪照以普通图片方式查看/保存开关（默认关）。 */
-    var enableFlashPic: Boolean
+    /** 查看系统消息原文：开启后点击任意系统灰条可弹出原始载荷（默认关）。 */
+    var enableViewSystemRaw: Boolean
 }

@@ -34,8 +34,8 @@ const val KEY_CARD_JUMP_PACKAGES = "card_jump_packages"
 const val DEFAULT_CARD_JUMP_PACKAGES = "tv.danmaku.bili, com.bilibili.app.in, com.xingin.xhs"
 /** 防撤回（在 ModernQQ 内保留被撤回的原消息）开关（默认关）。 */
 const val KEY_ENABLE_ANTI_RECALL = "enable_anti_recall"
-/** 闪照以普通图片方式查看/保存开关（默认关）。 */
-const val KEY_ENABLE_FLASH_PIC = "enable_flash_pic"
+/** 查看系统消息原文开关（默认关）。 */
+const val KEY_ENABLE_VIEW_SYSTEM_RAW = "enable_view_system_raw"
 val NOTIFICATION_HISTORY_LIMITS = 1..10
 const val NOTIFICATION_HISTORY_LIMIT_MIN = 1
 const val NOTIFICATION_HISTORY_LIMIT_MAX = 10
@@ -246,9 +246,9 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getBoolean(KEY_ENABLE_ANTI_RECALL, false)
         set(value) = prefs.edit { putBoolean(KEY_ENABLE_ANTI_RECALL, value) }
 
-    override var enableFlashPic: Boolean
-        get() = prefs.getBoolean(KEY_ENABLE_FLASH_PIC, false)
-        set(value) = prefs.edit { putBoolean(KEY_ENABLE_FLASH_PIC, value) }
+    override var enableViewSystemRaw: Boolean
+        get() = prefs.getBoolean(KEY_ENABLE_VIEW_SYSTEM_RAW, false)
+        set(value) = prefs.edit { putBoolean(KEY_ENABLE_VIEW_SYSTEM_RAW, value) }
 }
 
 /** 监听 UI 相关设置项的变化。 */

@@ -43,7 +43,7 @@ fun SettingPager(navigator: Navigator) {
         onSetEnableCardAppJump = { enabled -> viewModel.setEnableCardAppJump(enabled) },
         onSetCardJumpPackages = { packages -> viewModel.setCardJumpPackages(packages) },
         onSetAntiRecall = { enabled -> viewModel.setAntiRecall(enabled) },
-        onSetFlashPic = { enabled -> viewModel.setFlashPic(enabled) },
+        onSetViewSystemRaw = { enabled -> viewModel.setViewSystemRaw(enabled) },
     )
 
     when (LocalUiMode.current) {
