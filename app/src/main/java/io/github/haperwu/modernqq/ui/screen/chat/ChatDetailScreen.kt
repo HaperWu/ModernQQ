@@ -337,6 +337,42 @@ private fun ChatDetailContent(
     }
     val onRequestNewerMessages: () -> Unit = { scope.launch { loadNewerPage() } }
 
+    // 最新一页刷新（新消息到达 / 防撤回轮询 reload）后，已加载的更早历史与最新一页之间
+    // 可能出现缺口：例如上翻加载过更早消息，之后会话又来了新消息，baseMessages 被换成
+    // 新的一页（最近 40 条），olderMessages 末尾还停在旧位置，中间那一段就"凭空消失"，
+    // 只有大退重进（olderMessages 清空）重新分页才会回来。
+    // 这里在后台按 seq 把缺口一页页补回 olderMessages；「跳转到旧消息」的场景由
+    // hasNewerGap + 用户下滑触发补页，不走这里，避免一次拉完整段长历史。
+    LaunchedEffect(chat.id, baseMessages, olderMessages, hasNewerGap) {
+        if (!liveMessages || hasNewerGap || olderMessages.isEmpty()) return@LaunchedEffect
+        var guard = 0
+        while (guard < 40) {
+            val olderMaxSeq = olderMessages
+                .mapNotNull { it.seq.takeIf { seq -> seq > 0L } }
+                .maxOrNull() ?: return@LaunchedEffect
+            val baseMinSeq = baseMessages
+                .mapNotNull { it.seq.takeIf { seq -> seq > 0L } }
+                .minOrNull() ?: return@LaunchedEffect
+            if (olderMaxSeq >= baseMinSeq) return@LaunchedEffect
+            if (guard == 0) {
+                DiagLog.record(
+                    null,
+                    "historyGap: fill chat=${chat.id} from=$olderMaxSeq to=$baseMinSeq",
+                )
+            }
+            val page = withContext(Dispatchers.IO) {
+                runCatching {
+                    AppDataSources.messageSource?.loadNewerMessages(chat.id, olderMaxSeq, 60)
+                }.getOrNull()
+            }.orEmpty().filter { it.seq > olderMaxSeq }
+            if (page.isEmpty()) return@LaunchedEffect
+            olderMessages = (olderMessages + page)
+                .distinctBy { it.chatRecordMsgId }
+                .sortedBy { it.timestampMs }
+            guard++
+        }
+    }
+
     // 同步当前会话所有可见图片到查看器相册（供左右滑动切换 + 九宫格列表）。
     LaunchedEffect(chat.id, messages) {
         val items = ArrayList<ChatGalleryImage>()
@@ -390,6 +426,9 @@ private fun ChatDetailContent(
         if (items.isNotEmpty()) ChatImageGallery.update(chat.id, items)
     }
 
+    // bridge 侧已取回的更早消息条数：olderMessages 还会并入补缺口/跳转的 chunk，
+    // 不能直接拿它的 size 判断「是否还有更多」。
+    var olderBridgeSize by remember(chat.id) { mutableIntStateOf(0) }
     // 静默加载一页更早历史（不经过下拉刷新 UI，不产生下拉动画）。
     suspend fun loadOlderPage(quiet: Boolean): Boolean {
         if (!liveMessages || isLoadingOlder || !hasMoreOlder) return false
@@ -397,10 +436,11 @@ private fun ChatDetailContent(
         val older = withContext(Dispatchers.IO) {
             AppDataSources.messageSource?.loadOlderMessages(chat.id)
         }
-        val grew = older != null && older.isNotEmpty() && older.size > olderMessages.size
+        val prevBridgeSize = olderBridgeSize
+        val grew = older != null && older.isNotEmpty() && older.size > prevBridgeSize
         when {
             older == null -> hasMoreOlder = false
-            older.isEmpty() || older.size == olderMessages.size -> {
+            older.isEmpty() || older.size <= prevBridgeSize -> {
                 hasMoreOlder = false
                 if (!quiet && olderMessages.isNotEmpty()) {
                     android.widget.Toast.makeText(
@@ -410,7 +450,13 @@ private fun ChatDetailContent(
                     ).show()
                 }
             }
-            else -> olderMessages = older
+            else -> {
+                olderBridgeSize = older.size
+                // 与现有 olderMessages 合并：其中可能已有「补缺口 / 跳转」并入的消息，直接覆盖会丢。
+                olderMessages = (older + olderMessages)
+                    .distinctBy { it.chatRecordMsgId }
+                    .sortedBy { it.timestampMs }
+            }
         }
         isLoadingOlder = false
         return grew
@@ -3112,7 +3158,7 @@ internal fun openArkCard(
 ) {
     // 1) 用户开启了「卡片消息跳转应用」：优先用配置的包名打开卡片里的候选链接。
     //    找不到能处理的应用（或短链解析失败）时回调 fallback，按原来的方式继续打开。
-    val fallback: () -> Unit = { openArkCardFallback(context, url, forceExternal) }
+    val fallback: () -> Unit = { openArkCardFallback(context, url, forceExternal, candidateUrls) }
     if (CardAppJump.tryOpenConfigured(context, candidateUrls + url, fallback)) return
     fallback()
 }
@@ -3121,26 +3167,50 @@ internal fun openArkCardFallback(
     context: Context,
     url: String,
     forceExternal: Boolean = false,
+    candidateUrls: List<String> = emptyList(),
 ) {
-    if (url.isBlank()) return
-    val uri = runCatching { Uri.parse(url) }.getOrNull()
-    val scheme = uri?.scheme?.lowercase(Locale.ROOT).orEmpty()
-    val isHttp = scheme == "http" || scheme == "https"
-    if (isHttp) {
-        // QQ 自家链接（空间 / 资料卡 / 群 / 文档等）：先交给 QQ 原生 JumpAction，
-        // 和原生聊天里点卡片一致（比如分享到空间的卡片会直接进 QQ 空间）；
-        // 失败或非 QQ 链接再走原来的 Custom Tabs / QQ 浏览器。
-        if (isQqNativeHost(uri) && AppDataSources.messageSource?.openArkUrl(url) == true) return
-        if (ExternalLink.open(context, url, forceExternal)) return
-        // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpActivity 再试一次（部分链接只有 QQ 能路由）。
-        AppDataSources.messageSource?.openArkUrl(url)
+    // 有些卡片（收集表/文档/小程序）jumpUrl 为空，真实链接只在 meta 的候选链接里：
+    // 主链接失败时按顺序再试候选链接，避免整张卡片点了没反应。
+    val urls = (listOf(url) + candidateUrls)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    if (urls.isEmpty()) {
+        Log.w(MediaLogTag, "openArkCard: no url")
+        DiagLog.record(null, "arkCard: no url to open")
         return
     }
-    val handled = AppDataSources.messageSource?.openArkUrl(url) == true ||
-        AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
-    if (!handled) {
-        Log.w(MediaLogTag, "openArkCard: host dispatch failed url=${url.take(120)}")
+    for (candidate in urls) {
+        if (tryOpenArkUrl(context, candidate, forceExternal)) {
+            DiagLog.record(null, "arkCard: opened url=${candidate.take(160)}")
+            return
+        }
     }
+    Log.w(MediaLogTag, "openArkCard: all urls failed urls=${urls.map { it.take(80) }}")
+    DiagLog.record(null, "arkCard: all failed urls=${urls.map { it.take(120) }}")
+}
+
+private fun tryOpenArkUrl(
+    context: Context,
+    url: String,
+    forceExternal: Boolean,
+): Boolean {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+    val isHttp = scheme == "http" || scheme == "https"
+    if (isHttp) {
+        // QQ 宿主内：QQ 自家链接（空间/资料卡/群/文档等）和 lua 互通卡片（如腾讯文档收集表）
+        // 先交给 QQ 原生 JumpAction，和原生聊天里点卡片一致；失败或普通第三方链接再走
+        // Custom Tabs / 浏览器。
+        val hostNative = AppDataSources.messageSource != null &&
+            (isQqNativeHost(uri) || forceExternal)
+        if (hostNative && AppDataSources.messageSource?.openArkUrl(url) == true) return true
+        if (ExternalLink.open(context, url, forceExternal)) return true
+        // 浏览器/Custom Tabs 没打开：最后交给宿主 JumpAction 再试一次（部分链接只有 QQ 能路由）。
+        return AppDataSources.messageSource?.openArkUrl(url) == true
+    }
+    return AppDataSources.messageSource?.openArkUrl(url) == true ||
+        AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
 }
 
 /** 是否是 QQ 自家域名（*.qq.com）：这类链接优先交给 QQ 原生 JumpAction 路由（空间/资料卡/群等）。 */

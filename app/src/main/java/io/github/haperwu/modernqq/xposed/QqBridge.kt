@@ -6937,6 +6937,9 @@ internal object QqBridge {
     /** 诊断：最多采样 3 条原生小程序卡片（Ark）的原始 bytesData，用来和发送端 payload 对照。 */
     private val miniArkSampleCount = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /** 诊断：最多采样 3 条微信互通小程序（lua，如腾讯文档收集表）卡片原始 JSON，便于定位打不开的卡片。 */
+    private val luaArkSampleCount = java.util.concurrent.atomic.AtomicInteger(0)
+
 
     /** 由 QqUiHook 的 CreateGroupProfileShareRsp.onResult hook 回调写入。 */
     fun onNativeGroupCardArk(resourceId: String, json: String) {
@@ -8666,6 +8669,7 @@ internal object QqBridge {
         //    bp.b + bl.a()。mqqapi:// 与 QQ 自家链接（空间/资料卡/群等）优先走这里。
         if (tryJumpAction(cl, activity, context, url)) {
             Log.i(TAG, "openArkUrl: JumpAction url=${url.take(120)}")
+            DiagLog.record(null, "openArkUrl: via=JumpAction url=${url.take(160)}")
             return true
         }
         // 2) QQ JumpActivity（内部按 scheme/宿主分发：小程序/链接/加群/资料卡等）
@@ -8688,6 +8692,7 @@ internal object QqBridge {
             }
             if (ok) {
                 Log.i(TAG, "openArkUrl: JumpActivity url=${url.take(120)}")
+                DiagLog.record(null, "openArkUrl: via=JumpActivity url=${url.take(160)}")
                 return true
             }
         }
@@ -8697,6 +8702,7 @@ internal object QqBridge {
             if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             Log.i(TAG, "openArkUrl: ACTION_VIEW url=${url.take(120)}")
+            DiagLog.record(null, "openArkUrl: via=ACTION_VIEW url=${url.take(160)}")
             true
         }.getOrElse { t ->
             Log.w(
@@ -8704,6 +8710,7 @@ internal object QqBridge {
                 "openArkUrl: ACTION_VIEW failed: ${t.javaClass.simpleName} ${t.message} " +
                     "url=${url.take(120)}",
             )
+            DiagLog.record(null, "openArkUrl: all failed ${t.javaClass.simpleName} url=${url.take(160)}")
             false
         }
     }
@@ -13207,6 +13214,9 @@ internal object QqBridge {
         // 诊断采样：本机加载到原生小程序卡片时，把原始 bytesData 写日志，便于与发送端 payload 对照。
         if (rawData.contains("com.tencent.miniapp_01") && miniArkSampleCount.getAndIncrement() < 3) {
             DiagLog.record(null, "miniArkSample: ${rawData.take(4000)}")
+        }
+        if (rawData.contains("com.tencent.miniapp.lua") && luaArkSampleCount.getAndIncrement() < 3) {
+            DiagLog.record(null, "luaArkSample: ${rawData.take(4000)}")
         }
         val root = runCatching { org.json.JSONObject(rawData) }.getOrNull() ?: run {
             Log.w(TAG, "ark element: bytesData not JSON msg=$msgId data=${rawData.take(500)}")
