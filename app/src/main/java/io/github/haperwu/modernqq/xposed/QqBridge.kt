@@ -8735,56 +8735,6 @@ internal object QqBridge {
     }
 
     /**
-     * QQ 群相册卡片的原生点击链路（QQ 9.3.90 反编译确认）：
-     * - `h5.qzone.qq.com/groupphoto/inqq/photo|detail/...`（md 群相册卡片）→
-     *   QRoute `IQZoneGroupAlbumArkUtil.handleGroupArkUrl(context, url)`，内部 URLDecoder 后
-     *   调用 `IQZoneRouteApi.launchQZoneScheme` 打开原生相册详情/上传页；直接丢浏览器会一直转圈。
-     * - `mqzone://arouse/groupalbum/...`（lua 群相册卡片）→
-     *   QRoute `IQZoneRouteApi.launchQZoneScheme(context, url)`；JumpAction 不分发该 scheme，点了没反应。
-     * 仅处理群相册相关链接，其他卡片返回 false 继续原流程。
-     */
-    fun openNativeGroupAlbum(url: String): Boolean {
-        if (!isHost || url.isBlank()) return false
-        val isScheme = url.startsWith("mqzone://", true) || url.startsWith("mqqzone://", true)
-        val isGroupPhoto = url.contains("h5.qzone.qq.com/groupphoto/inqq/", ignoreCase = true)
-        if (!isScheme && !isGroupPhoto) return false
-        val context = hostActivity() ?: appContext() ?: hostContext() ?: run {
-            Log.w(TAG, "openNativeGroupAlbum: no context")
-            return false
-        }
-        return runCatching {
-            if (isGroupPhoto) {
-                val util = qrouteApiClass("com.tencent.qzonehub.api.utils.IQZoneGroupAlbumArkUtil")
-                if (util != null) {
-                    val ok = util.first.javaClass.getMethod(
-                        "handleGroupArkUrl", Context::class.java, String::class.java,
-                    ).invoke(util.first, context, url) as? Boolean == true
-                    if (ok) {
-                        Log.i(TAG, "openNativeGroupAlbum: IQZoneGroupAlbumArkUtil url=${url.take(120)}")
-                        DiagLog.record(null, "native groupAlbum: IQZoneGroupAlbumArkUtil url=${url.take(160)}")
-                        return true
-                    }
-                }
-            }
-            if (isScheme) {
-                val route = qrouteApiClass("com.tencent.qzonehub.api.IQZoneRouteApi")
-                if (route != null) {
-                    route.first.javaClass.getMethod(
-                        "launchQZoneScheme", Context::class.java, String::class.java,
-                    ).invoke(route.first, context, url)
-                    Log.i(TAG, "openNativeGroupAlbum: IQZoneRouteApi url=${url.take(120)}")
-                    DiagLog.record(null, "native groupAlbum: IQZoneRouteApi url=${url.take(160)}")
-                    return true
-                }
-            }
-            false
-        }.getOrElse { t ->
-            Log.w(TAG, "openNativeGroupAlbum failed: ${t.javaClass.simpleName} ${t.message}")
-            false
-        }
-    }
-
-    /**
      * 用 QQ 自己的 GrabHbViewModel 走原生红包领取（和 AIO 点击完全一致）：
      * 内部会先取 pskey → 发 hb_pre_grap 预领取请求拿到 hb_pre_data → 再开 PayBridgeActivity。
      * 直接用 MsgRecord 是为了让 QQ 自己序列化 protobuf/解密，避免手抄参数导致
@@ -25440,12 +25390,31 @@ internal object QqBridge {
         text: String,
     ): Boolean {
         val jumpContext: Context = activity ?: context
-        // 1) 优先 bp.b(BaseQQAppInterface, context, url) → bl.a()：它返回「是否真的有
-        //    JumpAction 处理了这个链接」。IJumpApi.doJumpAction 内部同款但无返回值——
-        //    对普通 https 链接会静默无操作却看起来成功，导致后面的 JumpActivity/浏览器
-        //    兜底永远不执行（表现为点卡片没反应）。
-        val viaBp: Boolean? = runCatching<Boolean?> {
-            val runtime = appRuntime ?: appRuntime() ?: return@runCatching null
+        // 1) IJumpApi.doJumpAction(Context, String)（恢复 1.3.21 的旧链路：群相册 mqzone:// 与
+        //    h5.qzone 的宿主原生路由都靠它分发；1.3.22 改成 bp.b 优先并直接吞掉 false，
+        //    导致这些卡片点击没反应）
+        val viaApi = runCatching {
+            val apiClass = Class.forName("com.tencent.mobileqq.jump.api.IJumpApi", false, cl)
+            val api = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
+                .getMethod("api", Class::class.java)
+                .invoke(null, apiClass) ?: return@runCatching false
+            val method = apiClass.methods.firstOrNull {
+                it.name == "doJumpAction" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Context::class.java
+            } ?: return@runCatching false
+            method.invoke(api, jumpContext, text)
+            true
+        }.getOrElse { t ->
+            Log.w(
+                TAG,
+                "qr: JumpAction via IJumpApi failed: ${t.javaClass.simpleName} ${t.message}",
+            )
+            false
+        }
+        if (viaApi) return true
+        // 2) 兜底：bp.b(BaseQQAppInterface, context, url) → bl.a()
+        return runCatching {
+            val runtime = appRuntime ?: appRuntime() ?: return@runCatching false
             val baseQQClass = Class.forName(
                 "com.tencent.common.app.business.BaseQQAppInterface", false, cl,
             )
@@ -25455,7 +25424,7 @@ internal object QqBridge {
                     "qr: JumpAction via bp.b skipped (runtime=${runtime.javaClass.simpleName} " +
                         "not BaseQQAppInterface)",
                 )
-                return@runCatching null
+                return@runCatching false
             }
             val bpClass = Class.forName("com.tencent.mobileqq.utils.bp", false, cl)
             val blClass = Class.forName("com.tencent.mobileqq.utils.bl", false, cl)
@@ -25474,30 +25443,6 @@ internal object QqBridge {
             Log.w(
                 TAG,
                 "qr: JumpAction via bp.b failed: ${t.javaClass.simpleName} ${t.message}",
-            )
-            null
-        }
-        if (viaBp == true) return true
-        if (viaBp == false) {
-            DiagLog.record(null, "jumpAction: unhandled url=${text.take(140)}")
-            return false
-        }
-        // 2) bp 路线不可用（类缺失/runtime 不匹配）时再退回 IJumpApi.doJumpAction(Context, String)
-        return runCatching {
-            val apiClass = Class.forName("com.tencent.mobileqq.jump.api.IJumpApi", false, cl)
-            val api = Class.forName("com.tencent.mobileqq.qroute.QRoute", false, cl)
-                .getMethod("api", Class::class.java)
-                .invoke(null, apiClass) ?: return@runCatching false
-            val method = apiClass.methods.firstOrNull {
-                it.name == "doJumpAction" && it.parameterCount == 2 &&
-                    it.parameterTypes[0] == Context::class.java
-            } ?: return@runCatching false
-            method.invoke(api, jumpContext, text)
-            true
-        }.getOrElse { t ->
-            Log.w(
-                TAG,
-                "qr: JumpAction via IJumpApi failed: ${t.javaClass.simpleName} ${t.message}",
             )
             false
         }
@@ -32574,7 +32519,6 @@ internal class QqMessageSource : MessageSource {
 
     override fun openArkUrl(url: String): Boolean = QqBridge.openArkUrl(url)
 
-    override fun openNativeGroupAlbum(url: String): Boolean = QqBridge.openNativeGroupAlbum(url)
 
     override fun openRedPacketMsg(chatId: String, msgId: Long): Boolean =
         QqBridge.openRedPacketMsg(chatId, msgId)
