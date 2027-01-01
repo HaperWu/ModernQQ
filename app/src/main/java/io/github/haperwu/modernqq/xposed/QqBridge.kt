@@ -4927,6 +4927,18 @@ internal object QqBridge {
         val isGroup = chatType == 2
         val peerUin = (invokeGetter(info, "getPeerUin") as? Number)?.toLong() ?: 0L
         val peerUid = invokeGetter(info, "getPeerUid") as? String ?: ""
+        if (chatType == 30) {
+            runCatching {
+                val gid = invokeGetter(info, "getId")
+                val gcid = invokeGetter(info, "getContactId")
+                @Suppress("UNCHECKED_CAST")
+                val nested = invokeGetter(info, "getNestedSortedContactList") as? List<*>
+                val childDesc = nested.orEmpty().take(5).joinToString("; ") { ch ->
+                    if (ch == null) "null" else "ct=${invokeGetter(ch, "getChatType")} uid=${invokeGetter(ch, "getPeerUid")} uin=${invokeGetter(ch, "getPeerUin")} id=${invokeGetter(ch, "getId")} cid=${invokeGetter(ch, "getContactId")} name=${invokeGetter(ch, "getPeerName")}"
+                }
+                Log.i(TAG, "subscribeFolder info: cls=${info.javaClass.simpleName} id=$gid contactId=$gcid peerUid='$peerUid' peerUin=$peerUin name=${invokeGetter(info, "getPeerName")} nestedSize=${nested?.size} first=[$childDesc]")
+            }.onFailure { Log.w(TAG, "subscribeFolder diag failed: ${it.message}") }
+        }
         // QQ 群助手是主列表里的伪会话：chatType=7（RecentContactChatItem type 7）/ peerUin=9994。
         val isTroopAssistant = chatType == 7 || peerUin == troopAssistantUin ||
             peerUid == troopAssistantUin.toString()
@@ -4954,6 +4966,7 @@ internal object QqBridge {
             isAssociatedAccount -> "我的关联QQ账号"
             isGuild -> guildNameOf(peerUid) ?: "频道"
             dataLineKind != 0 -> dataLineTitle(dataLineKind)
+            chatType == 30 -> "公众号"
             isGroup -> peerName?.takeIf { it.isNotBlank() }
                 ?: memberName?.takeIf { it.isNotBlank() }
                 ?: "群聊($peerUin)"
@@ -5052,8 +5065,8 @@ internal object QqBridge {
         }
         cacheContact(chatId, meta)
         // 群头像：缓存命中直接填；未命中则后台下载（loadRecentChats 不阻塞），完成后 refreshChatsSoon 回填。
-        val avatarPath = if (isTroopAssistant || dataLineKind != 0) {
-            null // 群助手/设备会话用固定图标（UI 渲染）
+        val avatarPath = if (isTroopAssistant || dataLineKind != 0 || chatType == 30) {
+            null // 群助手/设备会话/公众号文件夹用固定图标（UI 渲染）
         } else if (isGuild) {
             // 频道头像：CDN 地址来自 IGPSService.getGuildAvatarUrl，缓存到本地后回填。
             guildAvatarFile(peerUid, blocking = false)
@@ -5091,6 +5104,7 @@ internal object QqBridge {
             // 这两个是宿主内部的伪会话，没有头像文件，用内置图标顶替首字。
             avatarIcon = when {
                 avatarPath != null -> null
+                chatType == 30 -> "public_account"
                 isGuild -> "guild"
                 isAssociatedAccount -> "associated"
                 else -> null
@@ -15695,6 +15709,7 @@ internal object QqBridge {
                 uid = uid,
                 isAdmin = isAdmin,
                 isMe = uid == myUid,
+                cardName = card.orEmpty(),
             )
         }
         if (roleCounts.isNotEmpty()) {
@@ -16607,6 +16622,11 @@ internal object QqBridge {
         return (hash and 0x7fffffff).toString()
     }
 
+    private fun jsonAnyLong(obj: org.json.JSONObject?, key: String): Long {
+        val raw = obj?.opt(key) ?: return 0L
+        return (raw as? Number)?.toLong() ?: raw.toString().trim().toLongOrNull() ?: 0L
+    }
+
     private fun cookieValue(cookie: String, name: String): String? {
         val prefix = "$name="
         cookie.split(';').forEach { part ->
@@ -16716,11 +16736,23 @@ internal object QqBridge {
         val content = cleanNoticeText(decodeAnnounceText(text, textFace))
         if (content.isBlank()) return null
         val title = cleanNoticeText(msg?.optString("title"))
+        val settings = item.optJSONObject("settings")
+        val confirmRequired = jsonAnyLong(settings, "confirm_required") > 0L
+        val publisherUin = jsonAnyLong(item, "u")
+        val myUinValue = myUin?.toLongOrNull() ?: 0L
+        val isMine = myUinValue != 0L && publisherUin == myUinValue
+        val confirmCount = jsonAnyLong(item, "read_num").toInt().coerceAtLeast(0)
+        val isConfirmed = !confirmRequired || jsonAnyLong(item, "is_read") > 0L || isMine
         return GroupNotice(
             id = "web_$fid",
             title = title.ifBlank { "群公告" },
             content = content,
             timeMillis = if (pubt > 10_000_000_000L) pubt else pubt * 1000L,
+            confirmRequired = confirmRequired,
+            isConfirmed = isConfirmed,
+            confirmCount = confirmCount,
+            isMine = isMine,
+            fid = fid,
         )
     }
 
@@ -16915,6 +16947,11 @@ internal object QqBridge {
                             put("title", notice.title)
                             put("content", notice.content)
                             put("time", notice.timeMillis)
+                            put("confirmRequired", notice.confirmRequired)
+                            put("isConfirmed", notice.isConfirmed)
+                            put("confirmCount", notice.confirmCount)
+                            put("isMine", notice.isMine)
+                            put("fid", notice.fid)
                         },
                     )
                 }
@@ -16963,6 +17000,11 @@ internal object QqBridge {
                     title = title,
                     content = content,
                     timeMillis = obj.optLong("time"),
+                    confirmRequired = obj.optBoolean("confirmRequired", false),
+                    isConfirmed = obj.optBoolean("isConfirmed", false),
+                    confirmCount = obj.optInt("confirmCount", 0),
+                    isMine = obj.optBoolean("isMine", false),
+                    fid = obj.optString("fid", obj.optString("id").removePrefix("web_")),
                 )
             }
         }.getOrDefault(emptyList()).sortedByDescending { it.timeMillis }
@@ -18073,6 +18115,10 @@ internal object QqBridge {
      * 阻塞，需在 IO 线程调用；成功后 refreshChatsSoon() 刷新会话列表。
      */
     fun setChatUnread(chatId: String, unread: Boolean): Boolean {
+        if (chatId.startsWith("tim_30_")) {
+            Log.i(TAG, "setChatUnread skip subscribe folder chatId=$chatId")
+            return false
+        }
         if (!isHost) return false
         if (!ensureServices()) return false
         val label = "setChatUnread($chatId, unread=$unread)"
@@ -20746,6 +20792,64 @@ internal object QqBridge {
     }
 
     /**
+     * 打开 QQ 原生订阅号聚合列表页（chatType=30 订阅号文件夹对应的原生页）。
+     * 主路径：直启 manifest 已注册的 `com.tencent.mobileqq.activity.QPublicFragmentActivity`；
+     * 兜底：经 JumpActivity `mqqapi://app/action` 再启一次同一 Activity。
+     */
+    private fun openNativeQsubscribeFeeds(): Boolean {
+        if (!isHost) return false
+        val context = appContext() ?: return false
+        ensureCallActivityTracker()
+        val activity = lastResumedActivity.get()
+        val direct = runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    context.packageName,
+                    "com.tencent.mobileqq.activity.QPublicFragmentActivity",
+                )
+                putExtra(
+                    "public_fragment_class",
+                    "com.tencent.biz.pubaccount.serviceAccountFolder.fragment.ServiceAccountFolderListFragment",
+                )
+            }
+            if (activity != null) activity.startActivity(intent)
+            else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeQsubscribeFeeds: direct QPublicFragmentActivity failed ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+        if (direct) {
+            Log.i(TAG, "openNativeQsubscribeFeeds: launched QPublicFragmentActivity(ServiceAccountFolderListFragment) via=" +
+                (if (activity != null) activity.javaClass.simpleName else "appContext"))
+            return true
+        }
+        val alt = runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(
+                    context.packageName,
+                    "com.tencent.biz.pubaccount.serviceAccountFolder.ServiceAccountFolderActivityNew",
+                )
+            }
+            if (activity != null) activity.startActivity(intent)
+            else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeQsubscribeFeeds: ServiceAccountFolderActivityNew failed ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+        if (alt) {
+            Log.i(TAG, "openNativeQsubscribeFeeds: launched ServiceAccountFolderActivityNew fallback")
+            return true
+        }
+        return false
+    }
+
+    /**
      * 打开宿主原生的「服务」页（我的 → 服务 的格子）。
      *
      * QQ 9.2.55 里这些服务大多是插件/网页形态，没有稳定可直开的 Activity，
@@ -20755,6 +20859,43 @@ internal object QqBridge {
     fun openNativeService(icon: String): Boolean {
         if (!isHost) return false
         if (icon == "wallet") return openNativeWallet()
+        if (icon == "more") return openNativeLebaMore()
+        if (icon == "qsubscribe") return openNativeQsubscribeFeeds()
+        // 原生「动态」页入口（跳转地址从 QQ 自己的 kt_disk_cache 动态配置里读取最新 schema/小程序 URL）。
+        when (icon) {
+            "qzone" -> {
+                val target = dynamicJumpUrl("空间动态", "mqqapi://qzoneschema?schema=bXF6b25lOi8vYXJvdXNlL2FjdGl2ZWZlZWQ/bG9naW5mcm9tPTE=")
+                return openNativeServiceJumpUrl(target)
+            }
+            "minigame" -> {
+                val target = dynamicJumpUrl(
+                    "小游戏",
+                    "mqqapi://kuikly/open?page_name=mini_game_home&version=1&src_type=web&bundle_name=mini_game&kr_turbo_display=1&kr_fast_json=1&from=active",
+                )
+                return openNativeServiceJumpUrl(target)
+            }
+            "farm" -> {
+                val target = dynamicJumpUrl(
+                    "QQ经典农场",
+                    "mqqapi://miniapp/open?_atype=1&_mappid=1112386029&_miniapptype=1&_mvid=&_vt=3&via=dynamic",
+                )
+                return openNativeServiceJumpUrl(target)
+            }
+            "novel" -> {
+                val target = dynamicJumpUrl(
+                    "小说与动漫",
+                    "https://club.vip.qq.com/transfer?red_touch=1&open_kuikly_info=%7B%22page_name%22%3A%22vas_qqvip_novel_book_store%22%2C%22bundle_name%22%3A%22vas_qqvip_novel_book_store%22%7D&qqmc_config=vas_kuikly_config&kr_turbo_display=1&from=haoyoudongtai&page_name=vas_qqvip_novel_book_store",
+                )
+                return openNativeServiceJumpUrl(target)
+            }
+            "game" -> {
+                val target = dynamicJumpUrl(
+                    "游戏中心",
+                    "mqqapi://app/action?src_type=app&version=1&pkg=com.tencent.mobileqq&cmp=com.tencent.gamecenter.activities.GameCenterActivity&url=https%3A%2F%2Fspeed.gamecenter.qq.com%2Fpushgame%2Fv1%2Fhome%2Findex%3FADTAG%3Dgamecenter%26adtag_mall%3Dactive%26_wv%3D18950115%26_wwv%3D393%26fromdynamic%3D1",
+                )
+                return openNativeServiceJumpUrl(target)
+            }
+        }
         val url = when (icon) {
             "vip" -> "https://vip.qq.com/"
             "game" -> "https://game.qq.com/"
@@ -20766,9 +20907,128 @@ internal object QqBridge {
             "doc" -> "https://docs.qq.com/"
             "meeting" -> "https://meeting.tencent.com/"
             "cloud" -> "https://www.weiyun.com/"
-            "more" -> "https://kf.qq.com/"
             else -> return false
         }
+        when (icon) {
+            // 腾讯文档 appid=1108338344 / 微云 appid=1107999468 走 QQ 小程序运行时（主线程启动 + 官方短链回退）。
+            "doc" -> return openMiniAppService(icon, "1108338344", url)
+            "cloud" -> return openMiniAppService(icon, "1107999468", url)
+            // 腾讯会议恢复原 mqqapi miniapp schema（用户确认原本即可正常进入小程序）。
+            "meeting" -> return openArkJumpUrl(
+                "mqqapi://miniapp/open?_atype=0&_mappid=wx33fd6cdc62520063&_mvid=&_miniapptype=2&_vt=3&via=modernqq",
+            ) || openNativeServiceWebUrl(icon, url)
+        }
+        return openNativeServiceWebUrl(icon, url)
+    }
+
+    /**
+     * 通过 QQ MiniSDK 按 appId 直启小程序。
+     *
+     * 不走 `mqqapi://miniapp/open`：那条路在 QQ 内部走 `MiniAppController.startAppByLink` →
+     * `GetAppInfoByLink`，服务端校验链接 `_sig`（缺签或静态 schema 会报 `retCode=-101300008 schema签名校验失败`）。
+     * 这里直接反射 `com.tencent.qqmini.sdk.MiniSDK.startMiniApp(Activity, String, int, String, String, LaunchParam, ResultReceiver)`，
+     * 它把 `key_appid` 交给 `MiniFragmentLauncher` 启动，按 appId 获取小程序信息，无需 schema 签名。
+     */
+    private fun openMiniAppService(icon: String, appId: String, fallbackWebUrl: String): Boolean {
+        Log.i(TAG, "openNativeService: icon=$icon launch miniapp appId=$appId")
+        val activity = lastResumedActivity.get() ?: (appContext() as? android.app.Activity)
+        if (activity == null) {
+            Log.w(TAG, "service: miniapp no host activity icon=$icon")
+            return openNativeServiceWebUrl(icon, fallbackWebUrl)
+        }
+        ensureCallActivityTracker()
+        // MiniSDK.startMiniApp 内部走 MiniFragmentLauncher / Activity.startActivity，必须在主线程调用。
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val ok = runCatching {
+                val cl = hostClassLoader() ?: activity.javaClass.classLoader
+                    ?: error("no classloader")
+                val lpCls = Class.forName(
+                    "com.tencent.qqmini.sdk.launcher.model.LaunchParam", false, cl,
+                )
+                val lp = lpCls.getDeclaredConstructor().newInstance()
+                val rr = android.os.ResultReceiver(android.os.Handler(android.os.Looper.getMainLooper()))
+                val sdkCls = Class.forName("com.tencent.qqmini.sdk.MiniSDK", false, cl)
+                val target = sdkCls.methods.firstOrNull { m ->
+                    m.name == "startMiniApp" &&
+                        m.parameterCount == 7 &&
+                        m.parameterTypes[0] == android.app.Activity::class.java &&
+                        m.parameterTypes[1] == String::class.java &&
+                        m.parameterTypes[2] == Int::class.javaPrimitiveType &&
+                        m.parameterTypes[3] == String::class.java &&
+                        m.parameterTypes[4] == String::class.java &&
+                        m.parameterTypes[5].name == "com.tencent.qqmini.sdk.launcher.model.LaunchParam" &&
+                        m.parameterTypes[6] == android.os.ResultReceiver::class.java
+                } ?: error("MiniSDK 7-arg startMiniApp overload not found")
+                val callTarget: Any? = if (java.lang.reflect.Modifier.isStatic(target.modifiers)) {
+                    null
+                } else {
+                    sdkCls.fields.firstOrNull { f ->
+                        java.lang.reflect.Modifier.isStatic(f.modifiers) && f.type == sdkCls
+                    }?.get(null) ?: error("MiniSDK instance not found")
+                }
+                target.invoke(callTarget, activity, appId, 1001, null, "release", lp, rr)
+                true
+            }.getOrElse { err ->
+                val cause = if (err is java.lang.reflect.InvocationTargetException && err.cause != null) err.cause!! else err
+                Log.w(TAG, "service: miniapp MiniSDK failed icon=$icon appId=$appId cause=${cause.javaClass.name}: ${cause.message}\n${cause.stackTraceToString().take(2000)}")
+                false
+            }
+            if (ok) return@post
+
+            // Tier 2：通过官方短链 https://m.q.qq.com/a/p/{appId} 走 IMiniAppService → MiniAppLauncher 服务端解析。
+            val shortOk = runCatching {
+                val context = appContext() ?: return@runCatching false
+                val cl = hostClassLoader() ?: activity.javaClass.classLoader ?: return@runCatching false
+                val svc = (context as? Context)?.let {
+                    val qapp = Class.forName("mqq.app.MobileQQ", false, cl)
+                        .getField("sMobileQQ").get(null) as? android.app.Application
+                    val appRan = qapp ?: (it.applicationContext as android.app.Application)
+                    val appInterface = appRan.javaClass.getMethod("getAppInterface").invoke(appRan)
+                    appInterface?.javaClass?.methods?.firstOrNull {
+                        it.name == "getRuntimeService" && it.parameterTypes.size == 2
+                    }?.let { m ->
+                        val apiCls = Class.forName("com.tencent.mobileqq.miniapp.api.IMiniAppService", false, cl)
+                        runCatching { m.invoke(appInterface, apiCls, 1) }.getOrNull()
+                            ?: runCatching { m.invoke(appInterface, apiCls, 0) }.getOrNull()
+                    }
+                }
+                if (svc == null) {
+                    Log.w(TAG, "service: miniapp IMiniAppService unavailable icon=$icon")
+                    return@runCatching false
+                }
+                val apiCls = Class.forName("com.tencent.mobileqq.miniapp.api.IMiniAppService", false, cl)
+                val listenerCls = Class.forName("com.tencent.mobileqq.miniapp.api.MiniAppLaunchListener", false, cl)
+                val shortLink = "https://m.q.qq.com/a/p/$appId"
+                val candidates = apiCls.methods.filter { m -> m.name == "startMiniApp" }
+                Log.i(TAG, "service: miniapp IMiniAppService overloads=${candidates.map { it.parameterTypes.joinToString(",") { t -> t.simpleName } }.distinct()}")
+                for (m in candidates.sortedBy { it.parameterTypes.size }) {
+                    val pts = m.parameterTypes
+                    val args: Array<Any?>? = when {
+                        pts.size == 4 && pts[1] == String::class.java ->
+                            arrayOf(context, shortLink, 1001, null)
+                        pts.size == 3 && pts[1] == String::class.java ->
+                            arrayOf(context, shortLink, 1001)
+                        else -> null
+                    }
+                    if (args != null) {
+                        val res = runCatching { m.invoke(svc, *args) }.onFailure { e ->
+                            Log.w(TAG, "service: miniapp IMiniAppService invoke err: ${e.message}")
+                        }.getOrNull()
+                        Log.i(TAG, "service: miniapp IMiniAppService.shortLink res=$res sig=${m.parameterTypes.joinToString { it.simpleName }}")
+                        if (res == true) return@runCatching true
+                    }
+                }
+                false
+            }.getOrDefault(false)
+            if (!shortOk) {
+                Log.w(TAG, "service: miniapp short link fallback failed icon=$icon, opening web")
+                openNativeServiceWebUrl(icon, fallbackWebUrl)
+            }
+        }
+        return true
+    }
+
+    private fun openNativeServiceWebUrl(icon: String, url: String): Boolean {
         val context = appContext() ?: return false
         ensureCallActivityTracker()
         val activity = lastResumedActivity.get()
@@ -20793,6 +21053,140 @@ internal object QqBridge {
             Log.w(TAG, "openNativeService: icon=$icon failed ${e.javaClass.simpleName} ${e.message}")
             false
         }
+    }
+
+    /** 「更多服务」→ QQ 原生「更多」服务聚合页（`QPublicFragmentActivity` + `LebaMoreFragment`）。 */
+    private fun openNativeLebaMore(): Boolean {
+        val context = appContext() ?: return false
+        val activity = lastResumedActivity.get()
+        return runCatching {
+            val intent = android.content.Intent().apply {
+                setClassName(context.packageName, "com.tencent.mobileqq.activity.QPublicFragmentActivity")
+                putExtra("public_fragment_class", "com.tencent.mobileqq.leba.more.LebaMoreFragment")
+            }
+            if (activity != null) activity.startActivity(intent)
+            else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeService: icon=more -> QPublicFragmentActivity/LebaMoreFragment")
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeService: icon=more failed ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    /** mqqapi:// 交给宿主 JumpActivity 路由；http(s) 交给宿主 QQBrowserActivity。 */
+    private fun openNativeServiceJumpUrl(url: String): Boolean {
+        if (url.startsWith("mqqapi://") || url.startsWith("mqqzone://")) {
+            return openArkJumpUrl(url)
+        }
+        return runCatching {
+            val context = appContext() ?: return false
+            val activity = lastResumedActivity.get()
+            val intent = android.content.Intent().apply {
+                setClassName(context.packageName, "com.tencent.mobileqq.activity.QQBrowserActivity")
+                putExtra("url", url)
+            }
+            if (activity != null) activity.startActivity(intent)
+            else {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+            Log.i(TAG, "openNativeServiceJumpUrl: opened browser url=${url.take(80)}")
+            true
+        }.onFailure {
+            Log.w(TAG, "openNativeServiceJumpUrl failed: ${it.javaClass.simpleName} ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 从 QQ 自己的 `files/kt_disk_cache`（原生「动态」页插件配置缓存）里读取指定名称（如 `QQ经典农场`）
+     * 后面紧跟的跳转 URL，保证小程序 `_sig`、schema 与线上配置一致；读不到时回退 [fallback]。
+     */
+    private fun dynamicJumpUrl(label: String, fallback: String): String {
+        val context = appContext() ?: return fallback
+        val labelBytes = label.toByteArray(Charsets.UTF_8)
+        return runCatching {
+            val dir = java.io.File(context.filesDir, "kt_disk_cache")
+            val files = dir.listFiles()?.filter { it.isFile && it.length() in 64L..512_000L }
+                ?.sortedByDescending { it.lastModified() }?.take(40) ?: return fallback
+            for (file in files) {
+                val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
+                var from = 0
+                while (from + labelBytes.size <= bytes.size) {
+                    val idx = indexOfBytes(bytes, labelBytes, from)
+                    if (idx < 0) break
+                    val url = parseProtoJumpUrlAfter(bytes, idx + labelBytes.size)
+                    if (url != null) {
+                        Log.i(TAG, "dynamicJumpUrl: $label resolved from cache (${url.take(70)}...)")
+                        return url
+                    }
+                    from = idx + labelBytes.size
+                }
+            }
+            fallback
+        }.getOrDefault(fallback)
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, start: Int): Int {
+        outer@ for (i in start until (haystack.size - needle.size + 1)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    private fun parseProtoJumpUrlAfter(bytes: ByteArray, start: Int): String? {
+        val limit = (start + 1_200).coerceAtMost(bytes.size)
+        val markers = listOf("mqqapi://", "mqqzone://", "https://")
+        var pos = start
+        while (pos < limit) {
+            val found = markers.mapNotNull { m ->
+                val mb = m.toByteArray(Charsets.US_ASCII)
+                indexOfBytes(bytes, mb, pos).takeIf { it in 0 until limit }?.let { Pair(it, m) }
+            }.minByOrNull { it.first } ?: return null
+            val uStart = found.first
+            val scheme = found.second
+            if (scheme.startsWith("https://")) {
+                // 跳过 http(s) 的图标外链，只取真正的网页跳转地址
+                if (uStart + 26 <= bytes.size &&
+                    String(bytes, uStart, 26, Charsets.US_ASCII).startsWith("https://static-res.qq.com")
+                ) {
+                    pos = uStart + scheme.length
+                    continue
+                }
+            }
+            // URL 字符串是 protobuf length-delimited 字段：URL 前的 varint 长度长度前缀占 1~3 字节。
+            // 1/2/3 字节位置都要尝试并用内容校验，避免把长度第二个字节或后续 tag 误读成短长度而跳过当前 URL。
+            for (back in 1..3) {
+                var p = uStart - back
+                if (p < start) continue
+                var v = 0L
+                var shift = 0
+                var ok = true
+                while (p < uStart) {
+                    val c = bytes[p].toInt() and 0xff
+                    v = v or ((c and 0x7f).toLong() shl shift)
+                    p++
+                    if (c and 0x80 == 0) break
+                    shift += 7
+                    if (shift > 21) { ok = false; break }
+                }
+                if (ok && p == uStart && v >= scheme.length + 8 && v <= 2_048 && uStart + v <= bytes.size) {
+                    val candidate = runCatching {
+                        String(bytes, uStart, v.toInt(), Charsets.UTF_8)
+                    }.getOrNull()
+                    if (candidate != null && candidate.startsWith(scheme) && candidate.none { it.code < 32 }) {
+                        return candidate
+                    }
+                }
+            }
+            pos = uStart + scheme.length
+        }
+        return null
     }
 
     /**
@@ -27160,14 +27554,48 @@ internal object QqBridge {
             Log.w(TAG, "groupManage: card failed (empty uid) chat=$chatId")
             return false
         }
-        Log.i(TAG, "groupManage: card start chat=$chatId uid=$uid card=${card.take(40)}")
-        return groupManageOp(
+        val cleanCard = card.trim().take(60)
+        Log.i(TAG, "groupManage: card start chat=$chatId uid=$uid card=${cleanCard.take(40)}")
+        val ok = groupManageOp(
             op = "card",
             chatId = chatId,
             methodName = "modifyMemberCardName",
             parameterCount = 4,
             callbackInterface = "com.tencent.qqnt.kernel.nativeinterface.IOperateCallback",
-        ) { _, groupCode, _ -> arrayOf(groupCode, uid, card) }
+        ) { _, groupCode, _ -> arrayOf(groupCode, uid, cleanCard) }
+        if (ok) {
+            chatInfoCache.remove(chatId)
+            val groupCode = groupCodeFor(chatId)
+            if (groupCode != null) {
+                groupMembersCache.computeIfPresent(groupCode) { _, cached ->
+                    CachedGroupMembers(
+                        list = cached.list.map { member ->
+                            if (member.uid == uid && cleanCard.isNotEmpty()) {
+                                member.copy(name = cleanCard, cardName = cleanCard)
+                            } else {
+                                member
+                            }
+                        },
+                        // 保留旧列表兜底但标记为已过期，使 groupMembersFast 立刻触发后台权威刷新。
+                        at = 0L,
+                    )
+                }
+            }
+            LiveEvents.emitDataUpdate(DataUpdate(chatId = chatId, kind = DataUpdate.Kind.MEMBERS))
+            // 服务端名片生效略有延迟，0.6s 后再拉一次全量成员并广播 MEMBERS 刷新列表/群资料页。
+            perfRefreshExecutor.execute {
+                try {
+                    Thread.sleep(600L)
+                    if (groupCode != null) {
+                        groupMembersRefreshInFlight.remove(groupCode)
+                        scheduleGroupMembersRefresh(groupCode)
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
+        return ok
     }
 
     fun setGroupName(chatId: String, name: String): Boolean {
@@ -27296,6 +27724,106 @@ internal object QqBridge {
         }
         Log.w(TAG, "groupManage: notice attempt=web failed chat=$chatId attempts=$attempt")
         return false
+    }
+
+    /** 确认收到群公告：POST qun.qq.com/cgi-bin/qunapp/announce_setread（官方详情页 CGI）。 */
+    fun confirmGroupNotice(chatId: String, fid: String): Boolean {
+        if (!isHost) return false
+        val groupCode = groupCodeFor(chatId) ?: groupCodeForNotice(chatId)
+        val feedId = fid.trim().removePrefix("web_")
+        if (groupCode == 0L || feedId.isBlank()) {
+            Log.w(TAG, "notice confirm: bad args chat=$chatId fid=$fid group=$groupCode")
+            return false
+        }
+        // 官方 H5 `window.DB.getBkn()`：`skey || p_skey.substring(0, 10)`。
+        // qun.qq.com 域使用 p_skey（取前 10 位参与 bkn 哈希，Cookie 里仍发完整 p_skey），不能用完整 p_skey。
+        val rawCookies = LinkedHashSet<String>()
+        for (url in listOf("https://qun.qq.com/", "https://web.qun.qq.com/")) {
+            runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }
+                .getOrNull()?.takeIf { it.isNotBlank() }?.let { rawCookies.add(it) }
+            runCatching {
+                val cl = hostClassLoader() ?: return@runCatching
+                val monster = Class.forName(
+                    "com.tencent.mobileqq.webview.swift.component.SwiftBrowserCookieMonster",
+                    false, cl,
+                )
+                monster.methods.firstOrNull {
+                    it.name == "getCookie" && it.parameterCount == 1 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.let { m ->
+                    (m.invoke(null, url) as? String)?.takeIf { it.isNotBlank() }?.let { rawCookies.add(it) }
+                }
+            }
+        }
+        resolveMannounceAuth().forEach { (baseCookie, _) -> rawCookies.add(baseCookie) }
+        val defaultUin = runCatching { myUin?.toLongOrNull() }.getOrNull() ?: 0L
+        val pairs = LinkedHashSet<Pair<String, String>>()
+        for (raw in rawCookies) {
+            val pSkey = cookieValue(raw, "p_skey")?.takeIf { it.isNotBlank() }
+            val skey = cookieValue(raw, "skey")?.takeIf { it.isNotBlank() }
+            val u = runCatching { myUin?.toLongOrNull() }.getOrNull()?.takeIf { it != 0L }
+                ?: cookieValue(raw, "p_uin")?.trimStart('o')?.toLongOrNull()?.takeIf { it != 0L }
+                ?: defaultUin
+            if (!pSkey.isNullOrBlank() && u != 0L) {
+                pairs.add("uin=o$u; p_uin=o$u; p_skey=$pSkey" to pSkey.take(10))
+            }
+            if (!skey.isNullOrBlank() && u != 0L) {
+                pairs.add("uin=o$u; p_uin=o$u; skey=$skey" to skey)
+            }
+        }
+        runCatching { resolveMannounceAuth() }.getOrNull().orEmpty().forEach { (cookie, key) ->
+            val plain = key.removePrefix("@")
+            if (plain.isNotBlank()) pairs.add(cookie to plain)
+        }
+        val tried = LinkedHashSet<String>()
+        var attempt = 0
+        for ((cookie, bknKey) in pairs) {
+            if (bknKey.isBlank() || !tried.add("$cookie|$bknKey")) continue
+            attempt++
+            val bkn = bknFromSkey(bknKey)
+            val url = "https://qun.qq.com/cgi-bin/qunapp/announce_setread?bkn=$bkn"
+            val fields = linkedMapOf(
+                "bkn" to bkn,
+                "feed_id" to feedId,
+                "gc" to groupCode.toString(),
+            )
+            val form = fields.entries.joinToString("&") { (k, v) ->
+                "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
+            }
+            val body = runCatching { postForm(url, form, cookie) }.getOrNull() ?: continue
+            val root = runCatching { org.json.JSONObject(body) }.getOrNull()
+            val ret = root?.let {
+                if (it.has("retcode")) it.optInt("retcode", -1) else it.optInt("ec", -1)
+            } ?: -1
+            Log.i(
+                TAG,
+                "notice confirm attempt=$attempt chat=$chatId fid=$feedId " +
+                    "bknLen=${bknKey.length} retcode=$ret body=${body.take(160)}",
+            )
+            if (ret == 0) {
+                markNoticeConfirmedInCache(chatId, groupCode, feedId)
+                LiveEvents.emitDataUpdate(DataUpdate(chatId = chatId, kind = DataUpdate.Kind.NOTICES))
+                return true
+            }
+        }
+        Log.w(TAG, "notice confirm failed chat=$chatId fid=$feedId attempts=$attempt")
+        return false
+    }
+
+    private fun markNoticeConfirmedInCache(chatId: String, groupCode: Long, feedId: String) {
+        val cached = groupNoticeCache[chatId]
+        val updated = cached?.list?.map { item ->
+            val itemFid = item.fid.ifBlank { item.id.removePrefix("web_") }
+            if (itemFid == feedId && !item.isConfirmed) {
+                item.copy(isConfirmed = true, confirmCount = item.confirmCount + 1)
+            } else {
+                item
+            }
+        }
+        if (updated != null && cached != null) {
+            groupNoticeCache[chatId] = CachedNotices(updated, perfUptime())
+            mergeNoticeHistory(groupCode, updated)
+        }
     }
 
     fun publishGroupNotice(chatId: String, content: String, feedsId: String = ""): Boolean {
@@ -30548,6 +31076,11 @@ internal class QqChatSource : ChatSource {
 
     override fun refreshGroupNotices(chatId: String): List<GroupNotice>? =
         QqBridge.refreshGroupNoticesNow(chatId)
+
+    override fun confirmGroupNotice(chatId: String, fid: String): Boolean =
+        QqBridge.confirmGroupNotice(chatId, fid)
+
+
 
     override fun loadGroupAssistant(): GroupAssistantData? = QqBridge.loadGroupAssistant()
 

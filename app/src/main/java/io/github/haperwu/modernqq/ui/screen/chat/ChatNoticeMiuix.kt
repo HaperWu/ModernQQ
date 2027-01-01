@@ -75,6 +75,8 @@ internal fun ChatNoticeMiuix(
     canManage: Boolean,
     onBack: () -> Unit,
     onOpenNotice: (GroupNotice) -> Unit,
+    confirmingIds: Set<String>,
+    onConfirmNotice: (GroupNotice) -> Unit,
     onRefresh: () -> Unit,
     isRefreshing: Boolean,
     onPullRefresh: () -> Unit,
@@ -242,6 +244,34 @@ internal fun ChatNoticeMiuix(
                                     fontSize = 14.sp,
                                     color = colorScheme.onSurface,
                                 )
+                                if (notice.confirmRequired) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = noticeConfirmStatusLabel(notice),
+                                            fontSize = 12.sp,
+                                            color = colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (canConfirmNotice(notice)) {
+                                            TextButton(
+                                                text = stringResource(
+                                                    if (notice.id in confirmingIds) {
+                                                        R.string.chat_notice_confirming
+                                                    } else {
+                                                        R.string.chat_notice_confirm_action
+                                                    },
+                                                ),
+                                                onClick = { onConfirmNotice(notice) },
+                                                enabled = notice.id !in confirmingIds,
+                                                colors = ButtonDefaults.textButtonColorsPrimary(),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

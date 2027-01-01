@@ -12,6 +12,41 @@
 - **验证**：`./gradlew :app:compileDebugKotlin --console=plain` 与 `python3 tools/package_zygisk.py` 均 `BUILD SUCCESSFUL`。测试机 `7d047e79` 已 `pm install -r` 正式 v1.2.1 APK（`versionName=1.2.1` / versionCode 40）、`ksud module install` 正式 ZIP 并同步原子替换当前生效 payload 文件（QQ 处于 force-stop 状态，待用户从桌面点开 QQ 验收）。
 - **未自动关闭 issue**：#16–#19 在 v1.2.0 已标 `needs-verification` 并评论，本轮小版本未逐个发评论；如需在 #13 或相关 issue 补充 v1.2.1 链接可后续再做。
 
+- 16:37 名称调整：消息列表 `chatType == 30` 文件夹显示名由宿主给的「订阅号」改为「公众号」（`QqBridge.mapRecentContact` 的 `title` `when` 中 `chatType == 30 -> "公众号"`，Material/Miuix 共用）。`compileDebugKotlin`（11s）与 `package_zygisk.py` 通过；已装机（APK sha256 `68200abdc5ffbd2fc02c232f00dbac1bde947d687ca6b698ba32412989245a9c`，ZIP sha256 `0cfc19e0ffe4bf42f09f99bac90e9a9868392fdcbf74a0f5fca7c54f9d1b095f`）并 force-stop QQ，待用户从桌面打开验收名称与点击跳转。
+
+- 16:44 目标 Activity 按用户指定改为 `com.tencent.mobileqq.activity.QPublicFragmentActivity`（用户消息 m05653）：`openNativeQsubscribeFeeds()` 的 `setClassName` 与 `mqqapi://app/action` 兜底 `cmp=` 均已改为 `QPublicFragmentActivity`（不带额外 fragment extra，完全按用户指令直启）。`compileDebugKotlin`（12s）与 `package_zygisk.py` 通过；已 `pm install -r`（Success）+ 原子替换 Zygisk `payload/` + `force-stop` QQ（APK sha256 `a52ffd661ba8d6be8e1b2877ab66a347805cd1080499260537ea8eef6bab946c`，ZIP sha256 `16324050c626e93ebe9e18c6909ee92caf32a11d2fbcabbbdd1f98e1155911a6`），待用户从桌面打开验收。
+
+- 17:24 补上 Fragment 参数进入公众号页（用户反馈 m05670「请启动到公众号页」）：单独裸启 `QPublicFragmentActivity` 缺 fragment extra 会空白。DEX 核对 `public_fragment_class` 是标准 extra key，宿主对应列表 Fragment 为 `com.tencent.biz.pubaccount.serviceAccountFolder.fragment.ServiceAccountFolderListFragment`（继承 `QIphoneTitleBarFragment`）；同时确认完整原生聚合页 Activity 为已注册在 manifest 的 `com.tencent.biz.pubaccount.serviceAccountFolder.ServiceAccountFolderActivityNew`（内含 `FolderFollowTabFragment`/`FolderRecommendTabFragment`）。现 `openNativeQsubscribeFeeds()` 主路径为 `QPublicFragmentActivity` + `putExtra("public_fragment_class", "...ServiceAccountFolderListFragment")`，失败回退直启 `ServiceAccountFolderActivityNew`。已编译、打包并装机（APK sha256 `371006777cf7d8fbe71acccc17ff3064b677b9960614710545108188c53fa61c`，ZIP sha256 `edafec589b8dc006823b73b08e1eada9c48e115400c9a536ae199bf5fed8d33e`）+ force-stop QQ，待用户从桌面打开验收。
+
+- 17:30 公众号图标按参考图重绘（用户提供 `/sdcard/gzh.jpg`，已 pull 到 `/tmp/gzh.jpg`）：PIL 取样参考图蓝色主色精确为 `#0088FE`（QQ 品牌蓝），结构为纯蓝圆底 + 白色圆角方页 + 两条长短蓝色横线（几何比例从像素实测换算）。新增共享组件 `ui/component/PublicAccountAvatar.kt`（纯 Canvas，Material/Miuix 通用），在 `ChatAvatar` 里 `avatarIcon == "public_account"` 短路绘制（不触网解码头像）；`QqBridge.mapRecentContact` 对 `chatType == 30` 设 `avatarPath=null` 和 `avatarIcon="public_account"`。`compileDebugKotlin`（12s）与 `package_zygisk.py` 通过；已 `pm install -r` + 原子替换 Zygisk payload + force-stop QQ（APK sha256 `ff3c865fdd7f0ab3576304b1d6ec1e0e00e76bc58440464fe10f77fd907c150b`，ZIP sha256 `cb01fc3d43b32014fe0e06740000c82f0d66ccbd6e41d1bcdc3a7ed1c7b16a62`），待用户从桌面打开验收。
+
+## 未提交修复：订阅号文件夹打开原生页上一版未生效的原因与修正（2027-01-01 16:33）
+
+- 根因（已用代码核对与 logcat 证实）：
+  1. 上一版把 `if (icon == "qsubscribe")` 放在 `openNativeService` 的 `val url = when (icon) { ... else -> return false }` **之后**，`"qsubscribe"` 不在 `url` 表里，提前 `return false`，后面分支是**死代码**，导致 `ChatPager` 的 `handled=false` 回退进了 `ChatDetail("tim_30_0")`（logcat 16:26:03 `ime: chat detail keyed chat=tim_30_0` 证实）。
+  2. `mqqapi://qsubscribe` 裸根路径在 QQ 9.2.55 的 JumpParser 中未确认有效处理器（DEX 中有效的是 `mqqapi://qsubscribe/opendetail?...uin=` 与 `openhomepage?...uid=`，均针对单个公众号而非文件夹）。manifest 中已注册原生聚合流 Activity：`com.tencent.biz.pubaccount.subscript.SubscriptFeedsActivity`。
+- 本次改动（仅 `QqBridge.kt`）：
+  - 把 `if (icon == "qsubscribe") return openNativeQsubscribeFeeds()` 提到 `openNativeService` 开头（与 `wallet`/`more` 并列），删掉死代码。
+  - 新增 `openNativeQsubscribeFeeds()`：优先直启 manifest 注册的 `com.tencent.biz.pubaccount.subscript.SubscriptFeedsActivity`（成功打 `openNativeQsubscribeFeeds: launched SubscriptFeedsActivity via=...`），失败兜底 `mqqapi://app/action?...cmp=com.tencent.biz.pubaccount.subscript.SubscriptFeedsActivity`。
+- 构建：`./gradlew :app:compileDebugKotlin --console=plain` → BUILD SUCCESSFUL 12s；`python3 tools/package_zygisk.py` → 成功（APK sha256 `07712a13e3e9cbf8197ff8b0e16ed41775a68e9421e3616a9095b8e294d3b85a`，ZIP sha256 `854ef5487623c26f8883b7f75b480a2165895a9157142b0ea6462148a227ed51`）。
+- **部署状态：已装机（16:34）**。设备重连后已执行 `pm install -r`（Success，versionCode=40 / versionName=1.2.1）+ `.old3` 原子替换 `payload/` 与 `zygisk/` + `am force-stop com.tencent.mobileqq`。SHA256 核对一致（APK `07712a13...`、ZIP `854ef548...`）。注意：重装后 `/data/adb/modules/zygisk_lsposed/disable` 不存在（LSPosed 处于启用态），与 Zygisk 共存时由后端抢占机制保证只有一个后端生效。待用户从桌面点开 QQ 点订阅号文件夹验收。长按键标已读跳过 `tim_30_` 在上一版已生效（logcat 有 `setChatUnread skip subscribe folder chatId=tim_30_0`）。
+
+## 未提交修复：腾讯会议恢复原跳转、腾讯文档/微云小程序主线程直启、订阅号聚合项进原生页（2027-01-01 16:22）
+
+> 用户反馈（m05478「原本腾讯会议是正常跳转到小程序」及上一轮反馈）：腾讯会议跳成了网页、腾讯文档/微云小程序直启失败后也进了网页；订阅号文件夹聚合项（`tim_30_0`，chatType=30，`getIsFolder()=true`）点击进聊天页崩溃，长按标已读也崩溃。
+
+### 改动
+1. `QqBridge.openNativeService`：
+   - `meeting` 恢复原 `mqqapi://miniapp/open?_atype=0&_mappid=wx33fd6cdc62520063&_mvid=&_miniapptype=2&_vt=3&via=modernqq`（QQ `JumpActivity` 原路由，与「服务」组原始一致），失败回退 `meeting.tencent.com`。
+   - `doc`（appId `1108338344`）与 `cloud`（appId `1107999468`）仍走小程序直启 `openMiniAppService`，但改为 `Handler(Looper.getMainLooper()).post` 主线程执行 `MiniSDK.startMiniApp(Activity, appId, 1001, null, "release", LaunchParam(), ResultReceiver(mainHandler))`（之前直接在工作线程调用并在 `MiniFragmentLauncher.startTranslucent` 抛无 message 的 `InvocationTargetException`）；失败打印完整 cause 堆栈，再回退 Tier 2 `IMiniAppService.startMiniApp` 打开 QQ 官方小程序短链 `https://m.q.qq.com/a/p/$appId`，最后才回退 H5。
+2. 订阅号聚合项 `chatType == 30`（如 `tim_30_0`）：
+   - `ChatPager.kt`（Material/Miuix 共用入口）`onOpenChat` 中新增 `chatId.startsWith("tim_30_") -> host?.openNativeService("qsubscribe") == true`，`QqBridge` 对 `icon == "qsubscribe"` 走 `openNativeServiceJumpUrl("mqqapi://qsubscribe")`（QQ 原生 JumpParser 注册 schema，与原生点击一致）打开订阅号列表原生页；失败保留原聊天页兜底。
+   - `QqBridge.setChatUnread` 对 `chatId.startsWith("tim_30_")` 直接打日志并返回 `false`，不再抛给 UI。
+
+### 验证
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 11s`；`python3 tools/package_zygisk.py` → 成功（ZIP sha256 `159e2109e5dff86477adff2bff8fb28bdda97924552e98a7954895b51f31f195`，APK sha256 `7f8b9043019b717e0dbeb61a8a515be77e9e594b2cefeb23ef6bb7e426b3be27`）。
+- 已 `pm install -r`（Success）并通过 `.old` + `mv` 原子替换 Zygisk `payload/` 与 `zygisk/`，随后 `am force-stop com.tencent.mobileqq`。请用户从桌面打开 QQ 点按验收这 3 项；若腾讯文档/微云仍失败，logcat `service: miniapp MiniSDK failed` 会带完整异常栈可直接定位。
+
 ## 未提交功能：群公告列表页支持下拉刷新（2027-01-01 14:05，待用户点按验收）
 
 - **范围**：群公告列表页（`Route.ChatNotice` → `ChatNoticeScreen` + `ChatNoticeMaterial.kt` + `ChatNoticeMiuix.kt`），两套 UI 同步加下拉刷新。
@@ -3730,3 +3765,134 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 发布：`3-0.1.2`（两仓库均有 `ModernQQ-v0.1.2.apk`，4,308,693 B，sha256 `cdd598b0eca5baca6b0579d33f6228d58be3ce6e25de3d4389180490ecc7cdcd`，APK 内 `module.prop` 为 `0.1.2`/`3`，签名 `CN=HaperWu, OU=ModernQQ`）。tag 指向提交 `a9c7138`。
 历史发布：`2-0.1.1`（4,308,493 B，sha256 `d6d9da64…229c82`）。
+
+## 未提交新功能：我在群里的昵称（2027-01-01 14:37，在群公告确认收到之上叠加，已装机待验收）
+
+> 与「群公告确认收到」同在本地工作区，**未 commit / 未 push**，versionCode 40 / versionName 1.2.1。测试机 `7d047e79` 已 `pm install -r` + 原子替换 Zygisk `payload/{modernqq.apk,classes.dex}`，QQ 已 `force-stop`，请用户从桌面打开 QQ 验收。
+
+### 修复：群公告确认收到 bkn 失败（2027-01-01 14:42，已装机待复测）
+- 根因：官方 H5 `window.DB.getBkn()` 在 `qun.qq.com` 域使用 **`skey || p_skey.substring(0, 10)`** 计算 bkn（官方 `detail.bundle.js` `encryptSkey(getCookie("skey") || getCookie("p_skey")?.substring(0,10))`），我们之前传了完整 44 位 `p_skey` 导致 `csrf error`（retcode 100021），部分把 pskey 当 skey 传的组合触发 `login error`（retcode 100000）。
+- 修复：`QqBridge.confirmGroupNotice` 改为：
+  - Cookie 候选来自 `CookieManager.getCookie("https://qun.qq.com/")` / `"https://web.qun.qq.com/"` 与 `resolveMannounceAuth()`（服务端 `getPskey("qun.qq.com","web.qun.qq.com")` 的 `p_skey`），Cookie 串固定为 `uin=o$u; p_uin=o$u; p_skey=$pSkey`（`qun.qq.com` 的完整 p_skey）或 `skey=$skey`；
+  - bkn 哈希 key 用 `pSkey.take(10)` 或完整 `skey`（另外附带 `resolveMannounceAuth` 自带 key 兜底）；
+  - `bkn` 同时放在 URL query（`?bkn=`，官方 CSRFToken 拦截器行为）和表单 POST body（`bkn/feed_id/gc`）中；成功（retcode 0）即写缓存并发 `NOTICES` 更新事件。
+- 已通过 `compileDebugKotlin`、`package_zygisk.py` 并部署到 `7d047e79`（`pm install -r` + 原子替换 Zygisk payload，`am force-stop` QQ，`logcat -c` 已清旧日志）。请用户从桌面打开 QQ → 群 `1136847965` → 群公告 → 「群公告测试」点「确认收到」。
+
+### 入口与行为
+- 群信息页（聊天信息 → 群公告上方）新增「我在群里的昵称」条目（Material `SegmentedListItem` + Badge 图标 + `supportingContent`；Miuix `Card` + `ArrowPreference(summary=)` + `Contacts` 图标，两套同步）。
+- 副标题显示当前群昵称（名片为空则显示昵称；尚未拿到成员列表显示「未设置，当前使用 QQ 昵称」）。
+- 点击弹出编辑框（Material `ExpressiveInputDialog` / Miuix `GlassInputDialog`），提示「留空则使用 QQ 昵称」，`confirmEnabled = true`（允许留空清除名片恢复 QQ 昵称），最长 60 字。
+- 普通成员也能改自己的名片（内核 `modifyMemberCardName(groupCode, selfUid, card, cb)` 服务端按「是否本人或有管理权限」校验，不需要群主权限）。
+
+### 实现细节
+- 桥接直接复用已有 `GroupManageSource.setGroupMemberCard(chatId, uid, card)`（`QqBridge.kt` 内调 `modifyMemberCardName`，已从 QQ 9.3.75 `base.apk` 的 `IKernelGroupService` dexdump 核实签名为 `(JLjava/lang/String;Ljava/lang/String;Lcom/tencent/qqnt/kernel/nativeinterface/IOperateCallback;)V`）。
+- `Message.kt` 的 `ChatMember` 新增 `cardName: String = ""`；`queryGroupMembersBlocking` 回填 `cardName = card.orEmpty()`，让弹窗预填真实名片而不是回退昵称。
+- `QqBridge.setGroupMemberCard` 成功后：
+  - `chatInfoCache.remove(chatId)`；
+  - `groupMembersCache` 乐观替换该成员 `name/cardName` 并把 `at` 置 `0L`（保留旧 list 防短暂空列表，同时让 `groupMembersFast` 立即触发后台刷新）；
+  - 立即广播 `DataUpdate(chatId, Kind.MEMBERS)` 刷新 UI，并在 `0.6s` 后再 `scheduleGroupMembersRefresh(groupCode)` 拉权威成员列表二次广播。
+
+### 改动文件
+`Message.kt`、`QqBridge.kt`、`strings.xml`（3 条文案 `my_group_card_title/hint/not_set`）、`ChatInfoMaterial.kt`、`ChatInfoMiuix.kt`（未新增接口，纯复用 `GroupManageSource`）。`HANDOFF.md`、`TODO.md` 已更新。
+
+### 验证
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 29s`（仅原有 warning，无 error）。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；`dexdump` `Lio/github/libxposed/api/` 类数 = 0。
+- 产物 sha256：APK 见部署日志 / 本文件命令记录，Zygisk ZIP 见 `package_zygisk.py` 输出；本批 APK 已在测试机原子替换部署并 `force-stop` QQ。
+
+- **「更多服务」修复（15:18）**：用户问「更多服务跳转的为什么是腾讯客服」——原因是 `QqBridge.openNativeService` 旧代码里把 `"more"` 硬编码成了 `https://kf.qq.com/`（占位 URL）。现改为打开 QQ 原生「更多」服务页：`QPublicFragmentActivity` + `public_fragment_class="com.tencent.mobileqq.leba.more.LebaMoreFragment"`（新增 `openNativeLebaMore()`，失败返回 false + 日志）。已真机非点击验证该 Activity/Fragment 直接启动成功并截图 `/tmp/leba-more-test2.png`（标题「更多」，右上角「管理」，含「动态功能」5 项 +「更多功能」结伴/运动/微视/音乐/新闻/视频/文档/应用宝）。`compileDebugKotlin`（12s 成功）与 `package_zygisk.py` 通过（APK sha256 `3193bd56233c812f19d8d5719685cc85b6a6d4b6e099bd3e2f9f42357030a95a`），已 `pm install -r` + 原子替换 payload + force-stop QQ。
+
+## 未提交调整：效率组「腾讯文档 / 腾讯会议 / 微云」改接小程序（2027-01-01 15:50）
+
+> 叠加在「服务」页动态入口改动上，未 commit，versionCode 40 / versionName 1.2.1。已 `pm install -r` + 原子目录替换（`mv payload` → `payload.old` 改名互换，旧 inode 保留给运行中映射、不触发覆盖 SIGSEGV）更新 Zygisk `payload/` 并 `force-stop` QQ。用户从桌面重新打开 QQ 后从 我的 → 服务 → 效率 验收。
+
+### 跳转 schema 与双源证据
+- `腾讯文档`（icon `doc`）：`mqqapi://miniapp/open?_atype=0&_mappid=1108338344&_mvid=&_miniapptype=1&_vt=3&via=modernqq`
+  - 证据 1：QQ 本机 `PluginListXmlParser` 原生动态插件列表日志 `resName=腾讯文档 ... _mappid=1108338344 ... via=2066_3`。
+  - 证据 2：GitHub 多个项目 `https://m.q.qq.com/a/p/1108338344`（含 `/pages/webview/webview?url=...docs.qq.com...` 路径）。
+- `微云`（icon `cloud`）：`mqqapi://miniapp/open?_atype=1&_mappid=1107999468&_miniapptype=1&_mvid=&_vt=3&via=modernqq`
+  - 证据 1：微云官方小程序源码 `appid: "qq" === e.AppPlatform ? "1107999468" : "wxd574de764a7b7c7f"`。
+  - 证据 2：本机 QQ 日志 `MiniAppLauncher: startMiniApp ... url:mqqapi://miniapp/open?_atype=1&_mappid=1107999468&_miniapptype=1` 原生拉起成功记录。
+- `腾讯会议`（icon `meeting`）：`mqqapi://miniapp/open?_atype=0&_mappid=wx33fd6cdc62520063&_mvid=&_miniapptype=2&_vt=3&via=modernqq`
+  - 腾讯会议公开检索到的是官方微信小程序 `wx33fd6cdc62520063`（5 个独立 GitHub 源，未检索到独立 QQ 数字 appid 小程序）。QQ 原生小程序运行器（`com.tencent.mobileqq:mini3`）支持直接跑微信小程序：QQ 官方 `PluginListXmlParser` 对「购物」（京东 `wx91d27dbf599dff74`）和「腾讯文档」（`wxd45c635d754dbf59`）正是用 `_miniapptype=2` + `wx...` 拉起。故腾讯会议用 `_miniapptype=2` 接入。
+  - **待真机验收项**：若腾讯会议小程序在微信专属 API（登录/跳转）上拒绝 QQ 运行环境，点该格子需看是否弹小程序加载失败；届时可改接 QQ 内 H5 或找官方数字 appid。其余 `doc`/`cloud` 为纯 QQ 数字 appid 原生小程序。
+
+### 改动与验证
+- 只改 `QqBridge.kt`：`openNativeService` 对 `doc`/`meeting`/`cloud` 先走 `openNativeServiceJumpUrl(schema)`（`mqqapi://` 经 QQ `JumpActivity` 原生路由），失败回退原 `QQBrowserActivity` H5（新增私有辅助 `openMiniAppService` / `openNativeServiceWebUrl`）。UI 文案与 Material/Miuix 共用 `ContentRepository` 无需改动。
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 12s`。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；`dexdump` `Lio/github/libxposed/api/` = 0。
+  - APK sha256 `245db8b23eee96877192030054d6d5c1c1b262ca8619e18dadc20d52527a6a2f`（4,944,701 B）。
+  - Zygisk ZIP sha256 `e0535f574ed3da72058d5b01e9834e5cb57ca3435f870378f749e22ec92a78e4`。
+- SELinux 排坑：从 `/data/local/tmp` `cp -a` 进 modules 目录的文件会带 `shell_data_file` 标签，QQ 的 `untrusted_app` 域可能拒绝加载；已 `chown -R root:root` 并用 `chcon` 对齐 `zygisk/arm64-v8a.so` 的标签（注意 toybox `chcon` 不支持 `--reference`，要 `ls -Z | awk '{print $1}'` 取标签后显式传入），现全部 `u:object_r:system_lib_file:s0`。
+- 排坑记录：Zygisk ZIP 内 payload 路径是 `payload/classes.dex`、`payload/modernqq.apk`、`payload/liblsplant.so`（不是 `payload/module.apk`）。更新模块目录用 `mkdir 新目录 → cp → mv 旧目录 payload.old → mv 新目录 payload` 原子换目录。
+
+## 未提交修复：小程序「schema 签名校验失败」改 MiniSDK appId 直启 + 订阅号 `tim_30_0` 取证（2027-01-01 16:10）
+
+### 1. 小程序打不开根因（用户实测 16:04 logcat 实锤）
+- `mqqapi://miniapp/open?_mappid=...` 在 QQ 内部走 `MiniAppController.startAppByLink` → `LightAppSvc.mini_app_info.GetAppInfoByLink`（Link 模式），服务端校验链接 `_sig` 签名；不带合法 `_sig` 时报 `retCode=-101300008 errMsg=schema签名校验失败` 并弹 `DangerousPersonToastUtils`。
+- **正确解法**：按 appId 直启 `com.tencent.qqmini.sdk.MiniSDK.startMiniApp(Activity, String appId, int scene, String entryPath, String envVersion, LaunchParam, ResultReceiver)`（从 DEX 核对：它打日志 `minisdk-start_MiniSDK: startMiniApp appId:`，往 Intent 塞 `key_appid` 交给 `MiniFragmentLauncher`，不走 `startAppByLink`，不需要 `_sig`）。
+- `QqBridge.openMiniAppService(icon, appId, fallbackWebUrl)` 已改为反射调用该 7 参（或 6 参）重载，处理 static 或单例字段实例，`appId`：doc=`1108338344`、cloud=`1107999468`、meeting=`wx33fd6cdc62520063`；调用抛异常才回退 `QQBrowserActivity` H5。已 `package_zygisk.py`（成功，ZIP sha256 `77b64478002d89fe06136170827242a3c5eb2b9a46eed010754236bdb32021ad`）+ `pm install -r` + 原子替换 Zygisk `payload/`（保留 `u:object_r:system_lib_file:s0` 标签）+ `am force-stop` QQ。
+- 运维教训：`adb shell "su -c 'cd /data/local/tmp/X ... rm -rf /data/local/tmp/X ... pm install ...'"` 删掉了 shell 当前工作目录，导致后续 `pm` 报 `getcwd failed: No such file or directory` 退出（exit 134）；以后 su 命令先 `cd /` 且不 `cd` 进待删目录。
+
+### 2. 订阅号/公众号显示为「订阅号」且打不开（用户 m05304 报告，仍在定位中）
+- 实锤会话：`chatType=30`（NTKernel `PublicAccountSubscribeFolder` 聚合文件夹），`peerUid=""`、`peerUin=0` 被拼成 `tim_30_0`；点击进普通聊天页拉不到消息、弹输入法。NTKernel `SetFolderLocalHasRead` 支持 `chat_type=30, peer_id=""` 文件夹已读（我们的 `setChatUnread` 因 `peerUid` 空自己提前拒绝，日志 `contact unavailable (peerUid=)`）。
+- `RecentContactInfo` 除标准 getter 外还有 `getId(): String`、`getContactId(): Long`、`getNestedSortedContactList(): ArrayList`。
+- 上次诊断误插进了群助手/群列表 mapper（`s` 4282 行，不进主消息列表），已移除并移到真正的 `mapRecentContact`（4933 行起，`chatType == 30` 时打 `subscribeFolder info: cls=... id=... contactId=... nestedSize=... first=[ct=... uid=... ...]`）。下次 QQ 启动加载会话列表会自动打这条日志（约 10s 周期刷新也会打），拿到字段后再定具体跳转实现（Material/Miuix 同步）。
+
+## 未提交新功能：原生动 态入口搬到「服务」页（含 QQ 农场，关联 issue #8，2027-01-01 15:10）
+
+> 代码在本地工作区（叠加在「群公告确认收到」「我在群里的昵称」之上，均未 commit），versionCode 40 / versionName 1.2.1。已通过 `pm install -r` + 原子替换 Zygisk `payload/` 装机并 force-stop QQ，等用户从桌面打开验收。
+
+### 需求来源与取证
+- 用户给 `/sdcard/dt.jpg`（本地副本 `/tmp/dt.jpg`）：QQ 原生「动态」页截图，含 **空间动态、游戏中心、小游戏、QQ经典农场、小说与动漫** 五个入口；要求把里面的控件搬到 ModernQQ「服务」页里，并说明包含 QQ 农场可报告到 issue #8。
+- 关键发现：`QQ经典农场` 字符串不在 QQ DEX 里，是服务端下发的动态插件配置；QQ 本地 `files/kt_disk_cache/`（本次命中文件 `e84cee26718607f7d5c2f76637e9a71e`）缓存了原生「动态」页每个入口的跳转 URL（protobuf 结构：中文名称 + 图标 URL + 跳转 URL 字段）。
+  - `QQ经典农场`：插件 key `mofangfarm`，小程序 appid **`1112386029`**，跳转 `mqqapi://miniapp/open?_atype=1&_mappid=1112386029&_miniapptype=1&_mvid=&_vt=3&via=dynamic&_sig=...`。
+  - `空间动态`：`mqqapi://qzoneschema?schema=bXF6b25lOi8vYXJvdXNlL2FjdGl2ZWZlZWQ/bG9naW5mcm9tPTE=`（解码即 `mqqzone://arouse/activefeed/loginfrom=1`）。
+  - `小游戏`：`mqqapi://kuikly/open?page_name=mini_game_home&version=1&src_type=web&bundle_name=mini_game&kr_turbo_display=1&kr_fast_json=1&from=active`。
+  - `游戏中心`：`mqqapi://app/action?src_type=app&version=1&pkg=com.tencent.mobileqq&cmp=com.tencent.gamecenter.activities.GameCenterActivity&url=...`。
+  - `小说与动漫`：`https://club.vip.qq.com/transfer?...&page_name=vas_qqvip_novel_book_store`（Kuikly 页面）。
+
+### 改动文件
+- `ContentRepository.kt`：`serviceGroups` 顶部新增分组 `动态`（`s13 空间动态(qzone)`、`s14 小游戏(minigame)`、`s15 QQ经典农场(farm)`、`s16 小说与动漫(novel)`）；原有「常用」里的 `游戏中心` 保留不重复加。
+- `ServicesScreen.kt`：`serviceIcon` 新增 `qzone`（Star）/ `minigame`（PlayArrow）/ `farm`（Home）/ `novel`（Description）映射；`ServicesMaterial` 与 `ServicesMiuix` 本就共用 `filterServiceGroups` 和 `serviceIcon`，自动同步展示与搜索过滤。
+- `QqBridge.openNativeService`：新增 `qzone`/`minigame`/`farm`/`novel` 分支，并把 `game` 改为走原生 GameCenter（原 `https://game.qq.com` 仅作兜底）。
+  - `dynamicJumpUrl(label, fallback)`：扫描 QQ `files/kt_disk_cache/` 最近修改的小文件，定位中文 label 后用 protobuf varint 长度前缀解析紧随的跳转 URL（`parseProtoJumpUrlAfter`，已在本地用设备真实缓存字节离线验证 5 项全部 100% 精确命中，不串下一项）。读不到回退硬编码官方 URL。
+  - `openNativeServiceJumpUrl(url)`：`mqqapi://`/`mqqzone://` 调已有 `openArkJumpUrl`（走 QQ `JumpActivity` 原生路由）；`http(s)` 走 QQ `QQBrowserActivity`。失败返回 `false` + 打日志不抛到 UI。
+
+### 验证与 issue #8 回帖
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 11s`。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；APK sha256 `51c8c05306e330ee07430611c5994601bc723b95e3d23c7b817ba40515b4710b`；Zygisk ZIP sha256 `2a01f09c76afdd15c576a364ae24be0e76e9bcdd1b00394153115c1e460672f0`；`dexdump` `Lio/github/libxposed/api/` = 0。
+- 已在 GitHub issue #8 发表评论（说明农场小程序 appid/schema 与服务页整合，说明随下一版发布请楼主复测），标签由 `needs-info` 改为 `needs-verification`。
+- 附带好消息：14:53 用户已实测「群公告确认收到」成功，logcat 显示两条公告（fid `5decc243...61b05` 与 `...6fa50900`）在 bkn 取 `p_skey` 前 10 位后最终返回 `retcode=0`！
+
+## 未提交新功能：群公告「确认收到」（2027-01-01 14:30，v1.2.1 基础上，已装机待验收）
+
+> 代码在本地工作区，**未 commit / 未 push**。versionCode 40 / versionName 1.2.1。测试机 `7d047e79` 已通过 `pm install -r` + 原子替换 Zygisk `payload/` 方式装机，QQ 已 `force-stop`，等用户从桌面打开 QQ 验收（未模拟点击）。
+
+### 官方接口来源（已核对 QQ H5 官方前端包）
+- 接口来自 QQ 官方群公告 Vue 包 `/tmp/mannounce-detail.js`（资源 `https://pub.idqqimg.com/qqmobile/announce/detail.bundle.js`）：
+  - 确认收到：`POST https://qun.qq.com/cgi-bin/qunapp/announce_setread`，`application/x-www-form-urlencoded`，参数 `bkn=<skey_hash_cookie>&feed_id=<fid>&gc=<群号>`。
+  - 补充接口（本次未做 UI 按钮，只记录）：`announce_remindread`（群主/管理提醒未确认人）、`announce_unread`（未确认名单，`start/num/type/bkn/feed_id/gc`）。
+- 公告列表 `https://web.qun.qq.com/cgi-bin/announce/list_announce`（`qid/bkn/ft=23/s=-1/n=2/i=1/ni=1`）返回字段：
+  - `settings.confirm_required`（`0` 普通 / `2` 需确认）→ `GroupNotice.confirmRequired`
+  - `is_read`（`1` 已确认 / `0` 未确认）与 `read_num`（已确认人数）→ `GroupNotice.isConfirmed` / `confirmCount`；发布者本人（`u` == 当前账号 uin，`myUin`）视为已确认。
+  - `fid` 单独存 `GroupNotice.fid`（原 `id` 仍保持 `"web_<fid>"` 以兼容详情页匹配）。
+
+### 改动文件
+- `Message.kt`：`GroupNotice` 新增 `confirmRequired/isConfirmed/confirmCount/isMine/fid`（均有默认值，不影响其它构造点）。
+- `AppDataSources.kt`：`ChatSource.confirmGroupNotice(chatId, fid): Boolean` 默认实现返回 `false`。
+- `QqBridge.kt`：
+  - `parseWebFeed` 解析上述字段；提取 `jsonAnyLong(JSONObject, key)` 兼容接口返回字符串数字。
+  - `confirmGroupNotice`：IO 线程取 QQ `MobileQQ` cookie → 提取 `bkn` → POST `announce_setread` → 检查返回 `retcode == 0`（含 `code == 0` 兼容）→ 更新 `groupNoticeCache` 该项 `isConfirmed=true`、`confirmCount+1` 并刷新时间戳 → `LiveEvents.emitDataUpdate(DataUpdate(chatId, Kind.NOTICES))`。桥接异常返回 `false` 打日志不抛到 UI。
+  - 点确认后同时让公告缓存失效为 5 秒短 TTL（`System.currentTimeMillis() - 4_994L`）以便随后服务端权威值回写。
+- `strings.xml`：6 条新文案（确认收到/确认中…/你已确认/已确认收到/确认失败请稍后重试/已确认 %1$d 人）。
+- UI（Material 与 Miuix 同步改）：
+  - `ChatNoticeScreen.kt`：列表维护 `confirmingIds`，新增共享纯函数 `canConfirmNotice`（需确认 && 未确认 && 非本人发布）、`noticeConfirmStatusLabel`、挂起函数 `confirmNoticeById`（成功 Toast「已确认收到」，失败 Toast「确认失败，请稍后重试」）。
+  - `ChatNoticeMaterial.kt` / `ChatNoticeMiuix.kt`：需要确认的公告卡片底部新增状态文字 + 「确认收到」TextButton。
+  - `ChatNoticeDetailScreen.kt` / `ChatNoticeDetailMaterial.kt` / `ChatNoticeDetailMiuix.kt`：详情页底部新增确认状态文字与全宽/按钮（成功即更新本地 `notice` 为已确认并 `load()` 刷新）。
+
+### 构建与验证
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 12s`（仅原有 warning，无 error）。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；APK sha256 `c669110f3bb6ce302529b2be9f219ab9f6d01d8025a7ca391ae7dddc94154787`；Zygisk ZIP sha256 `ec51d55c72a5bc820122c2a5ab110a9185ab08e4eda5330a5001dd8da83e6840`；`dexdump` 查 `Lio/github/libxposed/api/` = 0。
+- 下一步验收：用户从桌面打开 QQ → 进入群 → 群信息 → 群公告：找一条需要确认收到的公告点「确认收到」，看状态是否变为「你已确认」、`confirmCount` +1、重进或下拉刷新后保持已确认（只有点真实「确认收到」按钮才写服务端，不会误点）。如测试群没有需确认公告，可在群主/管理账号下用带确认的公告测试。
+

@@ -15,7 +15,10 @@ import io.github.haperwu.modernqq.data.source.LiveEvents
 import io.github.haperwu.modernqq.ui.LocalUiMode
 import io.github.haperwu.modernqq.ui.UiMode
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import android.widget.Toast
+import io.github.haperwu.modernqq.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 单条群公告详情页：展示完整公告正文（不截断）。 */
@@ -49,9 +52,45 @@ fun ChatNoticeDetailScreen(chatId: String, noticeId: String) {
     }
 
     val onBack: () -> Unit = { navigator.pop() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var confirming by remember(chatId, noticeId) { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val confirmOkText = androidx.compose.ui.res.stringResource(R.string.chat_notice_confirm_ok)
+    val confirmFailText = androidx.compose.ui.res.stringResource(R.string.chat_notice_confirm_fail)
+    val onConfirm: () -> Unit = {
+        val target = notice
+        if (target != null && !confirming) {
+            confirming = true
+            scope.launch {
+                val ok = confirmNoticeById(chatId, target)
+                confirming = false
+                if (ok) {
+                    notice = target.copy(
+                        isConfirmed = true,
+                        confirmCount = if (target.isConfirmed) target.confirmCount else target.confirmCount + 1,
+                    )
+                    android.widget.Toast.makeText(context, confirmOkText, Toast.LENGTH_SHORT).show()
+                } else {
+                    android.widget.Toast.makeText(context, confirmFailText, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     when (LocalUiMode.current) {
-        UiMode.Miuix -> ChatNoticeDetailMiuix(notice = notice, loaded = loaded, onBack = onBack)
-        UiMode.Material -> ChatNoticeDetailMaterial(notice = notice, loaded = loaded, onBack = onBack)
+        UiMode.Miuix -> ChatNoticeDetailMiuix(
+            notice = notice,
+            loaded = loaded,
+            confirming = confirming,
+            onConfirm = onConfirm,
+            onBack = onBack,
+        )
+        UiMode.Material -> ChatNoticeDetailMaterial(
+            notice = notice,
+            loaded = loaded,
+            confirming = confirming,
+            onConfirm = onConfirm,
+            onBack = onBack,
+        )
     }
 }
 

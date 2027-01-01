@@ -55,6 +55,15 @@ object ContentRepository {
     // ===================== 服务 =====================
     val serviceGroups: List<ServiceGroup> = listOf(
         ServiceGroup(
+            title = "动态",
+            entries = listOf(
+                ServiceEntry("s13", "空间动态", "qzone"),
+                ServiceEntry("s14", "小游戏", "minigame"),
+                ServiceEntry("s15", "QQ经典农场", "farm"),
+                ServiceEntry("s16", "小说与动漫", "novel"),
+            ),
+        ),
+        ServiceGroup(
             title = "常用",
             entries = listOf(
                 ServiceEntry("s1", "QQ 钱包", "wallet"),

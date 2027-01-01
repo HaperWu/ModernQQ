@@ -297,6 +297,8 @@ data class ChatMember(
     val uid: String = "",
     val isAdmin: Boolean = false,
     val isMe: Boolean = false,
+    /** 群名片（无名片时为空串；`name` 已是 名片→备注→昵称 的回退显示名）。 */
+    val cardName: String = "",
 )
 
 /** 一条群公告（来自 QQ 的群公告 feeds 缓存，含历史公告）。 */
@@ -305,7 +307,12 @@ data class GroupNotice(
     val id: String,
     val title: String,
     val content: String,
-    val timeMillis: Long = 0L,
+    val timeMillis: Long,
+    val confirmRequired: Boolean = false,
+    val isConfirmed: Boolean = false,
+    val confirmCount: Int = 0,
+    val isMine: Boolean = false,
+    val fid: String = "",
 )
 
 /** 聊天信息页需要的附加数据。 */

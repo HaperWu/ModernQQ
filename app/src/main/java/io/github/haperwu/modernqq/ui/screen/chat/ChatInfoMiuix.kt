@@ -88,6 +88,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.Search
+import top.yukonga.miuix.kmp.icon.extended.Contacts
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Community
@@ -238,6 +239,8 @@ internal fun ChatInfoMiuix(
     val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val role = remember(data.members) { currentMemberRole(data.members) }
     var showNameDialog by remember(chat.id) { mutableStateOf(false) }
+    var showMyCardDialog by remember(chat.id) { mutableStateOf(false) }
+    var myCardEditText by remember(chat.id) { mutableStateOf("") }
     var showQuitDialog by remember(chat.id) { mutableStateOf(false) }
     var showClearHistoryDialog by remember(chat.id) { mutableStateOf(false) }
     var showDeleteFriendDialog by remember(chat.id) { mutableStateOf(false) }
@@ -432,6 +435,34 @@ internal fun ChatInfoMiuix(
                     }
                 }
                 if (chat.isGroup) {
+                    item(key = "my_group_card") {
+                        val myMember = data.members.firstOrNull { it.isMe }
+                        val currentCard = myMember?.let {
+                            it.cardName.ifBlank { it.name }
+                        }.orEmpty()
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            ArrowPreference(
+                                title = stringResource(R.string.my_group_card_title),
+                                summary = if (myMember != null && currentCard.isNotBlank()) {
+                                    currentCard
+                                } else {
+                                    stringResource(R.string.my_group_card_not_set)
+                                },
+                                startAction = {
+                                    Icon(
+                                        imageVector = MiuixIcons.Contacts,
+                                        contentDescription = null,
+                                        tint = colorScheme.onBackground,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                    )
+                                },
+                                onClick = {
+                                    myCardEditText = myMember?.cardName.orEmpty()
+                                    showMyCardDialog = true
+                                },
+                            )
+                        }
+                    }
                     item(key = "group_files") {
                         Card(modifier = Modifier.fillMaxWidth()) {
                             ArrowPreference(
@@ -591,6 +622,31 @@ internal fun ChatInfoMiuix(
     //（页面未提供 backdrop 时 Glass 组件自动不透明回退）。
     CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
     // 修改群名：HyperOS4 玻璃输入对话框（常驻组合，show 控制显隐；空白不可确认）。
+    GlassInputDialog(
+        show = showMyCardDialog,
+        onDismissRequest = { showMyCardDialog = false },
+        title = stringResource(R.string.my_group_card_title),
+        summary = stringResource(R.string.my_group_card_hint),
+        initialText = myCardEditText,
+        singleLine = true,
+        confirmText = stringResource(R.string.confirm),
+        cancelText = stringResource(R.string.cancel),
+        confirmEnabled = true,
+        onTextChange = { myCardEditText = it },
+        onConfirm = { text ->
+            showMyCardDialog = false
+            val myUid = data.members.firstOrNull { it.isMe }?.uid.orEmpty()
+            if (myUid.isNotBlank()) {
+                performManageAction(
+                    {
+                        AppDataSources.groupManageSource
+                            ?.setGroupMemberCard(chatId, myUid, text.trim().take(60)) ?: false
+                    },
+                    { onRefresh() },
+                )
+            }
+        },
+    )
     GlassInputDialog(
         show = showNameDialog,
         onDismissRequest = { showNameDialog = false },

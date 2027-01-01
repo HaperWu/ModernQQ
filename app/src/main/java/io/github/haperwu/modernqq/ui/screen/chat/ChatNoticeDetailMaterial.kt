@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +44,8 @@ import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColor
 internal fun ChatNoticeDetailMaterial(
     notice: GroupNotice?,
     loaded: Boolean,
+    confirming: Boolean,
+    onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -136,6 +140,43 @@ internal fun ChatNoticeDetailMaterial(
                                     ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                        val target = notice
+                        if (target != null && target.confirmRequired) {
+                            Spacer(Modifier.height(16.dp))
+                            androidx.compose.material3.HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = noticeConfirmStatusLabel(target),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (canConfirmNotice(target)) {
+                                Spacer(Modifier.height(10.dp))
+                                Button(
+                                    onClick = onConfirm,
+                                    enabled = !confirming,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (confirming) {
+                                                R.string.chat_notice_confirming
+                                            } else {
+                                                R.string.chat_notice_confirm_action
+                                            },
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }

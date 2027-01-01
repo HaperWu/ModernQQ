@@ -2,6 +2,7 @@ package io.github.haperwu.modernqq.ui.screen.chat
 
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import androidx.compose.runtime.setValue
 import io.github.haperwu.modernqq.data.model.GroupNotice
 import io.github.haperwu.modernqq.data.repository.ChatRepository
 import io.github.haperwu.modernqq.data.repository.MessageRepository
+import io.github.haperwu.modernqq.R
 import io.github.haperwu.modernqq.data.source.AppDataSources
 import io.github.haperwu.modernqq.data.source.DataUpdate
 import io.github.haperwu.modernqq.data.source.LiveEvents
@@ -184,6 +186,35 @@ fun ChatNoticeScreen(chatId: String) {
     val onOpenNotice: (GroupNotice) -> Unit = { notice ->
         navigator.push(Route.ChatNoticeDetail(chatId, notice.id))
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var confirmingIds by remember(chatId) { mutableStateOf(emptySet<String>()) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val confirmOkText = stringResource(R.string.chat_notice_confirm_ok)
+    val confirmFailText = stringResource(R.string.chat_notice_confirm_fail)
+    val onConfirmNotice: (GroupNotice) -> Unit = { target ->
+        if (target.id !in confirmingIds) {
+            confirmingIds = confirmingIds + target.id
+            scope.launch {
+                val ok = confirmNoticeById(chatId, target)
+                confirmingIds = confirmingIds - target.id
+                if (ok) {
+                    notices = notices.map { item ->
+                        if (item.id == target.id) {
+                            item.copy(
+                                isConfirmed = true,
+                                confirmCount = if (item.isConfirmed) item.confirmCount else item.confirmCount + 1,
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                    android.widget.Toast.makeText(context, confirmOkText, android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    android.widget.Toast.makeText(context, confirmFailText, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     when (LocalUiMode.current) {
         UiMode.Miuix -> ChatNoticeMiuix(
             groupName = groupName,
@@ -194,6 +225,8 @@ fun ChatNoticeScreen(chatId: String) {
             canManage = canManage,
             onBack = onBack,
             onOpenNotice = onOpenNotice,
+            confirmingIds = confirmingIds,
+            onConfirmNotice = onConfirmNotice,
             onRefresh = { refreshTick += 1 },
             isRefreshing = isPullRefreshing,
             onPullRefresh = onPullRefresh,
@@ -207,6 +240,8 @@ fun ChatNoticeScreen(chatId: String) {
             canManage = canManage,
             onBack = onBack,
             onOpenNotice = onOpenNotice,
+            confirmingIds = confirmingIds,
+            onConfirmNotice = onConfirmNotice,
             onRefresh = { refreshTick += 1 },
             isRefreshing = isPullRefreshing,
             onPullRefresh = onPullRefresh,
@@ -218,4 +253,34 @@ fun ChatNoticeScreen(chatId: String) {
 internal fun formatNoticeTime(timeMillis: Long): String {
     if (timeMillis <= 0L) return ""
     return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timeMillis))
+}
+
+
+/** 公告确认状态文案（两套 UI 共用，避免文案分叉）。 */
+@Composable
+internal fun noticeConfirmStatusLabel(notice: GroupNotice): String = when {
+    !notice.confirmRequired -> ""
+    notice.isConfirmed -> {
+        val count = stringResource(R.string.chat_notice_confirm_count, notice.confirmCount.coerceAtLeast(1))
+        stringResource(R.string.chat_notice_confirmed_by_you) + " · " + count
+    }
+    else -> stringResource(R.string.chat_notice_confirm_count, notice.confirmCount)
+}
+
+internal fun canConfirmNotice(notice: GroupNotice): Boolean =
+    notice.confirmRequired && !notice.isConfirmed && !notice.isMine
+
+internal suspend fun confirmNoticeById(chatId: String, notice: GroupNotice): Boolean {
+    if (AppDataSources.hasLiveDataSource) {
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                AppDataSources.chatSource?.confirmGroupNotice(
+                    chatId,
+                    notice.fid.ifBlank { notice.id },
+                ) ?: false
+            }.getOrDefault(false)
+        }
+    }
+    kotlinx.coroutines.delay(200L)
+    return true
 }

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AllInbox
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -221,6 +222,7 @@ internal fun ChatInfoMaterial(
     val memberCount = effectiveMemberCount(data)
     val role = remember(data.members) { currentMemberRole(data.members) }
     var showNameDialog by remember(chat.id) { mutableStateOf(false) }
+    var showMyCardDialog by remember(chat.id) { mutableStateOf(false) }
     var showQuitDialog by remember(chat.id) { mutableStateOf(false) }
     var showClearHistoryDialog by remember(chat.id) { mutableStateOf(false) }
     var showDeleteFriendDialog by remember(chat.id) { mutableStateOf(false) }
@@ -386,6 +388,34 @@ internal fun ChatInfoMaterial(
             }
             // 群公告卡片对群聊始终显示（无公告时也能进入公告页发布）
             if (data.chat.isGroup) {
+                item(key = "my_group_card") {
+                    val myMember = data.members.firstOrNull { it.isMe }
+                    val currentCard = myMember?.let {
+                        it.cardName.ifBlank { it.name }
+                    }.orEmpty()
+                    SegmentedColumn {
+                        item {
+                            SegmentedListItem(
+                                onClick = { showMyCardDialog = true },
+                                leadingContent = {
+                                    Icon(Icons.Filled.Badge, contentDescription = null)
+                                },
+                                headlineContent = {
+                                    Text(stringResource(R.string.my_group_card_title))
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = if (myMember != null && currentCard.isNotBlank()) {
+                                            currentCard
+                                        } else {
+                                            stringResource(R.string.my_group_card_not_set)
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
                 item(key = "notice") {
                     ChatInfoNoticeMaterial(notice = data.notice, onClick = onOpenNotice)
                 }
@@ -517,6 +547,28 @@ internal fun ChatInfoMaterial(
         }
     }
     // 群名称编辑：方案 A Expressive 居中弹窗（自绘遮罩 + 缩放淡入动画）。
+    ExpressiveInputDialog(
+        show = showMyCardDialog,
+        title = stringResource(R.string.my_group_card_title),
+        initialText = data.members.firstOrNull { it.isMe }?.cardName.orEmpty(),
+        placeholder = stringResource(R.string.my_group_card_hint),
+        confirmText = stringResource(R.string.confirm),
+        confirmEnabled = { true },
+        onConfirm = { text ->
+            showMyCardDialog = false
+            val myUid = data.members.firstOrNull { it.isMe }?.uid.orEmpty()
+            if (myUid.isNotBlank()) {
+                performManageAction(
+                    {
+                        AppDataSources.groupManageSource
+                            ?.setGroupMemberCard(chatId, myUid, text.trim().take(60)) ?: false
+                    },
+                    { onRefresh() },
+                )
+            }
+        },
+        onDismissRequest = { showMyCardDialog = false },
+    )
     ExpressiveInputDialog(
         show = showNameDialog,
         title = stringResource(R.string.group_manage_group_name),

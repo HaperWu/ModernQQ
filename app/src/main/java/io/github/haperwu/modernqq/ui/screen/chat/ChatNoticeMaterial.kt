@@ -64,6 +64,8 @@ internal fun ChatNoticeMaterial(
     canManage: Boolean,
     onBack: () -> Unit,
     onOpenNotice: (GroupNotice) -> Unit,
+    confirmingIds: Set<String>,
+    onConfirmNotice: (GroupNotice) -> Unit,
     onRefresh: () -> Unit,
     isRefreshing: Boolean,
     onPullRefresh: () -> Unit,
@@ -204,6 +206,36 @@ internal fun ChatNoticeMaterial(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
+                            if (notice.confirmRequired) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = noticeConfirmStatusLabel(notice),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (canConfirmNotice(notice)) {
+                                        TextButton(
+                                            onClick = { onConfirmNotice(notice) },
+                                            enabled = notice.id !in confirmingIds,
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    if (notice.id in confirmingIds) {
+                                                        R.string.chat_notice_confirming
+                                                    } else {
+                                                        R.string.chat_notice_confirm_action
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

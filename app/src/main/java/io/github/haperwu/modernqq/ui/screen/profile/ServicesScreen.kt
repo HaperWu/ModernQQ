@@ -9,6 +9,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Videocam
@@ -61,6 +64,10 @@ internal fun serviceIcon(icon: String): ImageVector = when (icon) {
     "meeting" -> Icons.Filled.Videocam
     "cloud" -> Icons.Filled.Cloud
     "more" -> Icons.Filled.Apps
+    "qzone" -> Icons.Filled.Star
+    "minigame" -> Icons.Filled.PlayArrow
+    "farm" -> Icons.Filled.Home
+    "novel" -> Icons.Filled.Description
     else -> Icons.Filled.Apps
 }
 

@@ -38,6 +38,8 @@ import io.github.haperwu.modernqq.ui.component.miuix.glass.LocalPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.glass.rememberPageBackdrop
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopAppBar
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -58,6 +60,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 internal fun ChatNoticeDetailMiuix(
     notice: GroupNotice?,
     loaded: Boolean,
+    confirming: Boolean,
+    onConfirm: () -> Unit,
     onBack: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -181,6 +185,33 @@ internal fun ChatNoticeDetailMiuix(
                                             fontSize = 14.sp,
                                             color = colorScheme.onSurfaceVariantSummary,
                                         )
+                                    }
+                                }
+                                val target = notice
+                                if (target != null && target.confirmRequired) {
+                                    Spacer(Modifier.height(16.dp))
+                                    Text(
+                                        text = noticeConfirmStatusLabel(target),
+                                        fontSize = 13.sp,
+                                        color = colorScheme.onSurfaceVariantSummary,
+                                    )
+                                    if (canConfirmNotice(target)) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Button(
+                                            onClick = onConfirm,
+                                            enabled = !confirming,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    if (confirming) {
+                                                        R.string.chat_notice_confirming
+                                                    } else {
+                                                        R.string.chat_notice_confirm_action
+                                                    },
+                                                ),
+                                            )
+                                        }
                                     }
                                 }
                             }

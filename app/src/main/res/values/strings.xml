@@ -254,6 +254,12 @@
     <string name="chat_info_no_desc">暂无简介</string>
     <string name="chat_info_admin">管理员</string>
     <string name="chat_info_copied">已复制</string>
+    <string name="chat_notice_confirm_action">确认收到</string>
+    <string name="chat_notice_confirming">确认中…</string>
+    <string name="chat_notice_confirmed_by_you">你已确认</string>
+    <string name="chat_notice_confirm_ok">已确认收到</string>
+    <string name="chat_notice_confirm_fail">确认失败，请稍后重试</string>
+    <string name="chat_notice_confirm_count">已确认 %1$d 人</string>
     <string name="chat_info_host_only">仅宿主内可用</string>
     <string name="chat_info_setting_failed">设置失败，请重试</string>
 
@@ -516,6 +522,9 @@
     <string name="group_manage_set_admin">设为管理员</string>
     <string name="group_manage_unset_admin">取消管理员</string>
     <string name="group_manage_edit_card">修改群昵称</string>
+    <string name="my_group_card_title">我在群里的昵称</string>
+    <string name="my_group_card_hint">留空则使用 QQ 昵称</string>
+    <string name="my_group_card_not_set">未设置，当前使用 QQ 昵称</string>
     <string name="group_manage_card_hint">请输入新的群昵称</string>
     <string name="group_manage_group_name">修改群名称</string>
     <string name="group_manage_group_name_hint">请输入新的群名称</string>

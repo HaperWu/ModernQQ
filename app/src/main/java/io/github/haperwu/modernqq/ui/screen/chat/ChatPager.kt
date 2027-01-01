@@ -58,6 +58,7 @@ fun ChatPager(
             val handled = when {
                 chatId.startsWith("tim_16_") -> host?.openNativeGuild(chatId.removePrefix("tim_16_")) == true
                 chatId == "tim_131_9992" -> host?.openNativeAssociatedAccounts() == true
+                chatId.startsWith("tim_30_") -> host?.openNativeService("qsubscribe") == true
                 else -> false
             }
             if (!handled) navigator.push(Route.ChatDetail(chatId))
