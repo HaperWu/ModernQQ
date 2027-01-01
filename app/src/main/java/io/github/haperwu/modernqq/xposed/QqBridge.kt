@@ -9744,7 +9744,12 @@ internal object QqBridge {
     private const val IMAGE_EDIT_REQUEST_CODE = 0x4D34
     private const val PHOTO_CONST_SINGLE_PHOTO_PATH = "PhotoConst.SINGLE_PHOTO_PATH"
 
-    private data class PendingImageEdit(val chatId: String, val originalPath: String, val at: Long)
+    private data class PendingImageEdit(
+        val chatId: String,
+        val originalPath: String,
+        val at: Long,
+        val autoSendWhenUnhandled: Boolean = true,
+    )
 
     @Volatile
     private var pendingImageEdit: PendingImageEdit? = null
@@ -9770,7 +9775,11 @@ internal object QqBridge {
      * [handleImageEditActivityResult] 或 [handleNativeImageEditResultIntent] 收回结果并复制进缓存。
      * 阻塞很短，IO/主线程均可调用。
      */
-    fun startNativeImageEdit(chatId: String, imagePath: String): Boolean {
+    fun startNativeImageEdit(
+        chatId: String,
+        imagePath: String,
+        autoSendWhenUnhandled: Boolean = true,
+    ): Boolean {
         if (!isHost || chatId.isBlank()) return false
         val file = java.io.File(imagePath)
         if (!file.isFile || file.length() <= 0L) {
@@ -9824,7 +9833,12 @@ internal object QqBridge {
             Log.w(TAG, "imageEdit: startEditPic returned null")
             return false
         }
-        pendingImageEdit = PendingImageEdit(chatId, file.absolutePath, System.currentTimeMillis())
+        pendingImageEdit = PendingImageEdit(
+            chatId,
+            file.absolutePath,
+            System.currentTimeMillis(),
+            autoSendWhenUnhandled,
+        )
         return runCatching {
             mainHandler.post {
                 runCatching {
@@ -9923,6 +9937,11 @@ internal object QqBridge {
                         editedPath = target.absolutePath,
                     ),
                 )
+                if (!delivered && !pending.autoSendWhenUnhandled) {
+                    // 查看器发起的编辑：保留 LiveEvents 暂存结果，交给聊天页下次进入时放入待发送预览，绝不未经确认直发。
+                    Log.i(TAG, "imageEdit: no ui subscriber, result stashed for viewer chat=${pending.chatId}")
+                    return@runCatching
+                }
                 if (!delivered) {
                     // 聊天页已不在前台（Activity 被重建等）：清掉暂存结果，直接把编辑后的图片发到原会话，
                     // 避免用户以为编辑白做了，也避免下次进会话重复发送。
@@ -31242,6 +31261,10 @@ internal class QqGroupCreateSource : GroupCreateSource {
 
 /** 宿主里的真实消息数据源。 */
 internal class QqMessageSource : MessageSource {
+    override fun canStartImageEdit(): Boolean = QqBridge.canStartNativeImageEdit()
+
+    override fun startImageEdit(chatId: String, imagePath: String, autoSendWhenUnhandled: Boolean): Boolean =
+        QqBridge.startNativeImageEdit(chatId, imagePath, autoSendWhenUnhandled)
     override fun sendSuperEmoji(
         chatId: String,
         serverId: Int,

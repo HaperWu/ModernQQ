@@ -263,6 +263,20 @@ interface MessageSource {
     /** 转发消息到若干会话；失败返回 false。 */
     fun forwardMessages(srcChatId: String, msgIds: List<Long>, dstChatIds: List<String>): Boolean = false
 
+    /** 是否可用宿主原生图片编辑器（独立 App / 不支持时返回 false）。 */
+    fun canStartImageEdit(): Boolean = false
+
+    /**
+     * 调起宿主原生图片编辑器编辑本地图片；结果经 LiveEvents.imageEditResults 回填。
+     * [autoSendWhenUnhandled] 为 true 时保持聊天页既有语义（无活跃 UI 订阅者时直接发送）；查看器等需要
+     * 确认后再发送的场景传 false，未投递的结果只暂存到 LiveEvents 不自动发送。失败返回 false。
+     */
+    fun startImageEdit(
+        chatId: String,
+        imagePath: String,
+        autoSendWhenUnhandled: Boolean = true,
+    ): Boolean = false
+
     /**
      * 合并转发消息（QQ 内核 multiForwardMsg，生成一张聊天记录卡片）；[dstChatIds] 每个会话各发一张。
      * 失败返回 false；独立 App 恒为 false。阻塞，需在 IO 线程调用。

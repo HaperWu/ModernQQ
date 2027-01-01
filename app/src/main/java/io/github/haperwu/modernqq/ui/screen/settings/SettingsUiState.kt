@@ -26,6 +26,8 @@ data class SettingsUiState(
     val enableNavigationBadge: Boolean = true,
     /** 双击加一：气泡右侧 +1 / 双击复读。 */
     val enableDoubleTapPlusOne: Boolean = false,
+    /** 拍照后自动删除系统相册里的临时照片。 */
+    val autoDeleteCameraPhoto: Boolean = true,
     /** 聊天页顶栏名称左侧显示头像。 */
     val showChatTopBarAvatar: Boolean = true,
     /** 是否显示顶栏（Miuix 页面通用）。 */
@@ -70,6 +72,7 @@ data class SettingsScreenActions(
     val onOpenTheme: () -> Unit,
     val onSetUiModeIndex: (Int) -> Unit,
     val onSetDoubleTapPlusOne: (Boolean) -> Unit,
+    val onSetAutoDeleteCameraPhoto: (Boolean) -> Unit = {},
     val onSetShowChatTopBarAvatar: (Boolean) -> Unit,
     val onOpenNotificationOptions: () -> Unit,
     val onSetNotificationMode: (Int) -> Unit,

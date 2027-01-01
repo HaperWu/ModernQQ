@@ -48,6 +48,7 @@ class SettingsViewModel(
                     enableLauncherFloatingToolbar = repo.enableLauncherFloatingToolbar,
                     enableNavigationBadge = repo.enableNavigationBadge,
                     enableDoubleTapPlusOne = repo.enableDoubleTapPlusOne,
+                    autoDeleteCameraPhoto = repo.autoDeleteCameraPhoto,
                     showChatTopBarAvatar = repo.showChatTopBarAvatar,
                     showTopAppBar = repo.showTopAppBar,
                     topAppBarStyle = repo.topAppBarStyle,
@@ -145,6 +146,11 @@ class SettingsViewModel(
     fun setDoubleTapPlusOne(enabled: Boolean) {
         repo.enableDoubleTapPlusOne = enabled
         _uiState.update { it.copy(enableDoubleTapPlusOne = enabled) }
+    }
+
+    fun setAutoDeleteCameraPhoto(enabled: Boolean) {
+        repo.autoDeleteCameraPhoto = enabled
+        _uiState.update { it.copy(autoDeleteCameraPhoto = enabled) }
     }
 
     /**

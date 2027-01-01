@@ -109,6 +109,10 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getBoolean("enable_double_tap_plus_one", false)
         set(value) = prefs.edit { putBoolean("enable_double_tap_plus_one", value) }
 
+    override var autoDeleteCameraPhoto: Boolean
+        get() = prefs.getBoolean("auto_delete_camera_photo", true)
+        set(value) = prefs.edit { putBoolean("auto_delete_camera_photo", value) }
+
     override var showChatTopBarAvatar: Boolean
         get() = prefs.getBoolean("show_chat_top_bar_avatar", true)
         set(value) = prefs.edit { putBoolean("show_chat_top_bar_avatar", value) }

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -143,6 +144,15 @@ fun SettingPagerMaterial(
                             summary = stringResource(id = R.string.settings_chat_top_bar_avatar_summary),
                             checked = uiState.showChatTopBarAvatar,
                             onCheckedChange = actions.onSetShowChatTopBarAvatar,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.Delete,
+                            title = stringResource(id = R.string.settings_auto_delete_camera_photo),
+                            summary = stringResource(id = R.string.settings_auto_delete_camera_photo_summary),
+                            checked = uiState.autoDeleteCameraPhoto,
+                            onCheckedChange = actions.onSetAutoDeleteCameraPhoto,
                         )
                     },
                     {

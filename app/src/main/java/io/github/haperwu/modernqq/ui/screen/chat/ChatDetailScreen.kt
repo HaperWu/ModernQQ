@@ -1366,8 +1366,13 @@ private fun ChatDetailContent(
         val uri = pendingCameraUri
         pendingCameraUri = null
         if (success && uri != null) {
-            // 拍照成功：复制进缓存后自动删除 MediaStore 里的临时照片。
-            handlePickedImage(uri, deleteSource = true)
+            // 拍照成功：按设置项决定复制进缓存后是否删除系统相册原图（取消/失败始终清理空条目）。
+            handlePickedImage(
+                uri,
+                deleteSource = runCatching {
+                    io.github.haperwu.modernqq.data.repository.SettingsRepositoryImpl().autoDeleteCameraPhoto
+                }.getOrDefault(true),
+            )
         } else if (uri != null) {
             // 取消/失败：清理预创建的空条目。
             scope.launch(Dispatchers.IO) { deleteTemporaryMediaUri(context, uri, "image") }

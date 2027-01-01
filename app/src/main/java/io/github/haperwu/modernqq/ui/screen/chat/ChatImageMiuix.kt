@@ -30,7 +30,10 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Share
 import top.yukonga.miuix.kmp.icon.extended.GridView
 
 /**
@@ -58,6 +61,8 @@ internal fun ChatImageMiuix(
     onBack: () -> Unit,
     onOpenGallery: () -> Unit,
     onSave: () -> Unit,
+    onForward: () -> Unit = {},
+    onEdit: () -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -125,6 +130,30 @@ internal fun ChatImageMiuix(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    IconButton(
+                        onClick = onForward,
+                        modifier = Modifier.size(44.dp),
+                        backgroundColor = Color.Black.copy(alpha = 0.35f),
+                        cornerRadius = 22.dp,
+                    ) {
+                        MiuixIcon(
+                            imageVector = MiuixIcons.Share,
+                            contentDescription = stringResource(R.string.chat_image_forward),
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(44.dp),
+                        backgroundColor = Color.Black.copy(alpha = 0.35f),
+                        cornerRadius = 22.dp,
+                    ) {
+                        MiuixIcon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.chat_image_edit_dialog_edit),
+                            tint = Color.White,
+                        )
+                    }
                     IconButton(
                         onClick = onOpenGallery,
                         modifier = Modifier.size(44.dp),

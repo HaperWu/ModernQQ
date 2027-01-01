@@ -28,6 +28,8 @@ interface SettingsRepository {
     /** 聊天页顶栏在聊天名称左侧显示圆形头像。 */
     var showChatTopBarAvatar: Boolean
     var enableDoubleTapPlusOne: Boolean
+    /** 拍照后复制到缓存后是否自动删除系统相册中的原图（默认开启；关闭则保留在相册）。 */
+    var autoDeleteCameraPhoto: Boolean
     /** 是否显示顶部栏（Miuix 页面）。 */
     var showTopAppBar: Boolean
     /** 顶部栏风格：0=Original（普通 TopAppBar），1=Glass（GlassTopAppBar）。 */

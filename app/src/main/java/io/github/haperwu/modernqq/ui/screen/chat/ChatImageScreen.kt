@@ -412,6 +412,7 @@ private fun ChatImagePage(
     onZoomChanged: (Float) -> Unit,
 ) {
     val context = LocalContext.current
+    val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val key = "${item.chatId}:${item.msgId}:${item.elementId}:${item.imagePath}"
 
@@ -714,6 +715,65 @@ private fun ChatImagePage(
         }
     }
 
+    var editing by remember(key) { mutableStateOf(false) }
+
+    val onForward: () -> Unit = {
+        if (item.msgId != 0L && item.chatId.isNotBlank() && AppDataSources.messageSource != null) {
+            navigator.push(
+                Route.Forward(
+                    srcChatId = item.chatId,
+                    msgIds = listOf(item.msgId),
+                    preview = context.getString(R.string.chat_image_message),
+                ),
+            )
+        } else {
+            Toast.makeText(context, R.string.chat_forward_unsupported, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val onEdit: () -> Unit = {
+        val source = AppDataSources.messageSource
+        if (editing || source == null || item.chatId.isBlank() ||
+            !runCatching { source.canStartImageEdit() }.getOrDefault(false)
+        ) {
+            Toast.makeText(context, R.string.chat_image_edit_launch_failed, Toast.LENGTH_SHORT).show()
+        } else {
+            editing = true
+            scope.launch {
+                val editPath = withContext(Dispatchers.IO) {
+                    val local = savePath.takeIf { File(it).isFile }
+                        ?: runCatching {
+                            source.loadChatImageOriginal(item.chatId, item.msgId, item.elementId)
+                        }.getOrNull()
+                    local?.takeIf { File(it).isFile }
+                }
+                val ok = if (editPath != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            source.startImageEdit(item.chatId, editPath, autoSendWhenUnhandled = false)
+                        }.getOrDefault(false)
+                    }
+                } else {
+                    false
+                }
+                editing = false
+                if (ok) {
+                    // 回退到同一 chatId 的 ChatDetailScreen，让其现有编辑结果订阅把图片放进输入框预览条。
+                    // 传了 autoSendWhenUnhandled=false，即使到达时聊天页尚未订阅也只会暂存不会直接发送。
+                    val chatRoute = Route.ChatDetail(chatId = item.chatId)
+                    if (chatRoute in navigator.backStack) {
+                        navigator.popUntil { it == chatRoute }
+                    } else {
+                        navigator.pop()
+                        navigator.push(chatRoute)
+                    }
+                } else {
+                    Toast.makeText(context, R.string.chat_image_edit_launch_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     when (io.github.haperwu.modernqq.ui.LocalUiMode.current) {
         UiMode.Miuix -> ChatImageMiuix(
             imagePath = item.imagePath,
@@ -732,6 +792,8 @@ private fun ChatImagePage(
             onBack = onBack,
             onOpenGallery = onOpenGallery,
             onSave = onSave,
+            onForward = onForward,
+            onEdit = onEdit,
         )
         UiMode.Material -> ChatImageMaterial(
             imagePath = item.imagePath,
@@ -750,6 +812,8 @@ private fun ChatImagePage(
             onBack = onBack,
             onOpenGallery = onOpenGallery,
             onSave = onSave,
+            onForward = onForward,
+            onEdit = onEdit,
         )
     }
 }

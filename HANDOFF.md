@@ -3867,6 +3867,49 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 - **测试机 Zygisk 模块显示版本未变已修正（18:03）**：原因：日常验证只原子替换了 `/data/adb/modules/modernqq_zygisk/{payload,zygisk}`，漏改同目录 `module.prop`（停留在 `version=v1.2.1` / `versionCode=40`），KernelSU/Magisk 列表正是读 `module.prop`。**运维教训**：热替换 payload 时必须连同 `module.prop` 一起同步（或直接 `ksud module install`）。现已从发布的 `ModernQQ-v1.2.2-zygisk.zip` 同步 `module.prop` + `payload/` + `zygisk/` 并重装发布版 `ModernQQ-v1.2.2.apk` + force-stop QQ：设备上 `module.prop` 为 `v1.2.2`/`41`，`classes.dex`、`arm64-v8a.so` 与 APK 的 sha256 均与发布 ZIP/APK 逐字节一致。
 
+## 未提交新功能：设置页「拍照后自动删除照片」开关（2027-01-01 18:45，已装机待验收）
+
+> 用户请求（m05795）：「拍照后会把照片保存到本地，在设置自动删除加开关」。代码在本地工作区，**未 commit / 未 push**，versionCode 41 / versionName 1.2.2（本次只改工作区并装机到测试机）。
+
+### 行为与实现
+- 原有行为：`ChatDetailScreen.cameraLauncher`（`ActivityResultContracts.TakePicture`）拍照成功后固定 `handlePickedImage(uri, deleteSource = true)`，把 QQ 预创建的 MediaStore 条目（`M3TIM_*.jpg`，落在系统相册默认图片目录）复制进聊天缓存后立刻 `contentResolver.delete` 删除，用户不可控。取消/失败仍始终清理预创建空条目。
+- 新增设置开关：**拍照后自动删除照片**（`autoDeleteCameraPhoto`，偏好 key `auto_delete_camera_photo`，**默认开启=true 保持原行为**；关闭=false 时拍照照片保留在系统相册，聊天发送仍用缓存副本）。
+- 位置：「我的 → 设置」的聊天设置分组中，紧跟「聊天顶栏显示对方头像」之后（双击加一/聊天顶栏头像同一卡片），Material `SegmentedSwitchItem` 与 Miuix `CardItem("autoDeleteCameraPhoto")` + `SwitchPreference` 同步添加，图标用 `Icons.Filled.Delete`。
+
+### 改动文件
+- `data/repository/SettingsRepository.kt`、`SettingsRepositoryImpl.kt`：新增 `var autoDeleteCameraPhoto: Boolean`（key `auto_delete_camera_photo`，默认 `true`；宿主内经 `ModuleContext` 的 `HostSettingsPrefs` 同步写 QQ 本地 `modernqq_host`）。
+- `ui/screen/settings/SettingsUiState.kt`（`autoDeleteCameraPhoto: Boolean = true` 与 `SettingsScreenActions.onSetAutoDeleteCameraPhoto` 默认 `{}`，不破坏 `NotificationOptionsScreen` 的构造）、`ui/viewmodel/SettingsViewModel.kt`（`refresh` 读取 + `setAutoDeleteCameraPhoto`）、`SettingsScreen.kt`（回调绑定）。
+- `ui/screen/settings/SettingsMaterial.kt`、`SettingsMiuix.kt`：两套 UI 同步加开关项与 `Delete` 图标导入。
+- `app/src/main/res/values/strings_settings.xml`：`settings_auto_delete_camera_photo` / `settings_auto_delete_camera_photo_summary`（注意设置文案集中在此文件而非 `strings.xml`）。
+- `ui/screen/chat/ChatDetailScreen.kt`：拍照成功回调改为 `handlePickedImage(uri, deleteSource = runCatching { SettingsRepositoryImpl().autoDeleteCameraPhoto }.getOrDefault(true))`（回调时实时读最新设置，无需注册 listener）。
+
+### 验证与装机
+- `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 6s`。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；`module.prop` 保持 `v1.2.2`/`41`（本次未 bump 版本）。
+- 已 `pm install -r`（Success）+ 同步替换 `/data/adb/modules/modernqq_zygisk/{payload,zygisk,module.prop}`（这次连同 `module.prop` 一起更新，遵守教训）+ `am force-stop com.tencent.mobileqq`。
+- 工作区构建产物 sha256：APK `17285536f1f3f99d118482dc05cb4e9e2f765294a8a8aecc8a21787cbe6d0e8d`，ZIP `652b56c03285447db3251f606ace1ad139718c8c8bb12dac8b8474c6f4238b0c`（本地工作区构建，非 Release 发布包，GitHub Release v1.2.2 未变）。
+- 测试机共享偏好可用 `su -c 'grep auto_delete_camera_photo /data/user/0/com.tencent.mobileqq/shared_prefs/modernqq_host.xml'` 核对开关落盘。
+
+## 未提交新功能：图片查看器「转发」与「编辑（QQ 原生图片编辑器）」（2027-01-01 18:55，已装机待验收）
+
+> 叠加在本地工作区（含上一轮「拍照后自动删除照片」开关），未 commit / 未 push，GitHub v1.2.2 Release 不变。versionCode 41 / versionName 1.2.2。
+
+### 实现方式（Material / Miuix 同步）
+- **转发**：`ChatImageMaterial` / `ChatImageMiuix` 右上工具栏在「九宫格」前各加「转发」（Share 图标）与「编辑」（铅笔图标），`ChatImageScreen` 的 `ChatImagePage` 注入回调：
+  - 转发：`item.msgId != 0L && item.chatId.isNotBlank()` 时 `navigator.push(Route.Forward(srcChatId = item.chatId, msgIds = listOf(item.msgId), preview = ...))`，复用现有选人转发页（与气泡长按转发同一逻辑）；独立 App 或 `msgId==0` 弹 Toast `chat_forward_unsupported`。
+- **编辑（调 QQ 原生图片编辑器）**：复用仓库已有的桥接链路（`QqBridge.canStartNativeImageEdit` / `startNativeImageEdit` → `QRoute.api(IAELaunchEditPic).startEditPic` → `UiHost.startActivityForResult`，结果经 `UiHost.dispatchActivityResult` / `handleNativeImageEditResultIntent` 回填 `LiveEvents.imageEditResults`）：
+  - 点「编辑」→ IO 取当前可用原图路径（`savePath` 本地存在即用，否则 `loadChatImageOriginal` 下载原图）→ `source.startImageEdit(item.chatId, editPath, autoSendWhenUnhandled = false)`。
+  - 新增桥接参数 `autoSendWhenUnhandled`（接口 `MessageSource.startImageEdit` 默认 `true` 保持聊天页选图编辑既有「无订阅者直接发送」行为；`QqBridge.PendingImageEdit` 携带该标志，`finishNativeImageEdit` 在 `autoSendWhenUnhandled=false` 且无 UI 订阅者时**只保留 LiveEvents 暂存结果，绝不未经确认直发**）。
+  - 启动成功后导航回该 `chatId` 的 `ChatDetailScreen`（已在返回栈则 `popUntil` 直达避免重复 key，否则 `pop()` 再 `push`）：`ChatDetailScreen` 既有 `takePendingImageEditResult` + `imageEditResults` 订阅自动把编辑后的图片放进**输入框下方待发送预览条**，由用户确认发送。失败弹 Toast `chat_image_edit_launch_failed`。
+
+### 改动文件
+`MessageSource`（`AppDataSources.kt`）、`QqBridge.kt`、`strings.xml`、`ChatImageScreen.kt`、`ChatImageMaterial.kt`、`ChatImageMiuix.kt`。
+
+### 验证
+- `./gradlew :app:compileDebugKotlin` → `BUILD SUCCESSFUL in 23s`。
+- `python3 tools/package_zygisk.py` → `PKG_EXIT=0`；APK sha256 `f8aa48a505342998ab87e24c846131776c85b45c3d45b1a59794cea09f678175`，Zygisk ZIP sha256 `a6632339ba0649bcde29d30ac42225f2104b566ccd1b9e84a18282db31274ebd`。
+- 已 `pm install -r`（`Success`）+ 原子替换 Zygisk `payload`/`zygisk`/`module.prop` + `am force-stop com.tencent.mobileqq`；等用户从桌面打开 QQ 验收转发选人页与编辑后回聊天输入框预览。
+
 ## 最新发布：v1.2.2（versionCode 41，2027-01-01 17:35 已发布）
 
 - **提交与标签**：release commit `068067f`（`release: v1.2.2 (versionCode 41)`），tag `41-1.2.2` 已推送 `HaperWu/ModernQQ`，`origin/main` 同步至 `068067f`（发布记录 docs 提交见 git log）。

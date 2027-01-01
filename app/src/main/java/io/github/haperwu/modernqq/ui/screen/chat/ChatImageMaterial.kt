@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -54,6 +56,8 @@ internal fun ChatImageMaterial(
     onBack: () -> Unit,
     onOpenGallery: () -> Unit,
     onSave: () -> Unit,
+    onForward: () -> Unit = {},
+    onEdit: () -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -121,6 +125,32 @@ internal fun ChatImageMaterial(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    IconButton(
+                        onClick = onForward,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = stringResource(R.string.chat_image_forward),
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.35f)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(R.string.chat_image_edit_dialog_edit),
+                            tint = Color.White,
+                        )
+                    }
                     IconButton(
                         onClick = onOpenGallery,
                         modifier = Modifier

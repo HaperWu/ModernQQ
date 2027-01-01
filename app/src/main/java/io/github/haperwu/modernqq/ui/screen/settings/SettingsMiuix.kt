@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -208,6 +209,22 @@ fun SettingPagerMiuix(
                                 },
                                 checked = uiState.showChatTopBarAvatar,
                                 onCheckedChange = actions.onSetShowChatTopBarAvatar,
+                            )
+                        },
+                        CardItem("autoDeleteCameraPhoto") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_auto_delete_camera_photo),
+                                summary = stringResource(R.string.settings_auto_delete_camera_photo_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.autoDeleteCameraPhoto,
+                                onCheckedChange = actions.onSetAutoDeleteCameraPhoto,
                             )
                         },
                         CardItem("notificationMode") {
