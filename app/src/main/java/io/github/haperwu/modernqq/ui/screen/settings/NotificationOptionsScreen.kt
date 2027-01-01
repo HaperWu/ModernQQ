@@ -105,6 +105,7 @@ fun NotificationOptionsScreen() {
         onSetNotificationClearHistory = { enabled -> viewModel.setNotificationClearHistory(enabled) },
         onSetNotificationSuppressAtAll = { enabled -> viewModel.setNotificationSuppressAtAll(enabled) },
         onOpenNotificationAtAllExceptions = {},
+        onOpenCardJumpOptions = {},
     )
     when (LocalUiMode.current) {
         UiMode.Miuix -> NotificationOptionsMiuix(uiState, actions)

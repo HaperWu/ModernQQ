@@ -432,14 +432,32 @@ interface MessageSource {
     /** 打开 ARK 卡片（QQ JumpActivity / JumpAction 分发；http(s) 兜底 ACTION_VIEW）；已拉起返回 true。 */
     fun openArkUrl(url: String): Boolean = false
 
+    /** 打开 QQ 群相册卡片的原生 QZone 页面（IQZoneGroupAlbumArkUtil / IQZoneRouteApi）；已拉起返回 true。 */
+    fun openNativeGroupAlbum(url: String): Boolean = false
+
     /** 触发文件下载（非阻塞，仅发内核 richmedia 请求）；返回是否已发出。 */
     fun startFileDownload(chatId: String, msgId: Long, elementId: Long): Boolean = false
+
+    /**
+     * 点击文件消息统一入口（阻塞，IO 线程调用）：
+     * 1=已打开本地文件；2=已打开 QQ 原生预览页；3=已发起内核下载（需轮询进度）；0=失败。
+     */
+    fun openChatFile(chatId: String, msgId: Long, elementId: Long, knownPath: String?): Int = 0
 
     /** 查询文件下载进度：0..100，-1=未知（未下载/无进度）。已下载完成返回 100。 */
     fun fileDownloadProgress(chatId: String, msgId: Long, elementId: Long): Int = -1
 
     /** 已下载文件本地路径（可直接打开）；未完成/未知返回 null。 */
     fun downloadedFilePath(chatId: String, msgId: Long, elementId: Long): String? = null
+
+    /** 下载完成后打开文件（系统应用优先，打不开时退回 QQ 原生预览）；成功拉起返回 true。 */
+    fun openDownloadedFile(chatId: String, msgId: Long, elementId: Long, path: String?): Boolean = false
+
+    /** 打开 QQ 原生在线文件预览页（纯兜底，不在气泡内下载）；成功拉起返回 true。 */
+    fun openNativeFilePreview(chatId: String, msgId: Long, elementId: Long): Boolean = false
+
+    /** 写一行诊断日志到 modernqq-diag.log（宿主模式下由 QqBridge 落盘）。 */
+    fun recordDiag(event: String) {}
 }
 
 /** 联系人数据源：好友列表 + 联系人详情。 */
@@ -584,6 +602,9 @@ interface HostPageSource {
 
     /** 打开宿主「频道」主界面（联系人页快捷入口）。 */
     fun openNativeGuildHome(): Boolean = false
+
+    /** 打开 QQ 空间（我的 → QQ 空间入口）。@return true = 已拉起。 */
+    fun openNativeQzone(): Boolean = false
 
     /** 我加入的频道列表；null = 宿主拿不到。 */
     fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? = null

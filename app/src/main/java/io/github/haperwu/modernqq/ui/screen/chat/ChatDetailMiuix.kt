@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.shadow
@@ -43,6 +44,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -55,6 +58,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.activity.compose.BackHandler
@@ -98,6 +103,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Videocam
@@ -173,6 +179,7 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.linkcard.LinkCardCandidate
 import io.github.haperwu.modernqq.data.model.GroupMemberRole
 import io.github.haperwu.modernqq.data.model.groupRoleOf
 import io.github.haperwu.modernqq.data.model.RobotButtonItem
@@ -193,6 +200,7 @@ import io.github.haperwu.modernqq.ui.component.SystemFaceAnimation
 import io.github.haperwu.modernqq.ui.component.DataLineAvatar
 import io.github.haperwu.modernqq.ui.component.ime.ChatImeController
 import io.github.haperwu.modernqq.ui.component.ime.rememberKeyboardHeightDp
+import io.github.haperwu.modernqq.ui.component.FileDownloadProgressBar
 import io.github.haperwu.modernqq.ui.component.MiuixProgressBar
 import io.github.haperwu.modernqq.ui.component.DraggableMiuixProgressBar
 import io.github.haperwu.modernqq.ui.component.VoicePlaybackController
@@ -259,6 +267,10 @@ internal fun ChatDetailMiuix(
     replyTarget: ChatMessage? = null,
     onReplyRequest: (ChatMessage) -> Unit = {},
     onClearReply: () -> Unit = {},
+    linkCardCandidate: LinkCardCandidate? = null,
+    linkCardSending: Boolean = false,
+    onSendLinkCard: () -> Unit = {},
+    onDismissLinkCard: () -> Unit = {},
     onDeleteMessage: (ChatMessage) -> Unit = {},
     onRecallMessage: (ChatMessage) -> Unit = {},
     recallReedits: Map<String, String> = emptyMap(),
@@ -461,6 +473,26 @@ internal fun ChatDetailMiuix(
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 附件面板高度首次展开时测量（附件面板与表情面板高度不同）。
+    var attachPanelHeightPx by remember { mutableIntStateOf(0) }
+    val attachPanelHeight = with(LocalDensity.current) { attachPanelHeightPx.toDp() }
+    // 键盘 / 表情面板 / 附件面板共用同一套「底部占位高度」：
+    // 只平移整页内容、不压缩消息列表高度——否则列表会重新布局，当前阅读位置（尤其底部最新消息）会丢失。
+    val panelOpen = composer.panel != ChatPanel.None
+    val panelHeight = when (composer.panel) {
+        ChatPanel.Emoji -> ChatEmojiPanelHeight + 8.dp
+        ChatPanel.Attach -> attachPanelHeight
+        ChatPanel.None -> 0.dp
+    }
+    val dockShift by animateDpAsState(
+        targetValue = if (panelOpen) {
+            panelHeight
+        } else {
+            (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)
+        },
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dockShiftMiuix",
+    )
     // 结构性优化：内容保持完整高度测量，键盘弹出时不再逐帧缩减测量高度，也不再逐帧 scrollBy/scrollToItem。
     // 键盘高度只在下方 Modifier.offset{}（placement 阶段）读取，整块内容（消息列表/输入栏/面板）随之上移，
     // 底部由平移跟随键盘；低端机键盘动画不再触发 LazyColumn 每帧重排。
@@ -719,6 +751,10 @@ internal fun ChatDetailMiuix(
                             backButtonTopRoot = backButtonTopRoot,
                             backButtonHeightPx = backButtonHeightPx,
                             actionsLeftRoot = actionsLeftRoot,
+                            // matchParentSize：只按顶栏 Box 的实际高度测量，不能 fillMaxSize
+                            // 把 Scaffold topBar 高度撑成整屏（否则 innerPadding.top 巨大，
+                            // 消息列表顶部出现整屏空白，加载更早消息后只看到最底部几条）。
+                            modifier = Modifier.matchParentSize(),
                         )
                     }
                 }
@@ -762,7 +798,9 @@ internal fun ChatDetailMiuix(
                     )
                     // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
                     .padding(bottom = navigationBarBottom)
-                    .padding(bottom = (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)),
+                    .offset {
+                        if (dockShift > 0.dp) IntOffset(0, -dockShift.roundToPx()) else IntOffset.Zero
+                    },
             ) {
                 // 下拉加载更早消息：Miuix 的 PullToRefresh（与消息列表页/KSU 超级用户列表一致的样式）。
                 var lastAutoOlderAt by remember(chat.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -863,6 +901,12 @@ internal fun ChatDetailMiuix(
                 AnimatedReplyBar(target = replyTarget) { target ->
                     ReplyComposerBarMiuix(target = target, onClear = onClearReply)
                 }
+                AnimatedLinkCardBar(
+                    candidate = linkCardCandidate,
+                    sending = linkCardSending,
+                    onSend = onSendLinkCard,
+                    onDismiss = onDismissLinkCard,
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -886,42 +930,71 @@ internal fun ChatDetailMiuix(
                     images = composer.pendingImages,
                     onRemove = { composer.removePendingImage(it) },
                 )
-                // 表情面板：输入栏下方的“键盘位”面板。
-                AnimatedVisibility(
-                    visible = composer.panel == ChatPanel.Emoji,
-                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-                ) {
-                    ChatEmojiPanelMiuix(
-                        composer = composer,
-                        onSendCustomEmoji = onSendCustomEmoji,
-                        onSendStickerPackEmoji = onSendStickerPackEmoji,
-                        // 与点击 Unicode emoji 一致：表情文字插入输入框，发送时按普通文本发出。
-                        onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
-                        onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                    )
-                }
-                // 附件面板：输入栏下方就地展开（不加额外背景容器，直接铺在页面背景上）。
-                AnimatedVisibility(
-                    visible = composer.panel == ChatPanel.Attach,
-                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-                ) {
-                    ChatAttachPanelMiuix(
-                        hintVisible = composer.attachHintVisible,
-                        onDismissHint = composer::dismissAttachHint,
-                        onAction = { action ->
-                            composer.closePanels()
-                            onAttachAction(action)
-                        },
-                        onCameraAction = { isVideo ->
-                            composer.closePanels()
-                            onCameraAction(isVideo)
-                        },
-                    )
-                }
                 }
             }
+        // 面板改为外层底部弹层：不参与列布局，消息列表高度不变、整页随 dockShift 上移，
+        // 与键盘抬起完全一致，当前消息位置不会丢失。
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Emoji,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            ChatEmojiPanelMiuix(
+                composer = composer,
+                onSendCustomEmoji = onSendCustomEmoji,
+                onSendStickerPackEmoji = onSendStickerPackEmoji,
+                // 与点击 Unicode emoji 一致：表情文字插入输入框，发送时按普通文本发出。
+                onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
+                onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
+            )
+        }
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Attach,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            Box(modifier = Modifier.onSizeChanged { attachPanelHeightPx = it.height }) {
+                ChatAttachPanelMiuix(
+                    hintVisible = composer.attachHintVisible,
+                    onDismissHint = composer::dismissAttachHint,
+                    onAction = { action ->
+                        composer.closePanels()
+                        onAttachAction(action)
+                    },
+                    onCameraAction = { isVideo ->
+                        composer.closePanels()
+                        onCameraAction(isVideo)
+                    },
+                )
+            }
+        }
+        // 表情/附件面板展开时补齐系统导航栏区域底色（面板本身停在导航栏 inset 之上）。
+        if (composer.panel != ChatPanel.None) {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            if (navBottom > 0.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(navBottom)
+                        .background(colorScheme.surface),
+                )
+            }
+        }
         ChatFloatingActionsMiuix(
             bottomButtonVisible = autoFollow.bottomButtonVisible,
             jumpVisible = hasJumpTargets,
@@ -1273,6 +1346,7 @@ private fun MiuixSelectionCheckbox(
 }
 
 /** 头像只出现在分组最后一条；其余消息保留同宽占位，保证同组气泡左/右对齐。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatAvatarSlotMiuix(
     message: ChatMessage,
@@ -1285,13 +1359,21 @@ private fun ChatAvatarSlotMiuix(
         // 分组末尾的气泡下方还有时间 / 已读行，头像下移让底边对齐气泡底边。
         val hasMeta = message.isMe || message.timeLabel.isNotEmpty()
         // 系统消息/无发送者 uid 的消息不响应点击。
-        val avatarClickable = message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()
+        val avatarClickable = message.type != ChatMessageType.SYSTEM && (message.senderUid.isNotBlank() || message.senderUin.isNotBlank())
         val dataLineKind = LocalChatDataLineKind.current
+        val onAvatarDoubleClick = LocalChatAvatarDoubleClick.current
         val avatarModifier = sidePadding
             .padding(bottom = if (hasMeta) ChatAvatarMetaLift else 0.dp)
             .then(
                 if (avatarClickable) {
-                    Modifier.clickable { onAvatarClick(message) }
+                    Modifier.combinedClickable(
+                        onClick = { onAvatarClick(message) },
+                        onDoubleClick = if (onAvatarDoubleClick != null) {
+                            { onAvatarDoubleClick(message) }
+                        } else {
+                            null
+                        },
+                    )
                 } else {
                     Modifier
                 },
@@ -1485,7 +1567,7 @@ private fun TextBubbleMiuix(
 ) {
     Box(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .padding(horizontal = 14.dp, vertical = 9.dp),
     ) {
@@ -1694,8 +1776,7 @@ private fun InlinePartsBubbleMiuix(
                             contentDescription = part.faceDescription,
                             fallbackText = io.github.haperwu.modernqq.data.model.QqFaceEmoji.display(part.faceDescription).ifBlank { part.faceDescription.ifBlank { "🙂" } },
                             modifier = Modifier.fillMaxSize(),
-                            clickToPlay = true,
-                            playToken = facePlayToken,
+                            animate = true,
                         )
                     }
                 }
@@ -1704,10 +1785,11 @@ private fun InlinePartsBubbleMiuix(
             if (content == null) {
                 null
             } else {
+                val faceSize = if (part.isSuperEmoji) 26.sp else 20.sp
                 "face_$index" to InlineTextContent(
                     Placeholder(
-                        width = 20.sp,
-                        height = 20.sp,
+                        width = faceSize,
+                        height = faceSize,
                         placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                     ),
                 ) { content() }
@@ -1716,7 +1798,7 @@ private fun InlinePartsBubbleMiuix(
     }
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
@@ -1763,7 +1845,7 @@ private fun MultiPartBubbleMiuix(
     ) {
         Column(
             modifier = Modifier
-                .clip(ChatMiuixBubbleShape)
+                .clip(chatBubbleShape(position, message.isMe))
                 .background(container)
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1893,7 +1975,7 @@ private fun ImageBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
         modifier = Modifier
             .width(220.dp)
             .height((220f / ratio).dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(gradient)
             .clickable {
                 message.imagePath?.let {
@@ -2006,9 +2088,11 @@ private fun FileBubbleMiuix(
     val iconTint = if (message.isMe) colorScheme.onPrimary else colorScheme.onSecondaryContainer
     // 已下载（本地文件存在）→ 打开图标；未下载/文件缺失 → 下载图标。
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
+    // 下载完成动画阶段：0 常态 / 1 进度条补满（隐藏图标） / 2 显示对勾。
+    var downloadPhase by remember(message.id) { mutableIntStateOf(0) }
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .clickable(onClick = onClick)
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2045,35 +2129,50 @@ private fun FileBubbleMiuix(
                     maxLines = 1,
                 )
             }
-            if (downloading) {
-                Spacer(Modifier.height(6.dp))
-                MiuixProgressBar(
-                    progress = if (downloadProgress >= 0) {
-                        downloadProgress / 100f
-                    } else {
-                        null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
-                    color = content,
-                    trackColor = content.copy(alpha = 0.24f),
-                )
-            }
-        }
-        // 下载中隐藏右侧状态图标（进度条已表达状态）。
-        if (!downloading) {
-            Spacer(Modifier.width(10.dp))
-            Icon(
-                imageVector = if (downloaded) {
-                    Icons.AutoMirrored.Filled.OpenInNew
-                } else {
-                    MiuixIcons.Download
-                },
-                contentDescription = null,
-                tint = content.copy(alpha = 0.85f),
-                modifier = Modifier.size(18.dp),
+            // 下载中显示进度条；下载结束后先补满，再弹出对勾，最后淡出收起。
+            FileDownloadProgressBar(
+                downloading = downloading,
+                progress = downloadProgress,
+                color = content,
+                trackColor = content.copy(alpha = 0.24f),
+                wavy = false,
+                modifier = Modifier.padding(top = 6.dp),
+                onPhaseChange = { downloadPhase = it },
             )
+        }
+        // 下载中隐藏右侧状态图标；结束动画时弹出对勾（阶段 2），结束后恢复为打开/下载图标。
+        if (!downloading && downloadPhase != 1) {
+            Spacer(Modifier.width(10.dp))
+            Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = downloadPhase == 2 && downloaded,
+                    enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.4f),
+                    exit = fadeOut(tween(120)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = content.copy(alpha = 0.95f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = downloadPhase == 0,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(100)),
+                ) {
+                    Icon(
+                        imageVector = if (downloaded) {
+                            Icons.AutoMirrored.Filled.OpenInNew
+                        } else {
+                            MiuixIcons.Download
+                        },
+                        contentDescription = null,
+                        tint = content.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -2114,7 +2213,7 @@ private fun SystemFaceBubbleMiuix(
     }
 }
 
-/** 超级表情（Miuix）：与混排一致的行内渲染。 */
+/** 超级表情（Miuix）：独立大表情，无气泡背景，有 Lottie 时自动循环播放（同原生 QQ）。 */
 @Composable
 private fun SuperEmojiBubbleMiuix(
     message: ChatMessage,
@@ -2122,31 +2221,23 @@ private fun SuperEmojiBubbleMiuix(
     content: Color,
     position: ChatBubblePosition,
 ) {
-    var facePlayToken by remember(message.id) { mutableIntStateOf(0) }
+    val widthDp = 150.dp
+    val heightDp = if (message.superEmojiWidth > 0 && message.superEmojiHeight > 0) {
+        (150f * message.superEmojiHeight / message.superEmojiWidth).dp.coerceIn(100.dp, 200.dp)
+    } else {
+        150.dp
+    }
     Box(
-        modifier = Modifier.clickable(
-            indication = null,
-            interactionSource = remember { MutableInteractionSource() },
-        ) { facePlayToken += 1 },
+        modifier = Modifier.size(width = widthDp, height = heightDp),
+        contentAlignment = Alignment.Center,
     ) {
-        InlinePartsBubbleMiuix(
-            message = message,
-            container = container,
-            content = content,
-            position = position,
-            facePlayToken = facePlayToken,
-            parts = listOf(
-                ChatPart(
-                    kind = ChatPartKind.IMAGE,
-                    imageWidth = 1,
-                    imageHeight = 1,
-                    emojiImage = true,
-                    isSuperEmoji = true,
-                    superEmojiLottiePath = message.superEmojiLottiePath,
-                    superEmojiImagePath = message.superEmojiImagePath,
-                    faceDescription = message.content,
-                ),
-            ),
+        SuperEmojiAnimation(
+            lottiePath = message.superEmojiLottiePath,
+            imagePath = message.superEmojiImagePath,
+            contentDescription = message.content,
+            fallbackText = message.content.ifBlank { "超级表情" },
+            modifier = Modifier.fillMaxSize(),
+            animate = true,
         )
     }
 }
@@ -2163,7 +2254,7 @@ private fun CallBubbleMiuix(
     val redial = LocalCallRedial.current
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .then(if (redial != null) Modifier.clickable { redial.invoke(!message.callVideo) } else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2202,9 +2293,10 @@ private fun VoiceBubbleMiuix(
     var speakerEnabled by remember { mutableStateOf(voiceSource?.isSpeakerEnabled() == true) }
     // 常驻进度条：未播放 0%，播放中实时进度，暂停后停在暂停位置。
     val progress = VoicePlaybackController.progressFor(message.id)
-    Row(
+    val transcribe = rememberVoiceTranscriptState(message)
+    Column(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .clickable {
                 // 宿主播放是异步的：参数/文件问题同步返回 false；播放失败走回调 Toast。
                 if (!VoicePlaybackController.toggle(message) {
@@ -2217,52 +2309,91 @@ private fun VoiceBubbleMiuix(
             .background(container)
             .widthIn(min = 160.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (voiceSource != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (voiceSource != null) {
+                Icon(
+                    imageVector = if (speakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Call,
+                    contentDescription = stringResource(
+                        if (speakerEnabled) R.string.chat_voice_speaker else R.string.chat_voice_earpiece,
+                    ),
+                    tint = content,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val next = !speakerEnabled
+                            val ok = runCatching { voiceSource.setSpeakerEnabled(next) }
+                                .getOrDefault(false)
+                            if (ok) speakerEnabled = next
+                        },
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Icon(
-                imageVector = if (speakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Call,
-                contentDescription = stringResource(
-                    if (speakerEnabled) R.string.chat_voice_speaker else R.string.chat_voice_earpiece,
-                ),
+                imageVector = if (playing) MiuixIcons.Pause else MiuixIcons.Play,
+                contentDescription = stringResource(R.string.chat_voice),
                 tint = content,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            // 中间常驻进度条：可拖动 seek（命中高度 24dp，Miuix 标准 4dp 直线）。
+            DraggableMiuixProgressBar(
+                progress = progress,
+                onSeekFinished = { fraction -> VoicePlaybackController.seekTo(message, fraction) },
                 modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .clickable {
-                        val next = !speakerEnabled
-                        val ok = runCatching { voiceSource.setSpeakerEnabled(next) }
-                            .getOrDefault(false)
-                        if (ok) speakerEnabled = next
-                    },
+                    .weight(1f)
+                    .height(24.dp),
+                color = content,
+                trackColor = content.copy(alpha = 0.24f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.chat_voice_message, message.voiceSeconds),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = content,
+                maxLines = 1,
             )
             Spacer(Modifier.width(6.dp))
+            // 「文」：语音转文字（宿主内调内核 translatePtt2Text）。
+            Text(
+                text = stringResource(R.string.chat_voice_to_text),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = content.copy(alpha = 0.78f),
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { transcribe.start() }
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+            )
         }
-        Icon(
-            imageVector = if (playing) MiuixIcons.Pause else MiuixIcons.Play,
-            contentDescription = stringResource(R.string.chat_voice),
-            tint = content,
-            modifier = Modifier.size(24.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        // 中间常驻进度条：可拖动 seek（命中高度 24dp，Miuix 标准 4dp 直线）。
-        DraggableMiuixProgressBar(
-            progress = progress,
-            onSeekFinished = { fraction -> VoicePlaybackController.seekTo(message, fraction) },
-            modifier = Modifier
-                .weight(1f)
-                .height(24.dp),
-            color = content,
-            trackColor = content.copy(alpha = 0.24f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = stringResource(R.string.chat_voice_message, message.voiceSeconds),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = content,
-            maxLines = 1,
-        )
+        when {
+            transcribe.loading -> Text(
+                text = stringResource(R.string.chat_voice_transcribing),
+                fontSize = 12.sp,
+                color = content.copy(alpha = 0.72f),
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            transcribe.error -> Text(
+                text = stringResource(R.string.chat_voice_transcribe_failed),
+                fontSize = 12.sp,
+                color = content.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { transcribe.start() },
+            )
+            transcribe.text.isNotBlank() -> Text(
+                text = transcribe.text,
+                fontSize = 13.sp,
+                color = content,
+                modifier = Modifier
+                    .widthIn(max = 240.dp)
+                    .padding(top = 4.dp),
+            )
+        }
     }
 }
 
@@ -2293,7 +2424,7 @@ private fun RedPacketBubbleMiuix(message: ChatMessage, position: ChatBubblePosit
     Row(
         modifier = Modifier
             .widthIn(min = 210.dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(colorScheme.primary)
             .then(
                 if (canOpen) {
@@ -2384,7 +2515,7 @@ private fun LinkBubbleMiuix(
 ) {
     Row(
         modifier = Modifier
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2447,7 +2578,9 @@ private fun SystemMessageMiuix(
     plain: Boolean = false,
 ) {
     var showRaw by remember { mutableStateOf(false) }
-    val hasRaw = raw.isNotBlank()
+    // 只有解析失败（unknown，正文落到兜底文案）的灰条才提供「查看原文」诊断入口；
+    // 正常解析出的提示（撤回/入群等）点击不应弹出内部 GrayTipElement 原文。
+    val hasRaw = unknown && raw.isNotBlank()
     val hint = stringResource(R.string.chat_system_raw_hint)
     Box(
         modifier = Modifier
@@ -2762,7 +2895,7 @@ private fun ChatRecordBubbleMiuix(
     Column(
         modifier = Modifier
             .widthIn(max = 252.dp)
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(container)
             .clickable(onClick = onRecordClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2915,7 +3048,7 @@ private fun ContactCardBubbleMiuix(
                         ),
                     )
                     message.arkJumpUrl.isNotBlank() ->
-                        openArkCard(context, message.arkJumpUrl)
+                        openArkCard(context, message.arkJumpUrl, candidateUrls = message.arkCandidateUrls)
                     else -> android.widget.Toast
                         .makeText(context, failedText, android.widget.Toast.LENGTH_SHORT)
                         .show()
@@ -3070,9 +3203,10 @@ private fun ArkCardBubbleMiuix(
         return
     }
     val context = LocalContext.current
+    val isFeedTofu = message.arkApp == "com.tencent.qzone.tofu"
     val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
     val jumpUrl = message.arkJumpUrl
-    val clickable = message.arkGroupNotice || jumpUrl.isNotBlank()
+    val clickable = message.arkGroupNotice || jumpUrl.isNotBlank() || message.arkCandidateUrls.isNotEmpty()
     Card(
         modifier = Modifier.widthIn(max = 280.dp),
         onClick = {
@@ -3083,8 +3217,8 @@ private fun ArkCardBubbleMiuix(
                 ExternalLink.openInQq(context, jumpUrl)
             ) {
                 // 微信互通小程序（lua）：交给完整版 QQ 打开（本机装了 QQ 时用它的 runtime 拉起）。
-            } else if (jumpUrl.isNotBlank()) {
-                openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua")
+            } else if (jumpUrl.isNotBlank() || message.arkCandidateUrls.isNotEmpty()) {
+                openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua", candidateUrls = message.arkCandidateUrls)
             }
         },
         showIndication = clickable,
@@ -3093,7 +3227,7 @@ private fun ArkCardBubbleMiuix(
         colors = CardDefaults.defaultColors(color = container, contentColor = content),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (previewBitmap != null) {
+            if (!isFeedTofu && previewBitmap != null) {
                 Image(
                     bitmap = previewBitmap,
                     contentDescription = message.arkTitle.ifBlank { null },
@@ -3107,7 +3241,7 @@ private fun ArkCardBubbleMiuix(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (message.arkSource.isNotBlank() || message.arkTag.isNotBlank()) {
+                if (!isFeedTofu && (message.arkSource.isNotBlank() || message.arkTag.isNotBlank())) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = message.arkSource,
@@ -3151,7 +3285,18 @@ private fun ArkCardBubbleMiuix(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                val footer = when {
+                if (isFeedTofu && previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = message.arkTitle.ifBlank { null },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
+                val footer = if (isFeedTofu) "" else when {
                     message.arkPrompt.isNotBlank() &&
                         message.arkPrompt != message.arkSource -> message.arkPrompt
                     message.arkSource.isNotBlank() -> message.arkSource
@@ -3219,7 +3364,7 @@ private fun VideoBubbleMiuix(message: ChatMessage, position: ChatBubblePosition)
                     80.dp
                 },
             )
-            .clip(ChatMiuixBubbleShape)
+            .clip(chatBubbleShape(position, message.isMe))
             .background(if (bitmap != null) Color.Black else placeholderColor)
             .clickable(onClick = onVideoClick),
         contentAlignment = Alignment.Center,
@@ -3536,6 +3681,7 @@ private fun ChatTopBarTitleWithAvatarMiuix(
     backButtonTopRoot: Float,
     backButtonHeightPx: Float,
     actionsLeftRoot: Float,
+    modifier: Modifier = Modifier,
 ) {
     // 聊天信息页长按对方头像改的本机头像，这里也要跟着变。
     val barContext = LocalContext.current
@@ -3601,7 +3747,7 @@ private fun ChatTopBarTitleWithAvatarMiuix(
                 }
             },
         ),
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
         measurePolicy = object : androidx.compose.ui.layout.MultiContentMeasurePolicy {
             override fun androidx.compose.ui.layout.MeasureScope.measure(
                 measurables: List<List<androidx.compose.ui.layout.Measurable>>,

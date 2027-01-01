@@ -606,6 +606,8 @@
 
 ## 进行中
 
+- [ ] 验收 PR #14 合并后真机回归（已合入 `main` 本地提交，versionCode 81 / 1.3.35，仅编译与 Zygisk 打包验证，尚未发 Release）：1) 链接卡片/QQ空间动态（豆腐块/TofuRecord/ARK）点击跳转与预览；2) 外部表情包/自定义表情面板与收藏表情加载；3) 闪照开关（FlashPicHook）、防撤回开关；4) 热更新插件导入/加载（`PluginHost`）；5) 服务号聚合页 `tim_60_0` 与 QQ 提醒 `tim_132_` 入口；6) 原 main 的戳一戳灰条、公众号文件夹跳转、通知不被 TPUSH 清理回归。
+
 - 举报入口（`openNativeReport`）已接宿主「违规场景」页并通过真机验证；**单聊**目前复用群举报工具方法，选项文案仍写成「该群聊…」。要改成单人版需要自己实现 `kotlin.jvm.functions.Function1` 回调，绕开 `TroopJuBaoUtils` 里写死的 `Bundle{chattype=1}` 并手工构造 `com.tencent.mobileqq.dt.api.b`（混淆字段），或改用 `NTJuBaoUtil.b(...)` 的其它场景号。
 - 验证该功能时**不要点「下一步」**，避免产生真实举报提交。
 

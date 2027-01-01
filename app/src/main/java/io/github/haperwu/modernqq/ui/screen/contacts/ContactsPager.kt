@@ -97,17 +97,18 @@ fun ContactsPager(
             groups = groups,
             searchStatus = miuixSearchStatus,
             onSearchStatusChange = { status ->
-                // SuperSearchBar 展开后按 resultStatus 分发 defaultResult()/result()，
-                // 这里统一按关键词是否为空推导，避免联系人搜索永远停在空的 defaultResult。
-                val next = status.copy(
-                    resultStatus = if (status.searchText.isBlank()) {
-                        SearchStatus.ResultStatus.DEFAULT
-                    } else {
+                // Miuix SearchPager 只在 resultStatus=SHOW 时渲染结果区（DEFAULT 对应空的 defaultResult）。
+                // 合并两侧修复：搜索栏展开（shouldExpand）或已有非空关键词时都切到 SHOW，
+                // 保证展开态空关键词与输入关键词都能渲染结果区；收起时回到 DEFAULT。
+                val normalized = status.copy(
+                    resultStatus = if (status.shouldExpand() || status.searchText.isNotBlank()) {
                         SearchStatus.ResultStatus.SHOW
+                    } else {
+                        SearchStatus.ResultStatus.DEFAULT
                     },
                 )
-                miuixSearchStatus = next
-                materialSearchText = next.searchText
+                miuixSearchStatus = normalized
+                materialSearchText = normalized.searchText
             },
             bottomInnerPadding = bottomInnerPadding,
             onAddContact = onAddContact,

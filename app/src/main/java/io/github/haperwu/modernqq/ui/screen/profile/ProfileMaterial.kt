@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
@@ -131,6 +132,21 @@ fun ProfileMaterial(
             )
             SegmentedColumn(
                 content = listOf(
+                    {
+                        ProfileEntryMaterial(
+                            icon = Icons.Filled.Public,
+                            title = stringResource(R.string.profile_qzone),
+                            onClick = {
+                                if (AppDataSources.hostPageSource?.openNativeQzone() != true) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.profile_qzone_open_failed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                        )
+                    },
                     {
                         ProfileEntryMaterial(
                             icon = Icons.Filled.Folder,

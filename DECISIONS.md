@@ -214,3 +214,10 @@
   2. `d` 在 QQ 9.2.55 DEX 里同步直调 `e`（无 Handler 跨线程投递，已由字节码确认），`ThreadLocal` 深度计数 + `try/finally` 恢复安全无泄漏；云控 `cancelAll` 分支也在同一 `d` 调用窗口内被覆盖。
   3. 基于 `Notification.channelId` 判断而非通知对象内容字段，不干扰 `[378,477]` 与 QQ 原生通知清理，气泡保留逻辑在非 TPUSH 场景保持原样；所有 hook 异常均放行 `chain.proceed()` 并打 `ModernQQ` 日志。
 - **影响文件**：`xposed/NativeNotifyHook.kt`、`xposed/QqBridge.kt`（仅 `NOTIFY_CHANNEL_ID` 可见性改 `internal`）。
+
+## 决策 13：合并 PR #14 时保持 `ModuleLifecycle` 中立 HookHost 入口并把插件热加载收敛进生命周期（2027-01-01）
+
+- **背景**：PR #14（`taoxike`）分叉自无 Zygisk/`ModuleLifecycle` 的旧 `main`（`afa1809`），部分 hook/工具代码直接调用 `ModernQQModule.hostClassLoader` 或把参数声明为 `ModernQQModule`（libxposed 子类），`PluginHost` 注入放在 `ModernQQModule.onPackageReady`。
+- **选择**：所有非适配器业务类统一用 `HostState.hostClassLoader` 与 `io.github.haperwu.modernqq.hook.HookHost`；`PluginHost.install(dataDir, moduleLoader)` 放在 `ModuleLifecycle.onPackageReady` 业务类引用前，供 LSPosed 与 Zygisk 共享；合并后版本号取 PR 的 `81 / 1.3.35` 并同步 `module.prop`。
+- **原因**：Zygisk 模式下 `ModernQQModule` 继承 `XposedModule` 类不可加载，混用会让模块进程内崩溃；`module.prop` 与 `build.gradle.kts` 版本必须一致避免 LSPosed 元数据漂移。
+- **影响文件**：`xposed/ModuleLifecycle.kt`、`xposed/ModernQQModule.kt`、`xposed/FlashPicHook.kt`、`xposed/HostRuntimeProbe.kt`、`xposed/QqUiHook.kt`、`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop`。

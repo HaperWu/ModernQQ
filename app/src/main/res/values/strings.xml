@@ -53,6 +53,18 @@
     <string name="contacts_official">公众号</string>
     <string name="contacts_guild">频道</string>
     <string name="contacts_guild_open_failed">未能打开频道页面</string>
+    <string name="contacts_robots">其他</string>
+    <string name="robot_chats_title">其他</string>
+    <string name="robot_chats_empty">暂无服务号和机器人会话。和服务号或机器人聊过天后会出现在这里。</string>
+    <string name="others_service_accounts">服务号</string>
+    <string name="others_robots">机器人</string>
+    <string name="service_folder_title">服务号</string>
+    <string name="service_folder_notifications">通知</string>
+    <string name="service_folder_empty_accounts">暂无单独的服务号会话，QQ 提醒等其他通知已收进这里。</string>
+    <string name="reminder_title">QQ提醒</string>
+    <string name="reminder_empty">暂无提醒消息</string>
+    <string name="reminder_loading">正在加载提醒…</string>
+    <string name="reminder_no_new">暂无新提醒</string>
 
     <!-- ========== 频道页 ========== -->
     <string name="profile_channels">频道</string>
@@ -151,6 +163,53 @@
     <string name="settings_group_about">其他</string>
     <string name="settings_coming_soon">更多设置项（QQ 功能桥接、消息同步等）将在后续版本加入。</string>
 
+    <string name="settings_external_stickers">自定义表情包</string>
+    <string name="settings_external_stickers_summary">查看/创建自定义表情包目录，一个文件夹就是一个表情包</string>
+    <string name="external_sticker_title">自定义表情包</string>
+    <string name="external_sticker_enable">启用自定义表情包</string>
+    <string name="external_sticker_enable_summary">读取 QQ 内部目录 ModernQQ/表情包 下的自定义表情包；关闭后表情面板不显示自定义表情包</string>
+    <string name="external_sticker_usage_tip">把表情包文件夹放到下面的 QQ 内部目录即可，不需要存储权限，也不需要额外插件：每个子文件夹是一个表情包（文件夹名即名称），里面放 png / jpg / jpeg / gif / webp 图片；想指定封面可放一张 cover.png；放好后重新打开表情面板即可看到。在「显示与排序」里可调网格列数、按使用次数排序和置顶表情。</string>
+    <string name="sticker_display_title">显示与排序</string>
+    <string name="sticker_display_summary">网格列数、按使用次数排序、置顶表情</string>
+    <string name="sticker_display_columns">每行显示列数</string>
+    <string name="sticker_display_columns_summary">列数越多，单格越小；可选项 3 / 4 / 5 / 6 列</string>
+    <string name="sticker_display_columns_option">%1$d 列</string>
+    <string name="sticker_display_sort_usage">按使用次数排序</string>
+    <string name="sticker_display_sort_usage_summary">常用的表情自动排到前面；关闭后按文件名顺序排列</string>
+    <string name="sticker_display_pin">置顶表情</string>
+    <string name="sticker_display_pin_summary">在表情包内长按表情可置顶或取消置顶；关闭后不显示置顶且长按不再置顶</string>
+    <string name="sticker_display_footer">修改后立即生效；置顶与使用次数记录保存在本机。</string>
+    <string name="external_sticker_dirs_title">自定义表情包目录</string>
+    <string name="external_sticker_dirs_preparing">正在准备表情包目录…</string>
+    <string name="external_sticker_dirs_failed">目录位于 QQ 的专属存储内，会在 QQ 中打开一次聊天表情面板（或重启 QQ）时自动创建；当前页面无法直接写入。</string>
+    <string name="external_sticker_dirs_ready">目录已就绪，放好表情包文件夹后重新打开表情面板即可</string>
+    <string name="external_sticker_recreate">重新创建目录</string>
+    <string name="sticker_import_title">导入旧版表情包</string>
+    <string name="sticker_import_summary">从旧版 QA「本地表情包」和 Telegram 贴纸导出目录复制到自定义表情包（不会删除原文件），重复点击不会重复复制</string>
+    <string name="sticker_import_action">一键导入旧表情包</string>
+    <string name="sticker_import_running">正在导入…</string>
+    <string name="sticker_import_none">未找到旧版 QA 本地表情包或 Telegram 贴纸导出目录</string>
+    <string name="sticker_import_not_host">请在 QQ 内打开此页面再导入（独立 App 无法访问 QQ 的文件目录）</string>
+    <string name="sticker_import_failed">导入失败：无法写入自定义表情包目录</string>
+    <string name="sticker_import_done">已导入 %1$d 个表情包，共 %2$d 张图片</string>
+    <string name="sticker_import_done_skipped">已导入 %1$d 个表情包，共 %2$d 张图片（跳过 %3$d 张已存在）</string>
+    <string name="sticker_import_all_skipped">旧表情包已全部导入过（跳过 %1$d 张已存在图片）</string>
+    <string name="settings_card_app_jump">卡片消息跳转应用</string>
+    <string name="settings_card_app_jump_summary">点击 B 站、小红书等分享卡片时，优先用指定包名的 App 打开（可配置包名）</string>
+    <string name="card_jump_title">卡片跳转应用</string>
+    <string name="card_jump_enable">启用卡片跳转外部应用</string>
+    <string name="card_jump_enable_summary">点击 ARK 分享卡片时，从卡片内容提取链接并优先尝试用下方指定的 App 打开，失败时按原方式打开</string>
+    <string name="card_jump_packages">目标应用包名</string>
+    <string name="card_jump_packages_summary">每行或逗号分隔，按顺序尝试；第三方 B 站客户端请把它的包名放在最前面。示例：com.example.bilibili, com.xingin.xhs</string>
+    <string name="card_jump_packages_hint">tv.danmaku.bili, com.bilibili.app.in, com.xingin.xhs</string>
+    <string name="card_jump_saved">已保存</string>
+    <string name="settings_anti_recall">防撤回</string>
+    <string name="settings_anti_recall_summary">拦截撤回事件，在 ModernQQ 内保留被撤回的消息（标注「已撤回」；仅内存保留，重启后失效）</string>
+    <string name="settings_flash_pic">闪照以普通图片查看</string>
+    <string name="settings_flash_pic_summary">闪照按普通图片处理，可直接查看与保存</string>
+    <string name="profile_qzone">QQ 空间</string>
+    <string name="profile_qzone_open_failed">无法打开 QQ 空间</string>
+
     <!-- ========== 关于页 ========== -->
     <string name="about_app_name">ModernQQ</string>
     <string name="about_version">版本</string>
@@ -193,6 +252,9 @@
     <string name="chat_more_actions">更多功能</string>
     <string name="chat_image_message">[图片]</string>
     <string name="chat_voice_message">%d″</string>
+    <string name="chat_voice_to_text">转文字</string>
+    <string name="chat_voice_transcribing">转文字中…</string>
+    <string name="chat_voice_transcribe_failed">转文字失败</string>
     <string name="chat_voice_speaker">扬声器播放</string>
     <string name="chat_voice_earpiece">听筒播放</string>
     <string name="chat_red_packet">红包</string>
@@ -413,7 +475,7 @@
     <string name="emoji_tab_stickers">表情包</string>
     <string name="emoji_recents">最近</string>
     <string name="emoji_favorites">收藏</string>
-    <string name="emoji_all_packs">全部表情包</string>
+    <string name="emoji_custom_packs">自定义表情包</string>
     <string name="emoji_search_hint">搜索表情包</string>
     <string name="emoji_recent_title">最近使用</string>
     <string name="emoji_send_pack">发送表情包：%s</string>
@@ -423,9 +485,14 @@
     <string name="emoji_send_custom">发送表情：%s</string>
     <string name="emoji_pack_load_failed">表情包加载失败</string>
     <string name="emoji_pack_empty">该表情包暂无表情</string>
+    <string name="emoji_custom_empty">还没有自定义表情包\n把表情包文件夹放到：\n%1$s</string>
     <string name="emoji_sticker_sent">已发送表情</string>
     <string name="emoji_sticker_send_failed">发送失败</string>
     <string name="emoji_favorite_move_top">移动到首位</string>
+    <string name="emoji_pin">置顶表情</string>
+    <string name="emoji_unpin">取消置顶</string>
+    <string name="emoji_pinned_toast">已置顶</string>
+    <string name="emoji_unpinned_toast">已取消置顶</string>
     <string name="emoji_favorite_moved_top">已移到首位</string>
     <string name="emoji_favorite_deleted">已删除</string>
     <string name="emoji_favorite_operation_failed">操作失败</string>
@@ -469,6 +536,7 @@
     <string name="chat_system_raw_title">系统消息原文</string>
     <string name="chat_system_raw_hint">点击查看原文</string>
     <string name="chat_system_raw_close">关闭</string>
+    <string name="chat_poke_failed">拍一拍失败</string>
     <string name="chat_contact_card_subtitle">个人名片</string>
     <string name="chat_contact_card_open_failed">打不开这个名片的资料页</string>
     <!-- ========== 群文件页 ========== -->
@@ -577,9 +645,45 @@
     <string name="chat_image_edit_dialog_edit">编辑</string>
     <string name="chat_image_forward">转发</string>
     <string name="chat_poke_sent">已戳一戳</string>
-    <string name="chat_poke_failed">戳一戳发送失败</string>
     <string name="chat_image_edit_dialog_edited">已用 QQ 编辑</string>
     <string name="chat_image_edit_dialog_send">确定（%d）</string>
     <string name="chat_image_edit_unavailable">无法打开 QQ 图片编辑器，已直接发送原图</string>
     <string name="chat_image_edit_launch_failed">无法打开 QQ 图片编辑器</string>
+    <!-- 链接转小程序卡片 -->
+    <string name="link_card_bar_title">发送「%1$s」小程序卡片</string>
+    <string name="link_card_sending">正在生成卡片…</string>
+    <string name="link_card_sent">已发送 %1$s 卡片</string>
+    <string name="link_card_send_failed">卡片发送失败，请重试</string>
+    <string name="settings_link_cards">链接转卡片</string>
+    <string name="settings_link_cards_summary">识别输入框里的链接，点击横条发送小程序卡片（内置哔哩哔哩，可自定义模板）</string>
+    <string name="link_card_tpl_title">链接转卡片</string>
+    <string name="link_card_tpl_summary">在聊天输入框粘贴或输入链接后，输入栏上方会弹出可点击横条，点击即发送对应的小程序卡片。页面路径与字段模板支持 {1}/{name} 正则分组、{0} 整段匹配、{url} 展开后的最终链接。</string>
+    <string name="link_card_tpl_empty">暂无模板，点下方按钮添加</string>
+    <string name="link_card_tpl_add">添加模板</string>
+    <string name="link_card_tpl_new_title">新建模板</string>
+    <string name="link_card_tpl_edit_title">编辑模板</string>
+    <string name="link_card_tpl_name">名称</string>
+    <string name="link_card_tpl_name_hint">显示在横条上的名称，如 哔哩哔哩</string>
+    <string name="link_card_tpl_url_regex">链接正则</string>
+    <string name="link_card_tpl_url_regex_hint">匹配链接的正则表达式，点击发送时会对短链展开后的最终链接再匹配一次</string>
+    <string name="link_card_tpl_app_id">小程序 AppID</string>
+    <string name="link_card_tpl_app_id_hint">目标 QQ 小程序的 appid</string>
+    <string name="link_card_tpl_page_path">小程序页面路径</string>
+    <string name="link_card_tpl_page_path_hint">如 /pages/video/video?bvid={bvid}</string>
+    <string name="link_card_tpl_fields_title">可选字段</string>
+    <string name="link_card_tpl_fields_summary">留空时自动抓取网页的标题、描述与封面图</string>
+    <string name="link_card_tpl_title_field">标题模板</string>
+    <string name="link_card_tpl_desc_field">描述模板</string>
+    <string name="link_card_tpl_pic_field">封面图 URL 模板</string>
+    <string name="link_card_tpl_icon_field">图标 URL</string>
+    <string name="link_card_tpl_web_field">网页链接模板</string>
+    <string name="link_card_tpl_save">保存</string>
+    <string name="link_card_tpl_cancel">取消</string>
+    <string name="link_card_tpl_delete">删除</string>
+    <string name="link_card_tpl_delete_confirm">删除模板「%1$s」？</string>
+    <string name="link_card_tpl_enabled">启用</string>
+    <string name="link_card_tpl_required">名称、链接正则、AppID、页面路径不能为空</string>
+    <string name="link_card_tpl_bad_regex">链接正则格式错误</string>
+    <string name="link_card_tpl_builtin_hint">内置哔哩哔哩模板可直接使用，也可修改或停用</string>
+    <string name="link_card_tpl_restore">恢复内置模板</string>
 </resources>

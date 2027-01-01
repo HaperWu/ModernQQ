@@ -1,4 +1,16 @@
 
+## 当前最新：合并 PR #14（taoxike:fix/feedback-20261227）到 main（2027-01-01）
+
+- **合并方式**：本地 `git merge --no-ff pr-14`（PR head `c0a8003`，25 个提交，分叉自旧 `main` `afa1809`），解完 16 个冲突文件（44 处冲突块）+ 4 处编译期重复符号后提交 merge commit 并推 `main`，GitHub 自动将 PR #14 标为 Merged。
+- **版本号**：采用 PR 侧 `versionCode = 81` / `versionName = "1.3.35"`（高于 main 的 `44/1.2.5`）；`app/src/main/resources/META-INF/xposed/module.prop` 已同步 `1.3.35` / `81`。**本次仅合并到 main，未打 release tag。**
+- **冲突合并原则**（双方语义保留，Material/Miuix 同步）：
+  - 保留 main 的 `ModuleLifecycle` + 中立 `HookHost` 生命周期架构（Zygisk/LSPosed 共用，业务代码不得引用 `ModernQQModule` 以免 Zygisk 加载到 libxposed 基类）：`ModernQQModule` 仍只做入口转发；`QqUiHook`、`HostRuntimeProbe` 内 PR 的 `ModernQQModule.hostClassLoader` 已改为 `HostState.hostClassLoader`；`FlashPicHook.install` 参数改为 `HookHost`。
+  - PR 的热更新插件 `PluginHost.install` 移入 `ModuleLifecycle.onPackageReady`（在 `QqBridge`/`QqUiHook` 业务类加载前调用），LSPosed 与 Zygisk 均可生效；插件不存在或失败自动回退内置实现。
+  - 保留 main 的 `PaiYiPaiHandler.C2` 戳一戳 + `busiId=1061` 无胶囊灰条（`systemPlain`）、`ModernQQRoot` 现有路由、`NativeNotifyHook` TPUSH 清理保护（合并 PR 的 guild 待机通知抑制与 `chatType in {1,2}` 条件）、群助手 PR 版 `primary + fallback` 合并逻辑、`ReplyReceiver` main 的 `clearModuleNotification(chatId, revision)` 已读失败保留通知逻辑。
+  - `loadOlderMessages` 超时保持 main 的 6s、`loadAllChatImages` 保持 main 的游标直扫原始记录实现；`downloadedFilePath` 同时保留缓存/`filePath` 优先与 2s 节流扫目录；`sendPlusOne` 双方非文本/占位过滤条件取并集；`describeElements` 保留 `chatId` 参数与 PR 的 QQ空间动态卡片/structMsg 优先解析。
+  - 设置页两套 UI 同时保留 main 的「支持戳一戳」「拍照后自动删除照片」与 PR 的外部表情/链接卡片/卡片跳转/防撤回/闪照入口。键盘避让两套 UI 统一走 PR 的 `dockShift` offset + `HostImeInsets`。
+- **编译验证**：`./gradlew :app:compileDebugKotlin --console=plain`（BUILD SUCCESSFUL）与 `./gradlew :app:assembleRelease --console=plain`（R8 + 资源压缩，BUILD SUCCESSFUL）均通过；`python3 tools/package_zygisk.py --skip-apk` 打包通过。
+
 ## 当前最新：下拉通知栏再关闭后模块通知被 QQ TPUSH 清理误删的修复（随 v1.2.5 发布，versionCode 44）
 
 - **测试机模式**：`7d047e79` 为 **LSPosed 模式**（`modernqq_zygisk/disable` 保留，`zygisk_lsposed` 启用），APK `pm install -r` 生效，不改 Zygisk 目录。已随 v1.2.5（versionCode 44）发布。注意：22:48 测试装机后 QQ 旧主进程 PID 20429（22:20 启动）未被当次 force-stop 终止，22:58–22:59 仍跑旧代码导致 reason=8 取消；23:00 已二次 force-stop 确认进程退出。v1.2.5 正式包装机后仍需用户桌面点开 QQ 做最终验收。

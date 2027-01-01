@@ -1,98 +1,68 @@
 package io.github.haperwu.modernqq.ui.component.ime
 
-import android.graphics.Rect
 import android.util.Log
-import android.view.ViewTreeObserver
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 
 /**
- * 可靠的键盘高度（dp），用于聊天页内容底部 padding。
+ * 宿主 decorView 上分发的 IME insets 底部高度（px）。
  *
- * 统一单位：窗口底边到键盘顶部的距离（包含导航栏高度，未扣除 navigationBarBottom）。
+ * 由 `UiHost` 的 `setOnApplyWindowInsetsListener` 写入：宿主窗口被改成
+ * `SOFT_INPUT_ADJUST_NOTHING`，不同系统版本上 Compose 的 `WindowInsets.ime` 和
+ * `getWindowVisibleDisplayFrame` 都可能拿不到键盘高度；decor 直接收到的 insets 最可靠。
+ */
+internal object HostImeInsets {
+    var bottomPx by mutableIntStateOf(0)
+        private set
+
+    fun update(px: Int) {
+        if (bottomPx != px) bottomPx = px
+    }
+}
+
+/**
+ * 键盘高度（dp），用于聊天页内容整体上移。
+ *
+ * 统一单位：窗口底边到键盘顶部的距离（包含导航栏高度，未扣除 navigationBarBottom）；
  * 调用方若已有导航栏 padding，用 `(height - navigationBarBottom).coerceAtLeast(0.dp)`。
- * 三个候选源：RootWindowInsets(Type.ime)（不受 decor 消费影响）+ Compose WindowInsets.ime + displayFrame 兜底。
- * 在 OnPreDraw 与 OnGlobalLayout 里都立即刷新，覆盖宿主 `ADJUST_NOTHING` 与 ViewTreeInsets 被消费的机型。
+ *
+ * 数据源优先级：
+ * 1. [HostImeInsets]（decorView insets 回调写入，最可靠）；
+ * 2. 宿主未分发时的回退：Compose `WindowInsets.ime`。
+ *
+ * 不再用 `getWindowVisibleDisplayFrame` 兜底：列表新增消息触发 layout 时该值会瞬时抖动，
+ * 导致键盘展开期间收到多条消息时整页上下跳。
+ * 只做布局高度，不做 IME show/hide（那部分在 ChatImeController）。
  */
 @Composable
 fun rememberKeyboardHeightDp(): State<Dp> {
-    val view = LocalView.current
     val density = LocalDensity.current
+    // Compose insets 轨道（仅在宿主 insets 未写入时使用）。
     val composeImePx = WindowInsets.ime.getBottom(density)
-    var rootImePx by remember(view) { mutableIntStateOf(0) }
-    var frameImePx by remember(view) { mutableIntStateOf(0) }
-
-    DisposableEffect(view) {
-        val root = view.rootView
-        var lastRootPx = -1
-        var lastFramePx = -1
-        val refresh: () -> Unit = {
-            runCatching {
-                val insets = ViewCompat.getRootWindowInsets(root)
-                val rPx = if (insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())) {
-                    insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-                } else {
-                    0
-                }
-                val rect = Rect()
-                root.getWindowVisibleDisplayFrame(rect)
-                val fPx = if (root.height > 0) (root.height - rect.bottom).coerceAtLeast(0) else 0
-                if (rPx != lastRootPx) {
-                    lastRootPx = rPx
-                    rootImePx = rPx
-                }
-                if (fPx != lastFramePx) {
-                    lastFramePx = fPx
-                    frameImePx = fPx
-                }
-            }
-            Unit
-        }
-        val preDraw = ViewTreeObserver.OnPreDrawListener {
-            refresh()
-            true
-        }
-        val globalLayout = ViewTreeObserver.OnGlobalLayoutListener {
-            refresh()
-        }
-        refresh()
-        root.viewTreeObserver.addOnPreDrawListener(preDraw)
-        root.viewTreeObserver.addOnGlobalLayoutListener(globalLayout)
-        onDispose {
-            root.viewTreeObserver.removeOnPreDrawListener(preDraw)
-            root.viewTreeObserver.removeOnGlobalLayoutListener(globalLayout)
-        }
-    }
-
-    val effectivePx = maxOf(rootImePx, composeImePx, frameImePx)
+    val hostImePx = HostImeInsets.bottomPx
+    val effectivePx = if (hostImePx > 0) hostImePx else composeImePx
     val keyboardHeightDp = with(density) { effectivePx.toDp() }
-    val state = remember(view) { mutableStateOfZeroDp() }
-    // 仅在变化时更新返回的 State（不会取消 LaunchedEffect(Unit) 里的收集协程）。
-    androidx.compose.runtime.SideEffect {
+    // 用 State 暴露高度：调用方 LaunchedEffect(Unit) / placement lambda 读取 State.value。
+    val state = remember { mutableStateOf(keyboardHeightDp) }
+    SideEffect {
         if (state.value != keyboardHeightDp) state.value = keyboardHeightDp
     }
     LaunchedEffect(effectivePx) {
         Log.d(
             "ModernQQ",
-            "ime height: composeInsets=${composeImePx}px rootIme=${rootImePx}px frame=${frameImePx}px dp=${keyboardHeightDp.value}",
+            "ime height: host=${hostImePx}px compose=${composeImePx}px dp=${keyboardHeightDp.value}",
         )
     }
     return state
 }
-
-private fun mutableStateOfZeroDp(): androidx.compose.runtime.MutableState<Dp> =
-    androidx.compose.runtime.mutableStateOf(0.dp)

@@ -69,6 +69,11 @@ class SettingsViewModel(
                     notificationClearHistory = repo.notificationClearHistory,
                     notificationSuppressAtAll = repo.notificationSuppressAtAll,
                     notificationAtAllExceptions = repo.notificationAtAllExceptions,
+                    enableExternalStickers = repo.enableExternalStickers,
+                    enableCardAppJump = repo.enableCardAppJump,
+                    cardJumpPackages = repo.cardJumpPackages,
+                    enableAntiRecall = repo.enableAntiRecall,
+                    enableFlashPic = repo.enableFlashPic,
                 )
             }
         }
@@ -142,6 +147,31 @@ class SettingsViewModel(
         repo.notificationAtAllExceptions = next
         _uiState.update { it.copy(notificationAtAllExceptions = next) }
         notifyOptionsChanged()
+    }
+
+    fun setEnableExternalStickers(enabled: Boolean) {
+        repo.enableExternalStickers = enabled
+        _uiState.update { it.copy(enableExternalStickers = enabled) }
+    }
+
+    fun setEnableCardAppJump(enabled: Boolean) {
+        repo.enableCardAppJump = enabled
+        _uiState.update { it.copy(enableCardAppJump = enabled) }
+    }
+
+    fun setCardJumpPackages(packages: String) {
+        repo.cardJumpPackages = packages
+        _uiState.update { it.copy(cardJumpPackages = packages) }
+    }
+
+    fun setAntiRecall(enabled: Boolean) {
+        repo.enableAntiRecall = enabled
+        _uiState.update { it.copy(enableAntiRecall = enabled) }
+    }
+
+    fun setFlashPic(enabled: Boolean) {
+        repo.enableFlashPic = enabled
+        _uiState.update { it.copy(enableFlashPic = enabled) }
     }
 
     fun setDoubleTapPlusOne(enabled: Boolean) {

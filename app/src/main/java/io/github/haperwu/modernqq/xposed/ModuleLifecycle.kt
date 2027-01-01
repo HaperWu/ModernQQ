@@ -70,6 +70,18 @@ internal object ModuleLifecycle {
         val processName = info.processName?.takeIf { it.isNotEmpty() } ?: HostState.currentProcessName()
         HostState.installHost(host, info.classLoader)
 
+        // 热更新插件：必须在主动引用业务类（QqUiHook / QqBridge 等）之前把插件 dex 插到模块 ClassLoader 最前。
+        // 插件不存在或注入失败时自动回退到 APK 内置实现，不影响正常启动。
+        runCatching {
+            val moduleLoader = ModuleLifecycle::class.java.classLoader
+            if (moduleLoader != null) {
+                io.github.haperwu.modernqq.plugin.PluginHost.install(
+                    dataDir = info.applicationInfo.dataDir,
+                    hostLoader = moduleLoader,
+                )
+            }
+        }.onFailure { Log.w(TAG, "plugin install exception: ${'$'}{it.message}") }
+
         // :map 进程单独处理：位置消息里的地图缩略图要在 QQMapActivity 所在进程截图。
         if (!processName.isNullOrEmpty() && processName == "${HostPaths.PACKAGE}:map") {
             runCatching { QqUiHook.installMapSnapshot(host) }

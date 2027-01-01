@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,7 @@ private val materialQuickEntries = listOf(
     ContactQuickEntry(R.string.contacts_new_friends, Icons.Filled.PersonAdd, Route.NewFriends),
     ContactQuickEntry(R.string.contacts_group_chats, Icons.Filled.Groups, Route.GroupChats),
     ContactQuickEntry(R.string.contacts_tags, Icons.AutoMirrored.Filled.Label, Route.Tags),
+    ContactQuickEntry(R.string.contacts_robots, Icons.Filled.SmartToy, Route.Others),
     // 「频道」没有自己的页面，点了直接进宿主原生频道主界面（见 onOpenGuild）。
     ContactQuickEntry(R.string.contacts_guild, Icons.Filled.Forum, Route.Main, hostPage = true),
 )

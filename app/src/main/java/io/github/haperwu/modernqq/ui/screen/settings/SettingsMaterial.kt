@@ -22,6 +22,11 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
@@ -55,6 +60,7 @@ import io.github.haperwu.modernqq.ui.component.material.SegmentedSwitchItem
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
 import io.github.haperwu.modernqq.ui.component.material.expressiveTopAppBarColors
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
+import io.github.haperwu.modernqq.ui.navigation3.Route
 
 /**
  * 设置页（Material 3 Expressive 风格）。
@@ -162,6 +168,93 @@ fun SettingPagerMaterial(
                             summary = stringResource(id = R.string.settings_auto_delete_camera_photo_summary),
                             checked = uiState.autoDeleteCameraPhoto,
                             onCheckedChange = actions.onSetAutoDeleteCameraPhoto,
+                        )
+                    },
+                    {
+                        SegmentedListItem(
+                            onClick = actions.onOpenExternalStickers,
+                            headlineContent = {
+                                Text(stringResource(id = R.string.settings_external_stickers))
+                            },
+                            supportingContent = {
+                                Text(stringResource(id = R.string.settings_external_stickers_summary))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Filled.Extension,
+                                    contentDescription = null,
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
+                            onClick = actions.onOpenLinkCards,
+                            headlineContent = {
+                                Text(stringResource(id = R.string.settings_link_cards))
+                            },
+                            supportingContent = {
+                                Text(stringResource(id = R.string.settings_link_cards_summary))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Filled.Link,
+                                    contentDescription = null,
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
+                            onClick = actions.onOpenCardJumpOptions,
+                            headlineContent = {
+                                Text(stringResource(id = R.string.settings_card_app_jump))
+                            },
+                            supportingContent = {
+                                Text(stringResource(id = R.string.settings_card_app_jump_summary))
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Filled.OpenInNew,
+                                    contentDescription = null,
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.Shield,
+                            title = stringResource(id = R.string.settings_anti_recall),
+                            summary = stringResource(id = R.string.settings_anti_recall_summary),
+                            checked = uiState.enableAntiRecall,
+                            onCheckedChange = actions.onSetAntiRecall,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.Visibility,
+                            title = stringResource(id = R.string.settings_flash_pic),
+                            summary = stringResource(id = R.string.settings_flash_pic_summary),
+                            checked = uiState.enableFlashPic,
+                            onCheckedChange = actions.onSetFlashPic,
                         )
                     },
                     {

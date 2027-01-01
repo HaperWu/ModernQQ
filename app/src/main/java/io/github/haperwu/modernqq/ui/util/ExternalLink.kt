@@ -55,6 +55,10 @@ internal object ExternalLink {
      * 返回 false 表示 QQ 未安装/无法处理，调用方回退外部浏览器。
      */
     fun openInQq(context: Context, url: String): Boolean {
+        // 模块跑在 QQ 宿主本体里时，setPackage("com.tencent.mobileqq") 就是自己：
+        // 再发 mqqapi://forward/url 只会回到宿主自己的 JumpActivity，卡片点了没反应。
+        // 这种情况返回 false，交给调用方走 QQ 原生 JumpAction / JumpActivity。
+        if (context.packageName == "com.tencent.mobileqq") return false
         val schema = "mqqapi://forward/url?url=${Uri.encode(url)}&src=${context.packageName}"
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(schema)).apply {
             setPackage("com.tencent.mobileqq")

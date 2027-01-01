@@ -49,6 +49,7 @@ object LiveChats {
         get() = live != null
 
     /** 从已注册的数据源重新加载；返回是否加载成功。 */
+    @Synchronized
     fun refresh(): List<ChatItem>? {
         val source = AppDataSources.chatSource ?: return null
         val chats = runCatching { source.loadChats() }.getOrNull() ?: return null

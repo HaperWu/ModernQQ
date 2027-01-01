@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
@@ -164,6 +165,21 @@ fun ProfileMiuix(
                     outerTopPadding = 6.dp,
                     outerBottomPadding = 6.dp,
                     items = listOf(
+                        CardItem("qzone") {
+                            ProfileEntryMiuix(
+                                icon = Icons.Filled.Public,
+                                title = stringResource(R.string.profile_qzone),
+                                onClick = {
+                                    if (AppDataSources.hostPageSource?.openNativeQzone() != true) {
+                                        Toast.makeText(
+                                            context,
+                                            R.string.profile_qzone_open_failed,
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                            )
+                        },
                         CardItem("files") {
                             ProfileEntryMiuix(
                                 icon = Icons.Filled.Folder,

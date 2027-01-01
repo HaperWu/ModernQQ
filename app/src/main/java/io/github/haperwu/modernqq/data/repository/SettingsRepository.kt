@@ -68,4 +68,14 @@ interface SettingsRepository {
     var notificationSuppressAtAll: Boolean
     /** 「不推送 @全体成员」的例外群聊 chatId 集合（这些群仍推送 @全体成员）。 */
     var notificationAtAllExceptions: Set<String>
+    /** 外部贴纸目录（TGStickersExported/v1 与自建目录）开关（默认开）。 */
+    var enableExternalStickers: Boolean
+    /** 点击 ARK 分享卡片时优先用指定包名的 App 打开链接（默认关）。 */
+    var enableCardAppJump: Boolean
+    /** 卡片跳转目标应用包名列表（逗号/分号/换行/空格分隔，按顺序尝试）。 */
+    var cardJumpPackages: String
+    /** 防撤回（在 ModernQQ 内保留被撤回的原消息）开关（默认关）。 */
+    var enableAntiRecall: Boolean
+    /** 闪照以普通图片方式查看/保存开关（默认关）。 */
+    var enableFlashPic: Boolean
 }

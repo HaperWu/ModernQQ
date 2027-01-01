@@ -135,16 +135,13 @@ internal fun chatBubbleShape(position: ChatBubblePosition, isMe: Boolean): Round
 
 internal val ChatBubbleCornerLarge = 24.dp
 
-/**
- * Miuix 风格：气泡始终是胶囊形（四角 24dp），不做 M3 Expressive 的分段小圆角；
- * 消息分组仍然影响组内间距、头像/昵称/时间的显示位置。
- */
-internal val ChatMiuixBubbleShape: RoundedCornerShape = RoundedCornerShape(ChatBubbleCornerLarge)
 internal val ChatBubbleCornerSmall = 6.dp
 
 /** 解析 "HH:mm" 为当天的分钟数；解析失败返回 null（此时不在时间维度上拆组）。 */
 internal fun parseChatTimeMinutes(timeLabel: String): Int? {
-    val match = ChatTimeRegex.matchEntire(timeLabel.trim()) ?: return null
+    // 防撤回开启时时间标签会带「 · 已撤回」后缀；解析时分前先剥掉，避免 5 分钟分组规则失效。
+    val timePart = timeLabel.substringBefore(" · ").trim()
+    val match = ChatTimeRegex.matchEntire(timePart) ?: return null
     val hour = match.groupValues[1].toIntOrNull() ?: return null
     val minute = match.groupValues[2].toIntOrNull() ?: return null
     if (hour !in 0..23 || minute !in 0..59) return null

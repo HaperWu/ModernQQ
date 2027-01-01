@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.scaleIn
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.onSizeChanged
@@ -41,6 +42,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -51,6 +54,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.asPaddingValues
@@ -93,6 +98,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -186,6 +192,7 @@ import io.github.haperwu.modernqq.ui.navigation3.Route
 import io.github.haperwu.modernqq.data.repository.ContactAvatar
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMessage
+import io.github.haperwu.modernqq.data.linkcard.LinkCardCandidate
 import io.github.haperwu.modernqq.data.model.GroupMemberRole
 import io.github.haperwu.modernqq.data.model.groupRoleOf
 import io.github.haperwu.modernqq.data.model.RobotButtonItem
@@ -208,6 +215,7 @@ import io.github.haperwu.modernqq.ui.component.ime.ChatImeController
 import io.github.haperwu.modernqq.ui.component.ime.rememberKeyboardHeightDp
 import io.github.haperwu.modernqq.ui.component.DraggableWavyProgressBar
 import io.github.haperwu.modernqq.ui.component.VoicePlaybackController
+import io.github.haperwu.modernqq.ui.component.FileDownloadProgressBar
 import io.github.haperwu.modernqq.ui.component.WavyProgressBar
 import io.github.haperwu.modernqq.ui.component.material.ExpressiveScaffold
 import io.github.haperwu.modernqq.ui.component.material.TopBarBackButton
@@ -242,6 +250,10 @@ internal fun ChatDetailMaterial(
     replyTarget: ChatMessage? = null,
     onReplyRequest: (ChatMessage) -> Unit = {},
     onClearReply: () -> Unit = {},
+    linkCardCandidate: LinkCardCandidate? = null,
+    linkCardSending: Boolean = false,
+    onSendLinkCard: () -> Unit = {},
+    onDismissLinkCard: () -> Unit = {},
     onDeleteMessage: (ChatMessage) -> Unit = {},
     onRecallMessage: (ChatMessage) -> Unit = {},
     recallReedits: Map<String, String> = emptyMap(),
@@ -437,6 +449,26 @@ internal fun ChatDetailMaterial(
     // 键盘高度：宿主窗口 Compose ime insets 可能为 0，由 View 层检测兜底；仅用于布局平移，不影响 IME show/hide。
     val keyboardHeightState = rememberKeyboardHeightDp()
     val navigationBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 附件面板高度首次展开时测量（附件面板与表情面板高度不同）。
+    var attachPanelHeightPx by remember { mutableIntStateOf(0) }
+    val attachPanelHeight = with(LocalDensity.current) { attachPanelHeightPx.toDp() }
+    // 键盘 / 表情面板 / 附件面板共用同一套「底部占位高度」：
+    // 只平移整页内容、不压缩消息列表高度——否则列表会重新布局，当前阅读位置（尤其底部最新消息）会丢失。
+    val panelOpen = composer.panel != ChatPanel.None
+    val panelHeight = when (composer.panel) {
+        ChatPanel.Emoji -> ChatEmojiPanelHeight + 8.dp
+        ChatPanel.Attach -> attachPanelHeight
+        ChatPanel.None -> 0.dp
+    }
+    val dockShift by animateDpAsState(
+        targetValue = if (panelOpen) {
+            panelHeight
+        } else {
+            (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)
+        },
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "dockShiftMaterial",
+    )
     // 结构性优化：内容保持完整高度测量，键盘弹出时不再逐帧缩减测量高度，也不再逐帧 scrollBy/scrollToItem。
     // 键盘高度只在下方 Modifier.offset{}（placement 阶段）读取，整块内容（消息列表/输入栏/面板）随之上移，
     // 底部由平移跟随键盘；低端机键盘动画不再触发 LazyColumn 每帧重排。
@@ -685,7 +717,9 @@ internal fun ChatDetailMaterial(
                 .padding(innerPadding)
                 // 键盘收起时保留导航栏 padding；键盘弹出由 offset 整体上移（placement 阶段读取，不重组/不重测）。
                 .padding(bottom = navigationBarBottom)
-                .padding(bottom = (keyboardHeightState.value - navigationBarBottom).coerceAtLeast(0.dp)),
+                .offset {
+                    if (dockShift > 0.dp) IntOffset(0, -dockShift.roundToPx()) else IntOffset.Zero
+                },
         ) {
             // 下拉加载更早消息：M3E 的 PullToRefreshBox（与消息列表页同一套加载动画）。
                         var lastAutoOlderAt by remember(chat.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -772,6 +806,12 @@ internal fun ChatDetailMaterial(
             AnimatedReplyBar(target = replyTarget) { target ->
                 ReplyComposerBarMaterial(target = target, onClear = onClearReply)
             }
+            AnimatedLinkCardBar(
+                candidate = linkCardCandidate,
+                sending = linkCardSending,
+                onSend = onSendLinkCard,
+                onDismiss = onDismissLinkCard,
+            )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -795,28 +835,45 @@ internal fun ChatDetailMaterial(
                 images = composer.pendingImages,
                 onRemove = { composer.removePendingImage(it) },
             )
-            // 表情面板：与参考图一致，位于输入栏下方（占据键盘位）。
-            AnimatedVisibility(
-                visible = composer.panel == ChatPanel.Emoji,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-            ) {
-                ChatEmojiPanelMaterial(
-                    composer = composer,
-                    onSendCustomEmoji = onSendCustomEmoji,
-                    onSendStickerPackEmoji = onSendStickerPackEmoji,
-                    // 与点击 Unicode emoji 一致：把表情作为 `[描述]` 文本插入输入框，
-                    // 发送时由 bridge 解析成 FaceElement（不直接发出）。
-                    onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
-                    onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
-                )
             }
-            // 附件面板：输入栏下方的就地展开面板，把消息列表向上顶。
-            AnimatedVisibility(
-                visible = composer.panel == ChatPanel.Attach,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
-            ) {
+        }
+        // 面板改为外层底部弹层：不参与列布局，消息列表高度不变、整页随 dockShift 上移，
+        // 与键盘抬起完全一致，当前消息位置不会丢失。
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Emoji,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            ChatEmojiPanelMaterial(
+                composer = composer,
+                onSendCustomEmoji = onSendCustomEmoji,
+                onSendStickerPackEmoji = onSendStickerPackEmoji,
+                // 与点击 Unicode emoji 一致：把表情作为 `[描述]` 文本插入输入框，
+                // 发送时由 bridge 解析成 FaceElement（不直接发出）。
+                onSendSuperEmoji = { item -> composer.appendEmoji("[超级:${item.desc}]") },
+                onSendSystemFace = { item -> composer.appendEmoji("[${item.desc}]") },
+            )
+        }
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.Attach,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            Box(modifier = Modifier.onSizeChanged { attachPanelHeightPx = it.height }) {
                 ChatAttachPanelMaterial(
                     hintVisible = composer.attachHintVisible,
                     onDismissHint = composer::dismissAttachHint,
@@ -829,7 +886,6 @@ internal fun ChatDetailMaterial(
                         onCameraAction(isVideo)
                     },
                 )
-            }
             }
         }
         // 右下角浮动按钮层：底部距离 = 输入栏高度 + margin（与右侧 margin 相同）。
@@ -1280,6 +1336,7 @@ private fun MaterialSelectionCheckbox(
 }
 
 /** 头像只出现在分组最后一条；其余消息保留同宽占位，保证同组气泡左/右对齐。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatAvatarSlotMaterial(
     message: ChatMessage,
@@ -1292,13 +1349,21 @@ private fun ChatAvatarSlotMaterial(
         // 分组末尾的气泡下方还有时间 / 已读行，头像下移让底边对齐气泡底边。
         val hasMeta = message.isMe || message.timeLabel.isNotEmpty()
         // 系统消息/无发送者 uid 的消息不响应点击。
-        val avatarClickable = message.type != ChatMessageType.SYSTEM && message.senderUid.isNotBlank()
+        val avatarClickable = message.type != ChatMessageType.SYSTEM && (message.senderUid.isNotBlank() || message.senderUin.isNotBlank())
         val dataLineKind = LocalChatDataLineKind.current
+        val onAvatarDoubleClick = LocalChatAvatarDoubleClick.current
         val avatarModifier = sidePadding
             .padding(bottom = if (hasMeta) ChatAvatarMetaLift else 0.dp)
             .then(
                 if (avatarClickable) {
-                    Modifier.clickable { onAvatarClick(message) }
+                    Modifier.combinedClickable(
+                        onClick = { onAvatarClick(message) },
+                        onDoubleClick = if (onAvatarDoubleClick != null) {
+                            { onAvatarDoubleClick(message) }
+                        } else {
+                            null
+                        },
+                    )
                 } else {
                     Modifier
                 },
@@ -1717,8 +1782,7 @@ private fun InlinePartsBubbleMaterial(
                             contentDescription = part.faceDescription,
                             fallbackText = io.github.haperwu.modernqq.data.model.QqFaceEmoji.display(part.faceDescription).ifBlank { part.faceDescription.ifBlank { "🙂" } },
                             modifier = Modifier.fillMaxSize(),
-                            clickToPlay = true,
-                            playToken = facePlayToken,
+                            animate = true,
                         )
                     }
                 }
@@ -1727,10 +1791,11 @@ private fun InlinePartsBubbleMaterial(
             if (content == null) {
                 null
             } else {
+                val faceSize = if (part.isSuperEmoji) 26.sp else 20.sp
                 "face_$index" to InlineTextContent(
                     Placeholder(
-                        width = 20.sp,
-                        height = 20.sp,
+                        width = faceSize,
+                        height = faceSize,
                         placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                     ),
                 ) { content() }
@@ -2032,6 +2097,8 @@ private fun FileBubbleMaterial(
     val iconTint = if (message.isMe) colorScheme.onPrimary else colorScheme.onSecondaryContainer
     // 已下载（本地文件存在）→ 打开图标；未下载/文件缺失 → 下载图标。
     val downloaded = !message.mediaPath.isNullOrBlank() && File(message.mediaPath).isFile
+    // 下载完成动画阶段：0 常态 / 1 进度条补满（隐藏图标） / 2 显示对勾。
+    var downloadPhase by remember(message.id) { mutableIntStateOf(0) }
     Surface(
         onClick = onClick,
         shape = chatBubbleShape(position, message.isMe),
@@ -2071,37 +2138,50 @@ private fun FileBubbleMaterial(
                         color = content.copy(alpha = 0.72f),
                     )
                 }
-                if (downloading) {
-                    Spacer(Modifier.height(6.dp))
-                    // M3E 大波浪：文件下载进度条高度 8dp、幅度 4dp。
-                    WavyProgressBar(
-                        progress = if (downloadProgress >= 0) {
-                            downloadProgress / 100f
-                        } else {
-                            null
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp),
-                        color = content,
-                        trackColor = content.copy(alpha = 0.24f),
-                        amplitude = 4.dp,
-                    )
-                }
-            }
-            // 下载中隐藏右侧状态图标（进度条已表达状态）。
-            if (!downloading) {
-                Spacer(Modifier.width(10.dp))
-                Icon(
-                    imageVector = if (downloaded) {
-                        Icons.AutoMirrored.Filled.OpenInNew
-                    } else {
-                        Icons.Filled.Download
-                    },
-                    contentDescription = null,
-                    tint = content.copy(alpha = 0.85f),
-                    modifier = Modifier.size(18.dp),
+                // 下载中显示进度条；下载结束后由组件内部补满到 100% 再淡出收起。
+                FileDownloadProgressBar(
+                    downloading = downloading,
+                    progress = downloadProgress,
+                    color = content,
+                    trackColor = content.copy(alpha = 0.24f),
+                    wavy = true,
+                    modifier = Modifier.padding(top = 6.dp),
+                    onPhaseChange = { downloadPhase = it },
                 )
+            }
+            // 下载中隐藏右侧状态图标；结束动画时弹出对勾（阶段 2），结束后恢复为打开/下载图标。
+            if (!downloading && downloadPhase != 1) {
+                Spacer(Modifier.width(10.dp))
+                Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = downloadPhase == 2 && downloaded,
+                        enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.4f),
+                        exit = fadeOut(tween(120)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = content.copy(alpha = 0.95f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = downloadPhase == 0,
+                        enter = fadeIn(tween(140)),
+                        exit = fadeOut(tween(100)),
+                    ) {
+                        Icon(
+                            imageVector = if (downloaded) {
+                                Icons.AutoMirrored.Filled.OpenInNew
+                            } else {
+                                Icons.Filled.Download
+                            },
+                            contentDescription = null,
+                            tint = content.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -2145,7 +2225,7 @@ private fun SystemFaceBubbleMaterial(
     }
 }
 
-/** 超级表情：与混排完全一致的行内渲染（单独一个表情也同高）。 */
+/** 超级表情：独立大表情，无气泡背景，有 Lottie 时自动循环播放（同原生 QQ）。 */
 @Composable
 private fun SuperEmojiBubbleMaterial(
     message: ChatMessage,
@@ -2153,33 +2233,23 @@ private fun SuperEmojiBubbleMaterial(
     content: Color,
     position: ChatBubblePosition,
 ) {
-    var facePlayToken by remember(message.id) { mutableIntStateOf(0) }
+    val widthDp = 150.dp
+    val heightDp = if (message.superEmojiWidth > 0 && message.superEmojiHeight > 0) {
+        (150f * message.superEmojiHeight / message.superEmojiWidth).dp.coerceIn(100.dp, 200.dp)
+    } else {
+        150.dp
+    }
     Box(
-        modifier = Modifier.clickable(
-            indication = null,
-            interactionSource = remember { MutableInteractionSource() },
-        ) { facePlayToken += 1 },
+        modifier = Modifier.size(width = widthDp, height = heightDp),
+        contentAlignment = Alignment.Center,
     ) {
-        val context = androidx.compose.ui.platform.LocalContext.current
-        InlinePartsBubbleMaterial(
-            message = message,
-            container = container,
-            content = content,
-            position = position,
-            uriHandler = remember(context) { openLinkHandler(context) },
-            facePlayToken = facePlayToken,
-            parts = listOf(
-                ChatPart(
-                    kind = ChatPartKind.IMAGE,
-                    imageWidth = 1,
-                    imageHeight = 1,
-                    emojiImage = true,
-                    isSuperEmoji = true,
-                    superEmojiLottiePath = message.superEmojiLottiePath,
-                    superEmojiImagePath = message.superEmojiImagePath,
-                    faceDescription = message.content,
-                ),
-            ),
+        SuperEmojiAnimation(
+            lottiePath = message.superEmojiLottiePath,
+            imagePath = message.superEmojiImagePath,
+            contentDescription = message.content,
+            fallbackText = message.content.ifBlank { "超级表情" },
+            modifier = Modifier.fillMaxSize(),
+            animate = true,
         )
     }
 }
@@ -2243,6 +2313,7 @@ private fun VoiceBubbleMaterial(
     var speakerEnabled by remember { mutableStateOf(voiceSource?.isSpeakerEnabled() == true) }
     // 常驻进度条：未播放 0%，播放中实时进度，暂停后停在暂停位置。
     val progress = VoicePlaybackController.progressFor(message.id)
+    val transcribe = rememberVoiceTranscriptState(message)
     Surface(
         onClick = {
             // 宿主播放是异步的：参数/文件问题同步返回 false；播放失败走回调 Toast。
@@ -2258,54 +2329,90 @@ private fun VoiceBubbleMaterial(
         color = container,
         contentColor = content,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (voiceSource != null) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (voiceSource != null) {
+                    Icon(
+                        imageVector = if (speakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Call,
+                        contentDescription = stringResource(
+                            if (speakerEnabled) R.string.chat_voice_speaker else R.string.chat_voice_earpiece,
+                        ),
+                        tint = content,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                val next = !speakerEnabled
+                                val ok = runCatching { voiceSource.setSpeakerEnabled(next) }
+                                    .getOrDefault(false)
+                                if (ok) speakerEnabled = next
+                            },
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 Icon(
-                    imageVector = if (speakerEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.Filled.Call,
-                    contentDescription = stringResource(
-                        if (speakerEnabled) R.string.chat_voice_speaker else R.string.chat_voice_earpiece,
-                    ),
+                    imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(R.string.chat_voice),
                     tint = content,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                // 中间常驻进度条：可拖动 seek（命中高度 24dp，视觉 10dp 大波浪）。
+                DraggableWavyProgressBar(
+                    progress = progress,
+                    onSeekFinished = { fraction -> VoicePlaybackController.seekTo(message, fraction) },
                     modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            val next = !speakerEnabled
-                            val ok = runCatching { voiceSource.setSpeakerEnabled(next) }
-                                .getOrDefault(false)
-                            if (ok) speakerEnabled = next
-                        },
+                        .weight(1f)
+                        .height(24.dp),
+                    color = content,
+                    trackColor = content.copy(alpha = 0.24f),
+                    amplitude = 4.dp,
+                    barHeight = 10.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.chat_voice_message, message.voiceSeconds),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
                 )
                 Spacer(Modifier.width(6.dp))
+                // 「文」：语音转文字（宿主内调内核 translatePtt2Text）。
+                Text(
+                    text = stringResource(R.string.chat_voice_to_text),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = content.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { transcribe.start() }
+                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                )
             }
-            Icon(
-                imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = stringResource(R.string.chat_voice),
-                tint = content,
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            // 中间常驻进度条：可拖动 seek（命中高度 24dp，视觉 10dp 大波浪）。
-            DraggableWavyProgressBar(
-                progress = progress,
-                onSeekFinished = { fraction -> VoicePlaybackController.seekTo(message, fraction) },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(24.dp),
-                color = content,
-                trackColor = content.copy(alpha = 0.24f),
-                amplitude = 4.dp,
-                barHeight = 10.dp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.chat_voice_message, message.voiceSeconds),
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-            )
+            when {
+                transcribe.loading -> Text(
+                    text = stringResource(R.string.chat_voice_transcribing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                transcribe.error -> Text(
+                    text = stringResource(R.string.chat_voice_transcribe_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { transcribe.start() },
+                )
+                transcribe.text.isNotBlank() -> Text(
+                    text = transcribe.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content,
+                    modifier = Modifier
+                        .widthIn(max = 240.dp)
+                        .padding(top = 4.dp),
+                )
+            }
         }
     }
 }
@@ -2492,7 +2599,9 @@ private fun SystemMessageMaterial(
     plain: Boolean = false,
 ) {
     var showRaw by remember { mutableStateOf(false) }
-    val hasRaw = raw.isNotBlank()
+    // 只有解析失败（unknown，正文落到兜底文案）的灰条才提供「查看原文」诊断入口；
+    // 正常解析出的提示（撤回/入群等）点击不应弹出内部 GrayTipElement 原文。
+    val hasRaw = unknown && raw.isNotBlank()
     val hint = stringResource(R.string.chat_system_raw_hint)
     Box(
         modifier = Modifier
@@ -3054,7 +3163,7 @@ private fun ContactCardBubbleMaterial(
                         ),
                     )
                     message.arkJumpUrl.isNotBlank() ->
-                        openArkCard(context, message.arkJumpUrl)
+                        openArkCard(context, message.arkJumpUrl, candidateUrls = message.arkCandidateUrls)
                     else -> android.widget.Toast
                         .makeText(context, failedText, android.widget.Toast.LENGTH_SHORT)
                         .show()
@@ -3144,9 +3253,10 @@ private fun ArkCardBubbleMaterial(
         TextBubbleMaterial(message, container, content, position)
         return
     }
+    val isFeedTofu = message.arkApp == "com.tencent.qzone.tofu"
     val previewBitmap = rememberLocalImage(message.arkPreviewPath, maxDimension = 720)
     val jumpUrl = message.arkJumpUrl
-    val clickable = message.arkGroupNotice || jumpUrl.isNotBlank()
+    val clickable = message.arkGroupNotice || jumpUrl.isNotBlank() || message.arkCandidateUrls.isNotEmpty()
     Surface(
         modifier = Modifier
             .widthIn(max = 280.dp)
@@ -3161,7 +3271,7 @@ private fun ArkCardBubbleMaterial(
                         ) {
                             // 微信互通小程序（lua）：交给完整版 QQ 打开（本机装了 QQ 时用它的 runtime 拉起）。
                         } else {
-                            openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua")
+                            openArkCard(context, jumpUrl, forceExternal = message.arkApp == "com.tencent.miniapp.lua", candidateUrls = message.arkCandidateUrls)
                         }
                     }
                 } else {
@@ -3175,7 +3285,7 @@ private fun ArkCardBubbleMaterial(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 预览图（有本地缓存才显示，不占位空白）
-            if (previewBitmap != null) {
+            if (!isFeedTofu && previewBitmap != null) {
                 Image(
                     bitmap = previewBitmap,
                     contentDescription = message.arkTitle.ifBlank { null },
@@ -3189,8 +3299,8 @@ private fun ArkCardBubbleMaterial(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // 来源 + 右上角标签
-                if (message.arkSource.isNotBlank() || message.arkTag.isNotBlank()) {
+                // 来源 + 右上角标签（QQ空间动态卡片按原生样式不显示来源行）
+                if (!isFeedTofu && (message.arkSource.isNotBlank() || message.arkTag.isNotBlank())) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = message.arkSource,
@@ -3233,8 +3343,20 @@ private fun ArkCardBubbleMaterial(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                // QQ空间动态卡片：正文下方展示封面大图（与原生卡片一致），不显示页脚
+                if (isFeedTofu && previewBitmap != null) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = message.arkTitle.ifBlank { null },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
                 // 页脚：prompt（与 source 重复时用 source/app 短名）+ 箭头
-                val footer = when {
+                val footer = if (isFeedTofu) "" else when {
                     message.arkPrompt.isNotBlank() &&
                         message.arkPrompt != message.arkSource -> message.arkPrompt
                     message.arkSource.isNotBlank() -> message.arkSource

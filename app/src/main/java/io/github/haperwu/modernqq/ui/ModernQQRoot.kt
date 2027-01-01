@@ -71,6 +71,10 @@ import io.github.haperwu.modernqq.ui.navigation3.rememberNavigator
 import io.github.haperwu.modernqq.ui.screen.about.AboutScreen
 import io.github.haperwu.modernqq.ui.screen.settings.NotificationAtAllExceptionsScreen
 import io.github.haperwu.modernqq.ui.screen.settings.NotificationOptionsScreen
+import io.github.haperwu.modernqq.ui.screen.settings.CardJumpOptionsScreen
+import io.github.haperwu.modernqq.ui.screen.settings.LinkCardOptionsScreen
+import io.github.haperwu.modernqq.ui.screen.settings.CustomStickerDisplayScreen
+import io.github.haperwu.modernqq.ui.screen.settings.ExternalStickerOptionsScreen
 import io.github.haperwu.modernqq.ui.screen.samples.SamplesScreen
 import io.github.haperwu.modernqq.ui.screen.chat.ChatDetailScreen
 import io.github.haperwu.modernqq.ui.screen.forward.ForwardScreen
@@ -94,6 +98,9 @@ import io.github.haperwu.modernqq.ui.screen.colorpalette.ColorPaletteScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.ContactDetailScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.ContactsPager
 import io.github.haperwu.modernqq.ui.screen.contacts.GroupChatsScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.OthersChatsScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.ReminderListScreen
+import io.github.haperwu.modernqq.ui.screen.contacts.ServiceFolderScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.NewFriendsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.OfficialAccountsScreen
 import io.github.haperwu.modernqq.ui.screen.contacts.MyGuildsScreen
@@ -274,6 +281,10 @@ fun ModernQQRoot(
                         entry<Route.Main>(swipeDismiss = swipeDismiss) { mainScreenEntry() }
                         entry<Route.Settings>(swipeDismiss = swipeDismiss) { SettingPager(navigator) }
                         entry<Route.NotificationOptions>(swipeDismiss = swipeDismiss) { NotificationOptionsScreen() }
+                        entry<Route.CardJumpOptions>(swipeDismiss = swipeDismiss) { CardJumpOptionsScreen() }
+                        entry<Route.LinkCardOptions>(swipeDismiss = swipeDismiss) { LinkCardOptionsScreen() }
+                        entry<Route.ExternalStickerOptions>(swipeDismiss = swipeDismiss) { ExternalStickerOptionsScreen() }
+                        entry<Route.CustomStickerDisplay>(swipeDismiss = swipeDismiss) { CustomStickerDisplayScreen() }
                         entry<Route.NotificationAtAllExceptions>(swipeDismiss = swipeDismiss) { NotificationAtAllExceptionsScreen() }
                         entry<Route.ColorPalette>(swipeDismiss = swipeDismiss) { ColorPaletteScreen() }
                         entry<Route.About>(swipeDismiss = swipeDismiss) { AboutScreen() }
@@ -376,6 +387,9 @@ fun ModernQQRoot(
                         }
                         entry<Route.NewFriends>(swipeDismiss = swipeDismiss) { NewFriendsScreen() }
                         entry<Route.GroupChats>(swipeDismiss = swipeDismiss) { GroupChatsScreen() }
+                        entry<Route.Others>(swipeDismiss = swipeDismiss) { OthersChatsScreen() }
+                        entry<Route.ServiceFolder>(swipeDismiss = swipeDismiss) { ServiceFolderScreen() }
+                        entry<Route.ReminderList>(swipeDismiss = swipeDismiss) { ReminderListScreen() }
                         entry<Route.Tags>(swipeDismiss = swipeDismiss) { TagsScreen() }
                         entry<Route.MyGuilds>(swipeDismiss = swipeDismiss) { MyGuildsScreen() }
                         entry<Route.Channels>(swipeDismiss = swipeDismiss) { ChannelsScreen() }
@@ -397,6 +411,7 @@ fun ModernQQRoot(
                             "contact" -> navigator.push(Route.ContactDetail("c_baba"))
                             "newfriends" -> navigator.push(Route.NewFriends)
                             "groupchats" -> navigator.push(Route.GroupChats)
+                            "others" -> navigator.push(Route.Others)
                             "tags" -> navigator.push(Route.Tags)
                             "official" -> navigator.push(Route.OfficialAccounts)
                             "channels" -> navigator.push(Route.Channels)
@@ -405,6 +420,7 @@ fun ModernQQRoot(
                             "wallet" -> navigator.push(Route.Wallet)
                             "services" -> navigator.push(Route.Services)
                             "settings" -> navigator.push(Route.Settings)
+                            "stickers" -> navigator.push(Route.ExternalStickerOptions)
                             "theme" -> navigator.push(Route.ColorPalette)
                             "about" -> navigator.push(Route.About)
                         }

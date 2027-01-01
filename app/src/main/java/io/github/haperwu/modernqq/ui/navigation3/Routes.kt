@@ -170,6 +170,21 @@ sealed interface Route : NavKey, Parcelable {
     @Serializable
     data object GroupChats : Route
 
+    /** 「其他」：服务号 + 机器人会话，对应原生联系人里的「其他」分类。 */
+    @Parcelize
+    @Serializable
+    data object Others : Route
+
+    /** 「服务号」聚合页：服务号目录（tim_60_0）进入，展示 QQ提醒等通知入口 + 服务号会话。 */
+    @Parcelize
+    @Serializable
+    data object ServiceFolder : Route
+
+    /** QQ提醒列表页：展示宿主提醒记录（好友生日等），替换原来点进去空白的会话页。 */
+    @Parcelize
+    @Serializable
+    data object ReminderList : Route
+
     @Parcelize
     @Serializable
     data object Tags : Route
@@ -219,6 +234,26 @@ sealed interface Route : NavKey, Parcelable {
     @Parcelize
     @Serializable
     data object NotificationAtAllExceptions : Route
+
+    /** 卡片消息跳转外部应用设置页（开关 + 目标包名）。 */
+    @Parcelize
+    @Serializable
+    data object CardJumpOptions : Route
+
+    /** 链接转小程序卡片：模板管理（内置哔哩哔哩模板 + 自定义模板）。 */
+    @Parcelize
+    @Serializable
+    data object LinkCardOptions : Route
+
+    /** 自定义表情包设置页（开关、目录预建、显示与排序入口）。 */
+    @Parcelize
+    @Serializable
+    data object ExternalStickerOptions : Route
+
+    /** 自定义表情包「显示与排序」二级设置页（列数、使用次数排序、置顶表情）。 */
+    @Parcelize
+    @Serializable
+    data object CustomStickerDisplay : Route
 
     @Parcelize
     @Serializable

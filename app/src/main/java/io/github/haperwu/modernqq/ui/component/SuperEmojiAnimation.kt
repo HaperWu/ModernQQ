@@ -27,10 +27,9 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 
 /**
  * 超级表情渲染：
- * - 默认只画静态 PNG 首帧（聊天里每个表情一个 Lottie、每帧独立动画会非常卡）；
- * - [clickToPlay] = true 时，用户点一下表情，播放一次 Lottie 动画，播完回到静态图。
- *
- * 没有 Lottie（只有静态图）时点击无动画，保持静态。
+ * - [animate] = true：有 Lottie 资源时自动循环播放（与原生 QQ 一致）；Lottie 加载中或缺失时退回静态图/文字。
+ * - [animate] = false（默认）：只画静态 PNG 首帧（表情面板网格里同时几十个 Lottie 会卡）。
+ * - [clickToPlay] = true（兼容旧调用）：点一下播放一次 Lottie 动画，播完回到静态图。
  */
 @Composable
 fun SuperEmojiAnimation(
@@ -55,7 +54,21 @@ fun SuperEmojiAnimation(
         )
         return
     }
-    // 优先用 TIM 的静态 PNG：解码一次、绘制成本极低；Lottie 仅作兜底。
+    // 自动循环播放模式（聊天里的超级表情）：优先 Lottie 循环播放，加载中/失败时退回静态图。
+    if (animate && !lottiePath.isNullOrBlank()) {
+        val composition by rememberLottieComposition(LottieCompositionSpec.File(lottiePath))
+        if (composition != null) {
+            LottieAnimation(
+                composition = composition,
+                iterations = LottieConstants.IterateForever,
+                modifier = modifier,
+                contentScale = ContentScale.Fit,
+            )
+            return
+        }
+        // Lottie 还没解析好 / 解析失败：继续走静态图和文案兜底，避免整格空白。
+    }
+    // 静态 PNG：解码一次、绘制成本极低；解码失败时不能直接 return 空白，要继续走 Lottie/文字兜底。
     if (!imagePath.isNullOrBlank()) {
         val bitmap = rememberLocalImage(imagePath, maxDimension = 256)
         if (bitmap != null) {
@@ -65,8 +78,8 @@ fun SuperEmojiAnimation(
                 contentScale = ContentScale.Fit,
                 modifier = modifier,
             )
+            return
         }
-        return
     }
     if (!lottiePath.isNullOrBlank()) {
         val composition by rememberLottieComposition(LottieCompositionSpec.File(lottiePath))

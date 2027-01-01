@@ -91,7 +91,7 @@ internal object UiHost {
         }
         hosted[activity]?.visibility = View.GONE
         showNativeReturnButton(activity)
-        Log.i(TAG, "switched to native QQ ui on ${activity.javaClass.simpleName}")
+        DiagLog.record(activity, "switched to native QQ ui on ${activity.javaClass.simpleName}")
         return true
     }
 
@@ -169,6 +169,14 @@ internal object UiHost {
             install(module, activity)
         } catch (t: Throwable) {
             Log.e(TAG, "host compose ui failed on ${activity.javaClass.name}", t)
+            DiagLog.recordError(activity, "ensureHosted failed on ${activity.javaClass.name}", t)
+            runCatching {
+                android.widget.Toast.makeText(
+                    activity,
+                    "ModernQQ 挂载失败：${t.javaClass.simpleName}: ${t.message ?: ""}".take(80),
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
         }
     }
 
@@ -184,6 +192,10 @@ internal object UiHost {
                 // 覆盖安装后当前进程注入的是已删除的旧 APK：自动重启 QQ 一次；
                 // 若短时间内已重启过（避免循环），就不要用宿主资源表挂载 UI（否则文案全变 false），
                 // 保留 QQ 原生界面，等用户下次冷启动即可恢复。
+                DiagLog.record(
+                    activity,
+                    "module resources unavailable, res=${moduleResources != null}, injected=$injected",
+                )
                 if (ModuleResources.tryRecoverByRestart(activity)) return
                 Log.e(TAG, "module resources unavailable, skip hosting ui to avoid wrong strings")
                 return
@@ -226,7 +238,9 @@ internal object UiHost {
         io.github.haperwu.modernqq.data.source.AppDataSources.friendManageSource = QqFriendManageSource()
         // 登出后重新登录 / Activity 重建时，重新挂载 UI 需要刷新会话与聊天数据。
         QqBridge.onHostUiAttached()
-        io.github.haperwu.modernqq.data.repository.LiveChats.update(null)
+        // 注意：这里不能 LiveChats.update(null)。Activity 重建 / 覆盖层补挂时如果清空，
+        // 一旦紧接着的首次刷新失败或还没回来，首页就会停在空列表（切换到其他页面再回来也不恢复）。
+        // 旧列表在同一账号下仍然有效，刷新成功后 LiveChats 会自然替换；真正换号由账号切换流程负责清空。
         java.util.concurrent.Executors.newSingleThreadExecutor().execute {
             runCatching {
                 QqBridge.loadSelfProfile()?.let { profile ->
@@ -248,9 +262,56 @@ internal object UiHost {
                 HostRoot(activity)
             }
         }
+        watchOverlayDetach(activity, composeView)
         attachToDecor(activity, composeView)
         hosted[activity] = composeView
-        Log.i(TAG, "hosted compose ui on ${activity.javaClass.name}, moduleRes=${moduleResources != null}")
+        DiagLog.record(
+            activity,
+            "hosted compose ui on ${activity.javaClass.name}, moduleRes=${moduleResources != null}, " +
+                "v=${io.github.haperwu.modernqq.BuildConfig.VERSION_NAME}(${io.github.haperwu.modernqq.BuildConfig.VERSION_CODE})",
+        )
+    }
+
+    /**
+     * 覆盖层被宿主移除/重建时的自愈：QQ 有时会重排 decorView（主题切换、界面重建、
+     * 窗口重构等），把我们的 ComposeView 摘掉；以前只能等下一次 onResume/焦点事件补挂，
+     * 中间可能一直停在原生界面（表现为「界面闪一下然后模块没了」）。
+     * 这里监听 detach 并延迟一小段时间确认仍未挂上就自动补挂，同时写诊断日志。
+     */
+    private fun watchOverlayDetach(activity: Activity, view: ComposeView) {
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                DiagLog.record(activity, "overlay attached to window on ${activity.javaClass.name}")
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                if (activity.isFinishing) return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed) return
+                DiagLog.record(
+                    activity,
+                    "overlay detached from window on ${activity.javaClass.name}, nativeUi=$nativeUiMode",
+                )
+                if (nativeUiMode) return
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (nativeUiMode || activity.isFinishing) return@postDelayed
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && activity.isDestroyed) {
+                        return@postDelayed
+                    }
+                    if (v.parent != null) return@postDelayed
+                    val overlay = (v as? ComposeView) ?: return@postDelayed
+                    runCatching {
+                        val owners = HostOwners.get(activity)
+                        if (owners != null) ensureViewTreeOwners(activity, owners)
+                        configureWindow(activity)
+                        attachToDecor(activity, overlay)
+                        HostOwners.get(activity)?.onResume()
+                        DiagLog.record(activity, "watchdog reattached overlay on ${activity.javaClass.name}")
+                    }.onFailure { error ->
+                        DiagLog.recordError(activity, "watchdog reattach failed", error)
+                    }
+                }, 300L)
+            }
+        })
     }
 
     @Composable
@@ -423,10 +484,7 @@ internal object UiHost {
         )
         // 把当前 Activity 交给桥接：起宿主裁剪/分享等界面时需要它当调用方。
         io.github.haperwu.modernqq.xposed.QqBridge.rememberHostActivity(activity)
-        Log.i(
-            TAG,
-            "compose overlay attached to decorView (${activity.javaClass.simpleName})",
-        )
+        DiagLog.record(activity, "compose overlay attached to decorView (${activity.javaClass.simpleName})")
     }
 
     /**
@@ -450,6 +508,17 @@ internal object UiHost {
             }
             decor.setOnApplyWindowInsetsListener { view, insets ->
                 reapplyImmersiveWindowFlags(activity)
+                // 宿主窗口是 ADJUST_NOTHING，getWindowVisibleDisplayFrame / Compose ime 在某些
+                // 系统版本上拿不到键盘高度。decor 的 insets 分发是最终事实源：这里直接记录
+                // ime 底部高度，供聊天页结构（KeyboardInsets）做整体上移。
+                runCatching {
+                    val imePx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+                    } else {
+                        0
+                    }
+                    io.github.haperwu.modernqq.ui.component.ime.HostImeInsets.update(imePx)
+                }
                 view.onApplyWindowInsets(insets)
             }
         } catch (t: Throwable) {

@@ -81,6 +81,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.AddCircle
 import top.yukonga.miuix.kmp.icon.extended.Community
 import top.yukonga.miuix.kmp.icon.extended.Contacts
+import top.yukonga.miuix.kmp.icon.extended.Messages
 import top.yukonga.miuix.kmp.icon.extended.Pin
 import top.yukonga.miuix.kmp.icon.extended.Promotions
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -100,6 +101,7 @@ private fun rememberMiuixQuickEntries(): List<ContactQuickEntryMiuix> = listOf(
     ContactQuickEntryMiuix(R.string.contacts_new_friends, MiuixIcons.Contacts, Route.NewFriends),
     ContactQuickEntryMiuix(R.string.contacts_group_chats, MiuixIcons.Community, Route.GroupChats),
     ContactQuickEntryMiuix(R.string.contacts_tags, MiuixIcons.Pin, Route.Tags),
+    ContactQuickEntryMiuix(R.string.contacts_robots, MiuixIcons.Messages, Route.Others),
     // 「频道」没有本地页面，点了直接进宿主原生频道主界面。
     ContactQuickEntryMiuix(R.string.contacts_guild, MiuixIcons.Promotions, Route.Main, hostPage = true),
 )

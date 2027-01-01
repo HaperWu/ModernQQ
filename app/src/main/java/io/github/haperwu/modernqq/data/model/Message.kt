@@ -128,6 +128,8 @@ data class ChatMessage(
     val sendState: ChatSendState = ChatSendState.SENT,
     /** 语音时长（秒） */
     val voiceSeconds: Int = 0,
+    /** 语音转文字结果（PttElement.text，空串表示尚未转写） */
+    val voiceText: String = "",
     /** 文件大小文本，如 "2.4 MB" */
     val fileSize: String = "",
     /** 群聊中是否显示发送者昵称（连续同人消息可省略） */
@@ -222,6 +224,8 @@ data class ChatMessage(
     val arkPreviewPath: String? = null,
     /** ARK 卡片：点击跳转 URL / schema（可能为空） */
     val arkJumpUrl: String = "",
+    /** ARK 卡片：卡片 JSON 中提取的候选 http(s) 链接（卡片跳转外部应用用） */
+    val arkCandidateUrls: List<String> = emptyList(),
     /** ARK 卡片：原始 prompt（如「[QQ小程序]哔哩哔哩」），可作页脚 */
     val arkPrompt: String = "",
     /** ARK 卡片：是否「群公告」卡片（UI 点击时应打开 Route.ChatNotice(chatId)，而不是外部链接） */
@@ -244,6 +248,10 @@ data class ChatMessage(
     val redPacketStateText: String = "",
     /** 内核 msgId（图片查看器取原图、按 msgId 回查等用；示例数据为 0）。 */
     val msgId: Long = 0L,
+    /** 防撤回：这条消息已被撤回但被保留显示（时间标签会附带「已撤回」）。 */
+    val recalled: Boolean = false,
+    /** 闪照消息（开启「闪照以普通图片查看」后按普通图片展示）。 */
+    val isFlashPic: Boolean = false,
 ) {
 
     /**
@@ -380,6 +388,8 @@ fun ChatMessage.groupRoleOf(roles: Map<String, GroupMemberRole>): GroupMemberRol
 @Immutable
 data class UserProfile(
     val name: String = "",
+    /** 好友备注（聊天头像入口的用户资料页也要展示，联系人入口原本走 ContactDetail.remark）。 */
+    val remark: String = "",
     val timId: String = "",
     val signature: String = "",
     val avatarSeed: Int = 0,
@@ -391,7 +401,6 @@ data class UserProfile(
     val groupCode: String = "",
     val myRole: GroupMemberRole? = null,
     val targetMember: ChatMember? = null,
-    val remark: String = "",
 )
 
 /** 全局搜索：一条跨会话命中的消息。 */

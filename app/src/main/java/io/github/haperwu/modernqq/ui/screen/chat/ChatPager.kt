@@ -59,6 +59,16 @@ fun ChatPager(
                 chatId.startsWith("tim_16_") -> host?.openNativeGuild(chatId.removePrefix("tim_16_")) == true
                 chatId == "tim_131_9992" -> host?.openNativeAssociatedAccounts() == true
                 chatId.startsWith("tim_30_") -> host?.openNativeService("qsubscribe") == true
+                chatId == "tim_60_0" -> {
+                    navigator.push(Route.ServiceFolder)
+                    true
+                }
+                chatId.startsWith("tim_132_") -> {
+                    if (!io.github.haperwu.modernqq.xposed.QqBridge.openNativeQQReminder()) {
+                        navigator.push(Route.ReminderList)
+                    }
+                    true
+                }
                 else -> false
             }
             if (!handled) navigator.push(Route.ChatDetail(chatId))
