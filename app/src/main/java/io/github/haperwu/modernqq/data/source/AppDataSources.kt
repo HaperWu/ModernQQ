@@ -341,6 +341,10 @@ interface MessageSource {
         replyToMsgId: Long = 0L,
         replySenderUid: String = "",
         replySourceText: String = "",
+        /** 是否按原图发送（透传 createPicElement 的原图参数，默认 false 保持原行为）。 */
+        original: Boolean = false,
+        /** 是否以闪照方式发送（设置 PicElement.isFlashPic=true，仅对图片生效）。 */
+        isFlashPic: Boolean = false,
     ): Boolean = false
 
     fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean

@@ -7727,6 +7727,7 @@ internal object QqBridge {
     }
 
     /** 地图选点页返回：把 lat/lng/address 组装成 ShareLocationElement 发出去。 */
+
     fun handleLocationPickerResult(requestCode: Int, resultCode: Int, data: Any?) {
         if (requestCode != REQ_LOCATION_PICKER) return
         val chatId = pendingLocationChatId
@@ -10242,6 +10243,8 @@ internal object QqBridge {
         replyToMsgId: Long = 0L,
         replySenderUid: String = "",
         replySourceText: String = "",
+        original: Boolean = false,
+        isFlashPic: Boolean = false,
     ): Boolean {
         if (!isHost) return false
         if (text.isBlank() && images.isEmpty()) return false
@@ -10270,7 +10273,9 @@ internal object QqBridge {
                                 continue
                             }
                             val element = runCatching {
-                                createPic.invoke(api, image.path, false, 0)
+                                val el = createPic.invoke(api, image.path, original, 0) ?: return@runCatching null
+                                if (isFlashPic) markPicElementAsFlashPic(el)
+                                el
                             }.getOrNull()
                             if (element != null) elements.add(element)
                         }
@@ -10286,13 +10291,28 @@ internal object QqBridge {
             Log.i(
                 TAG,
                 "sendImagesWithText: chat=$chatId text=${text.take(40)} images=${images.size} " +
-                    "elements=${elements.size} reply=$replyToMsgId ok=$ok",
+                    "elements=${elements.size} reply=$replyToMsgId flash=$isFlashPic ok=$ok",
             )
             ok
         } catch (t: Throwable) {
             Log.e(TAG, "sendImagesWithText failed: ${t.javaClass.simpleName} ${t.message}", t)
             false
         }
+    }
+
+    /** 按官方 MsgUtil.l 给 PicElement 设置 isFlashPic=true（内核据此发出闪照并标 subMsgType=8192）。 */
+    private fun markPicElementAsFlashPic(element: Any) {
+        val pic = invokeGetter(element, "getPicElement") ?: return
+        val cls = pic.javaClass
+        runCatching {
+            cls.getMethod("setIsFlashPic", java.lang.Boolean::class.java).invoke(pic, java.lang.Boolean.TRUE)
+        }.recoverCatching {
+            cls.getField("isFlashPic").set(pic, java.lang.Boolean.TRUE)
+        }.onFailure {
+            Log.w(TAG, "markPicElementAsFlashPic failed: ${it.javaClass.simpleName} ${it.message}")
+        }
+        val readBack = runCatching { invokeGetter(pic, "getIsFlashPic") }.getOrNull()
+        Log.i(TAG, "flashPic send mark: isFlashPic=$readBack")
     }
 
     /** 普通文本 MsgElement（TextElement.content + elementType=1）。 */
@@ -34212,6 +34232,8 @@ internal class QqMessageSource : MessageSource {
         replyToMsgId: Long,
         replySenderUid: String,
         replySourceText: String,
+        original: Boolean,
+        isFlashPic: Boolean,
     ): Boolean = QqBridge.sendImagesWithText(
         chatId = chatId,
         text = text,
@@ -34219,6 +34241,8 @@ internal class QqMessageSource : MessageSource {
         replyToMsgId = replyToMsgId,
         replySenderUid = replySenderUid,
         replySourceText = replySourceText,
+        original = original,
+        isFlashPic = isFlashPic,
     )
 
     override fun sendImage(chatId: String, filePath: String, width: Int, height: Int): Boolean =

@@ -36,6 +36,8 @@ const val DEFAULT_CARD_JUMP_PACKAGES = "tv.danmaku.bili, com.bilibili.app.in, co
 const val KEY_ENABLE_ANTI_RECALL = "enable_anti_recall"
 /** 查看系统消息原文开关（默认关）。 */
 const val KEY_ENABLE_VIEW_SYSTEM_RAW = "enable_view_system_raw"
+/** 聊天「相册」优先使用 QQ 原版半屏选图页开关（默认开）。 */
+const val KEY_ENABLE_NATIVE_ALBUM_PICKER = "enable_native_album_picker"
 val NOTIFICATION_HISTORY_LIMITS = 1..10
 const val NOTIFICATION_HISTORY_LIMIT_MIN = 1
 const val NOTIFICATION_HISTORY_LIMIT_MAX = 10
@@ -249,6 +251,10 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var enableViewSystemRaw: Boolean
         get() = prefs.getBoolean(KEY_ENABLE_VIEW_SYSTEM_RAW, false)
         set(value) = prefs.edit { putBoolean(KEY_ENABLE_VIEW_SYSTEM_RAW, value) }
+
+    override var enableNativeAlbumPicker: Boolean
+        get() = prefs.getBoolean(KEY_ENABLE_NATIVE_ALBUM_PICKER, true)
+        set(value) = prefs.edit { putBoolean(KEY_ENABLE_NATIVE_ALBUM_PICKER, value) }
 }
 
 /** 监听 UI 相关设置项的变化。 */

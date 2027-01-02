@@ -74,6 +74,7 @@ class SettingsViewModel(
                     cardJumpPackages = repo.cardJumpPackages,
                     enableAntiRecall = repo.enableAntiRecall,
                     enableViewSystemRaw = repo.enableViewSystemRaw,
+                    enableNativeAlbumPicker = repo.enableNativeAlbumPicker,
                 )
             }
         }
@@ -172,6 +173,11 @@ class SettingsViewModel(
     fun setViewSystemRaw(enabled: Boolean) {
         repo.enableViewSystemRaw = enabled
         _uiState.update { it.copy(enableViewSystemRaw = enabled) }
+    }
+
+    fun setNativeAlbumPicker(enabled: Boolean) {
+        repo.enableNativeAlbumPicker = enabled
+        _uiState.update { it.copy(enableNativeAlbumPicker = enabled) }
     }
 
     fun setDoubleTapPlusOne(enabled: Boolean) {

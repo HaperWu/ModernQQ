@@ -15,6 +15,7 @@ internal enum class ChatPanel {
     None,
     Emoji,
     Attach,
+    HalfAlbum,
 }
 
 /**

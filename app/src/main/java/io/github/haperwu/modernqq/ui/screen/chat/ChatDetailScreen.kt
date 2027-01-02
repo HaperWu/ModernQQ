@@ -1569,10 +1569,19 @@ private fun ChatDetailContent(
 
     val onAttachAction: (ChatAttachAction) -> Unit = { action ->
         when (action) {
-            ChatAttachAction.Photo -> photoPickerLauncher.launch(
-                // 相册同时可选图片和视频（多选上限 MAX_PICK_IMAGES）。
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-            )
+            ChatAttachAction.Photo -> {
+                val nativeAlbumEnabled = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                    .getBoolean("enable_native_album_picker", true)
+                if (nativeAlbumEnabled) {
+                    // 打开参考 h1.jpg 原版样式的内置半屏相册面板（底部横向照片条 + 相册/编辑/原图/发送）。
+                    composer.showPanel(ChatPanel.HalfAlbum)
+                } else {
+                    // 用户关闭开关时回退系统媒体选择器多选（图片 + 视频）。
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                    )
+                }
+            }
 
             ChatAttachAction.Camera -> {
                 val uri = createCameraImageUri(context)
@@ -2437,10 +2446,13 @@ private fun ChatDetailContent(
     val onDismissLinkCard: () -> Unit = {
         linkCardDismissedUrl = linkCardCandidate?.rawUrl
     }
+    var pendingSendOriginal by remember { mutableStateOf(false) }
     val onSend: (String) -> Unit = send@{ raw ->
         // 图片 + 文字复合消息：待发送图片优先，输入框文字作为同一个 MsgRecord 的 TextElement。
         val pendingImages = composer.pendingImages
         if (pendingImages.isNotEmpty()) {
+            val originalForThisSend = pendingSendOriginal
+            pendingSendOriginal = false
             val text = raw.trim()
             val target = replyTarget
             replyTarget = null
@@ -2508,6 +2520,7 @@ private fun ChatDetailContent(
                             replyToMsgId = target?.chatRecordMsgId ?: 0L,
                             replySenderUid = target?.senderUid.orEmpty(),
                             replySourceText = (target?.content ?: "").take(200),
+                            original = originalForThisSend,
                         ) ?: false
                     }
                     if (ok) {
@@ -2705,6 +2718,96 @@ private fun ChatDetailContent(
                 composer.clearText()
             }
         }
+        val onHalfAlbumSendPhotos: (List<HalfAlbumPhoto>, Boolean, Boolean) -> Unit = { items, original, flashPic ->
+            if (items.isNotEmpty()) {
+                composer.closePanels()
+                scope.launch {
+                    val photoItems = items.filterNot { it.isVideo }
+                    val videoItems = items.filter { it.isVideo }
+                    if (flashPic) {
+                        // 闪照按独立纯图片消息直接发送，不混入输入框草稿文字；发完重新拉取消息。
+                        val staged = photoItems.mapNotNull { stageHalfAlbumPhoto(context, it) }
+                        val ok = withContext(Dispatchers.IO) {
+                            if (staged.isEmpty()) false
+                            else AppDataSources.messageSource?.sendImagesWithText(
+                                chatId = chat.id,
+                                text = "",
+                                images = staged,
+                                original = original,
+                                isFlashPic = true,
+                            ) ?: false
+                        }
+                        android.util.Log.i(
+                            "ModernQQ",
+                            "sendFlashPic: chat=${chat.id} count=${staged.size} original=$original ok=$ok",
+                        )
+                        if (!ok) {
+                            android.widget.Toast.makeText(
+                                context,
+                                context.getString(R.string.chat_attach_send_failed),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            delay(800)
+                            val reloaded = withContext(Dispatchers.IO) {
+                                AppDataSources.messageSource?.loadMessages(chat.id)
+                            }
+                            if (reloaded != null) {
+                                baseMessages = reloaded.adoptLocalMedia(localMessages)
+                                localMessages = emptyList()
+                            }
+                        }
+                    } else {
+                        val staged = photoItems.mapNotNull { stageHalfAlbumPhoto(context, it) }
+                        if (photoItems.isNotEmpty()) {
+                            if (staged.isNotEmpty()) {
+                                composer.clearPendingImages()
+                                composer.addPendingImages(staged)
+                                pendingSendOriginal = original
+                                onSend("")
+                            } else {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    context.getString(R.string.chat_attach_send_failed),
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        videoItems.forEachIndexed { index, video ->
+                            copyAndSendPickedVideo(
+                                Uri.parse(video.contentUri),
+                                index,
+                                video.mimeType.ifBlank { "video/mp4" },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val onEditHalfAlbumPhoto: (HalfAlbumPhoto) -> Unit = { photo ->
+            if (!photo.isVideo) {
+                scope.launch {
+                    val staged = stageHalfAlbumPhoto(context, photo)
+                    if (staged != null) {
+                        composer.closePanels()
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                io.github.haperwu.modernqq.xposed.QqBridge.startNativeImageEdit(chat.id, staged.path)
+                            }.getOrDefault(false)
+                        }
+                    if (!ok) {
+                        android.widget.Toast.makeText(
+                            context,
+                            context.getString(R.string.chat_image_edit_launch_failed),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
         CompositionLocalProvider(
             LocalChatListScrollState provides chatListScrollState,
             LocalChatDataLineKind provides chat.dataLineKind,
@@ -2715,6 +2818,8 @@ private fun ChatDetailContent(
         ) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatDetailMiuix(
+            onSendHalfAlbumPhotos = onHalfAlbumSendPhotos,
+            onEditHalfAlbumPhoto = onEditHalfAlbumPhoto,
             chat = chat,
             messages = resolvedMessages,
             composer = composer,
@@ -2787,6 +2892,8 @@ private fun ChatDetailContent(
         )
 
         UiMode.Material -> ChatDetailMaterial(
+            onSendHalfAlbumPhotos = onHalfAlbumSendPhotos,
+            onEditHalfAlbumPhoto = onEditHalfAlbumPhoto,
             chat = chat,
             messages = resolvedMessages,
             composer = composer,
@@ -2949,8 +3056,8 @@ private fun ChatDetailContent(
             },
         )
         }
+        }
     }
-}
 
 /**
  * 聊天消息列表滚动状态（CompositionLocal 下发）：

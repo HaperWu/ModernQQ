@@ -207,6 +207,8 @@
     <string name="settings_anti_recall_summary">拦截撤回事件，在 ModernQQ 内保留被撤回的消息（标注「已撤回」；仅内存保留，重启后失效）</string>
     <string name="settings_view_system_raw">查看系统消息原文</string>
     <string name="settings_view_system_raw_summary">开启后点击聊天里的任意系统消息（灰条）即可查看 XML/JSON 等原始内容</string>
+    <string name="settings_native_album_picker">原版半屏图片选择</string>
+    <string name="settings_native_album_picker_summary">聊天「相册」使用参考原版样式的内置半屏相册面板，关闭则回退系统相册</string>
     <string name="chat_flash_pic_badge">闪照</string>
     <string name="profile_qzone">QQ 空间</string>
     <string name="profile_qzone_open_failed">无法打开 QQ 空间</string>

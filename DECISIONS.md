@@ -221,3 +221,43 @@
 - **选择**：所有非适配器业务类统一用 `HostState.hostClassLoader` 与 `io.github.haperwu.modernqq.hook.HookHost`；`PluginHost.install(dataDir, moduleLoader)` 放在 `ModuleLifecycle.onPackageReady` 业务类引用前，供 LSPosed 与 Zygisk 共享；合并后版本号取 PR 最终的 `82 / 1.3.36`（GitHub 合并接口时纳入 PR 追加提交 `e3cb268`） 并同步 `module.prop`。
 - **原因**：Zygisk 模式下 `ModernQQModule` 继承 `XposedModule` 类不可加载，混用会让模块进程内崩溃；`module.prop` 与 `build.gradle.kts` 版本必须一致避免 LSPosed 元数据漂移。
 - **影响文件**：`xposed/ModuleLifecycle.kt`、`xposed/ModernQQModule.kt`、`xposed/FlashPicHook.kt`、`xposed/HostRuntimeProbe.kt`、`xposed/QqUiHook.kt`、`app/build.gradle.kts`、`app/src/main/resources/META-INF/xposed/module.prop`。
+
+## 决策 13：#10 原版半屏图片选择用 `WinkHomeActivity` 原版选图页 + 半屏窗口参数，不挂 AIO panel 1003（2027-01-02）
+
+- **背景**：issue #10 要求「增加原版半屏图片选择」。ModernQQ 原「相册」按钮走系统 `PickMultipleVisualMedia`。QQ 9.2.55 原生「半屏相册」有两种形态：AIO 内底部面板 1003（`PhotoPanelVB`，横向最近图片条）与 `WinkHomeActivity`（`QAlbumPickerFragment` 九宫格原版相册）。
+- **选择**：
+  1. 拉起 `WinkHomeActivity`（官方 `Config$a` + `PickerInitBean$a` + `qbasealbum.a.d(context, config, bean, PickerCustomizationBase, PreviewCustomizationBase)` 构建 Intent），并加 `modernqq_half_album=true`、`show_album_mode_tips=false`（不显示「切换半屏」横幅，避免点了以后往不存在的 AIO 发 `OpenHalfAlbumEvent` 导致页面直接 finish 丢选择）。
+  2. `QqBridge.applyNativeHalfAlbumWindow` 在 `QqUiHook.hookActivityResume`（`onResume` 后 + 250ms 重试）把窗口设为贴底 `Gravity.BOTTOM`、宽 `MATCH_PARENT`、高 `0.78 * screenHeight`、`FLAG_DIM_BEHIND`（`dimAmount=0.45`）、透明背景。不改全局 MMKV `key_album_current_mode`，不污染用户原生相册全/半屏偏好。
+  3. 结果在 `UiHost.dispatchActivityResult` 由 `QqBridge.handleNativeAlbumPickerResult`（requestCode `48215`）优先消费：`ALBUM_RESULT` → `AlbumResult.d()` → `LocalMediaInfo`（`getPath()`/`getMMimeType()`/`getMediaWidth()`/`getMediaHeight()`），只消费一次并去重 3 秒内的二次回调。图片进 `composer.addPendingImages` 预览条，视频走 `copyAndSendPickedVideo`。
+  4. 设置项「原版半屏图片选择」（`enable_native_album_picker`，`SettingsRepository`/`Impl`/`UiState`/`ViewModel`/`SettingsScreen`/`SettingsMaterial`/`SettingsMiuix` 两套同步），默认 `true`；关闭或拉起失败（返回 false + 打日志）回退原 `photoPickerLauncher`。
+- **原因**：AIO panel 1003 只在原生 AIO 容器里且选中路径不经 `onActivityResult` 返回，ModernQQ 替换式 Compose 聊天页拿不到它的回调；`WinkHomeActivity` 官方 `startActivityForResult` 契约稳定且零全局状态污染。
+- **影响文件**：`xposed/QqBridge.kt`、`xposed/UiHost.kt`、`xposed/QqUiHook.kt`、`ui/screen/chat/ChatDetailScreen.kt`（共享屏幕逻辑，Material/Miuix 共用）、`data/repository/SettingsRepository.kt` 与 `SettingsRepositoryImpl.kt`、`ui/screen/settings/SettingsUiState.kt`/`SettingsViewModel.kt`/`SettingsScreen.kt`/`SettingsMaterial.kt`/`SettingsMiuix.kt`、`res/values/strings.xml`。
+
+## 决策 14：内置 `h1.jpg` 同款半屏相册面板取代 `WinkHomeActivity` 半屏窗口（2027-01-02）
+
+- **背景**：用户参考 `/sdcard/h1.jpg`（原生聊天内底部浅色半屏相册条：横向 4 列竖向缩略图 + 底部「相册 / 编辑 / 原图 / 发送」）要求按该样式对齐。此前的 `WinkHomeActivity` 贴底窗口（决策 13）外观是黑底九宫格 + 黑字 Tab、标签「全 部 视频 照片」深色叠深色不可读，点发送还会直发结果回调时序不稳；且测试机 Override density=640（4px/dp），`uiautomator` 部分旧树节点 bounds 与实际 Compose 坐标不符，测试时按截图实际像素坐标操作。
+- **选择**：
+  1. 新增 `ChatPanel.HalfAlbum` 与 `ui/screen/chat/ChatHalfAlbumPanel.kt`，在聊天页底部按 `h1.jpg` 布局自绘：高度 `308.dp`、顶圆角 14.dp、浅 `#F6F6F6` 底（暗色 `#202124`）；横向 `LazyRow` 显示 MediaStore 图片（`loadThumbnail(Size(360,360))` + LruCache，避免解码失败空白），右上角多选序号圆钮；底栏「相册」（面板内切相册文件夹列表，列表内 BackHandler 先返回照片条）、「编辑」（走 `startImageEdit(autoSendWhenUnhandled=false)`）、「原图」单选、「发送(N)」。
+  2. `MessageSource.sendImagesWithText` / `QqBridge.sendImagesWithText` 增默认参数 `original: Boolean = false`，透传给 `createPicElement(path, original, 0)`（`false` 保持原有默认发送行为）。
+  3. 点发送直接复用 `ChatDetailScreen` 现有 `onSend("")`（`stageHalfAlbumPhoto` 先拷入 cache → `composer.addPendingImages` → `pendingSendOriginal = original` → `onSend("")`），获得乐观气泡、消息重载与 `LiveChats.refresh()`。`设置 → 原版半屏图片选择` 开关（默认开）关闭时回退系统 `PickVisualMedia`。
+  4. 删除 `WinkHomeActivity` 半屏窗口方案相关代码（`QqBridge` 4 方法、QqUiHook 窗口调整、UiHost 的 `handleNativeAlbumPickerResult` 分发）。
+- **影响文件**：`ui/screen/chat/ChatHalfAlbumPanel.kt`（新）、`ChatComposerState.kt`、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`、`xposed/QqBridge.kt`、`xposed/QqUiHook.kt`、`xposed/UiHost.kt`、`data/source/AppDataSources.kt`、`data/repository/SettingsRepository*.kt`、`SettingsViewModel.kt`、`SettingsMaterial.kt`、`SettingsMiuix.kt`、`SettingsUiState.kt`、`strings.xml`。
+
+## 决策 15：半屏相册交互与视觉对齐原生参考 P1–P4（Strip / GridPicker / Preview 三态切换，2027-01-02）
+
+- **背景**：用户给出 `/sdcard/P1.jpg`（选 1 张）、`P2.jpg`（选 2 张）、`P3.jpg`（点缩略图中间打开大图预览）、`P4.jpg`（点「相册」打开全屏 4 列网格）。原生交互是：**点右上角圆圈勾选，点缩略图中间进大图预览**，而非点整格都切勾选。
+- **选择**：
+  - `ChatHalfAlbumPanel.kt` 内部状态机 `HalfSubScreen { Strip, GridPicker, Preview }`，底层 `Strip` 常驻不销毁以保留勾选和滚动状态；`GridPicker` 和 `Preview` 使用全屏 `Dialog`（`DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)`）覆盖整屏，状态栏区域同样铺深色背景。注意：`PopupProperties` 没有 `decorFitsSystemWindows` 参数（曾编译报错，改用 `Dialog` 通过）。
+  - `Strip` 缩略图宽按 `photo.width/photo.height` 自适应（clamp 0.44..2.4）+ `ContentScale.Fit` 完整显示；选中态为 20% 黑蒙层 + 右上角白圈蓝底序号圆钮，不加蓝边框。右上角 46.dp 圆形热区负责勾选/取消，其余区域调 `openPreview(item, fromGrid=false)`（未选中时自动加入选中）。
+  - `Preview` 用 `HorizontalPager` 左右滑全相册照片，右上圆圈显示当前图勾选序号并可取消；底部显示已选缩略图条（当前图蓝框高亮、点击跳转），底栏 `编辑 ○闪照 ○原图 发送(N)`（闪照暂无发送接口，勾选后发送给出 Toast 不静默降级；原图与闪照互斥）。
+  - `GridPicker`（P4）深色全屏 4 列方形网格 `ContentScale.Crop`，含图片+视频（视频左下 `▶ mm:ss` 时长标），顶栏左侧 `✕` 返回 Strip，中间 `最近照片 ⌄` 点开 `DropdownMenu` 按 `BUCKET_ID` 过滤目录，底部 `预览 ○原图 发送(N)`。返回栈层级：`Preview(onDismiss→previewBackTarget)` → `GridPicker` 或 `Strip`；`GridPicker(onDismiss→Strip)` → `Strip`；再按一次系统返回才由外层收起半屏面板。
+  - 发送统一走 `ChatDetailScreen.kt` 的 `onHalfAlbumSendPhotos`：图片批量拷入缓存（`stageHalfAlbumPhoto`）→ `composer.addPendingImages` + `pendingSendOriginal` → `onSend("")` 合并发送；视频单独走 `copyAndSendPickedVideo(Uri.parse(contentUri), index, mime)`。
+- **影响文件**：`ui/screen/chat/ChatHalfAlbumPanel.kt`、`ui/screen/chat/ChatDetailScreen.kt`。
+
+## 决策 16：发送闪照走 `PicElement.isFlashPic = true` 复用 `sendImagesWithText`（2027-01-02）
+
+- **背景**：半屏相册底栏「闪照」此前仅有开关占位 Toast；闪照本质不是特殊 MsgType，而是 `PicElement` 的布尔字段 `isFlashPic` 触发服务端下发 `subMsgType` 的 `8192` 位。
+- **选择**：`sendImagesWithText(..., isFlashPic: Boolean = false)` 在现有 3 参 `createPicElement` 后用 `setIsFlashPic(java.lang.Boolean.TRUE)`（参数为装箱 `Boolean`）打标后照常 `sendMsg`；UI 在闪照模式下单独发纯图片消息，不带草稿文字、不混入普通待发送预览队列。读取侧仍由 `FlashPicHook` 清 `subMsgType` 8192 位使模块内可直接看图。
+- **原因**：与官方 `MsgUtil` 的 `PicElement.isFlashPic = Boolean.valueOf(isFlashPic)` 实现一致；复用成熟的缓存 staging 与发送链路，零新增内核接口。真机验证落地消息 `subMsgType=8194`（8192+2）且原生/模块均识别为闪照。
+- **影响文件**：`AppDataSources.kt`、`QqBridge.kt`、`ChatHalfAlbumPanel.kt`、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`。
+

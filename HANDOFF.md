@@ -1,3 +1,65 @@
+## 发版：v1.3.3 (versionCode 85)（2027-01-02）
+
+- 包含：半屏内置相册面板（h1.jpg 同款样式，含缩略图自适应宽高比、预览页点图勾选/未选中进预览不自动勾选/原图/闪照/编辑/切换相册/目录多选）、设置「原版半屏图片选择」开关、真·闪照发送（`PicElement.isFlashPic = true`）。
+- 版本号已同步 `app/build.gradle.kts` 与 `module.prop`（85 / 1.3.3），tag `85-1.3.3`。
+
+
+## 当前最新：半屏相册预览不自动勾选 + 闪照真发送（2027-01-02 10:47，已真机自测通过）
+
+- 用户要求（m08785）：1) 未选中的图进预览不要自动纳入选中；2) 修复发送闪照功能。
+- 改动（未 commit/push，版本保持 `1.3.2`/`84`）：
+  - `ui/screen/chat/ChatHalfAlbumPanel.kt`：`openPreview` 去掉自动 `togglePhoto`；预览页顶栏圆钮反映真实勾选状态；预览页点「发送」时若已有勾选则发已选集合，否则发当前预览的这一张（`selectedItems.ifEmpty { listOfNotNull(currentItem) }`）；底栏「闪照」单选接通真发送（含视频勾选的闪照发送拦截 Toast）；`onSendPhotos` 签名扩为 `(List<HalfAlbumPhoto>, Boolean, Boolean)`（第 3 参 `flashPic`）。
+  - `ChatDetailScreen.kt` / `ChatDetailMaterial.kt` / `ChatDetailMiuix.kt`：`onSendHalfAlbumPhotos` 同步三参回调，闪照模式下直接调用 `messageSource.sendImagesWithText(chatId, "", staged, original, isFlashPic = true)`，不混入输入框草稿文字。并补齐了 `onEditHalfAlbumPhoto`（调 `QqBridge.startNativeImageEdit` 编辑缓存图）与 `CompositionLocalProvider` 包裹 `when` 的正确括号结构。
+  - `AppDataSources.kt` 与 `xposed/QqBridge.kt`：`sendImagesWithText` 增加 `isFlashPic: Boolean = false`；`QqBridge` 建完普通 PicElement 后调用 `PicElement.setIsFlashPic(java.lang.Boolean.TRUE)`（反射包装类参数；失败退字段 `isFlashPic` 写 `Boolean.TRUE`）。
+- 构建与真机自测（`7d047e79` LSPosed）：
+  - `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 24s`；`adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` → `Success`。
+  - 自测 Haper 会话：
+    - 选中第 1 张后点第 2 张缩略图中间进预览，预览大图右上角圆钮保持空心、底栏仍 `发送(1)`（截图 `/tmp/verify1_preview_unselected.png`）。
+    - 0 勾选状态下进入预览，点「闪照」开关变为实心蓝点（截图 `/tmp/verify2_flash_toggled.png`），点「发送」后发出 1 张闪照：logcat `flashPic send mark: isFlashPic=true`、`sendImagesWithText: ... images=1 elements=1 reply=0 flash=true ok=true`、`sendFlashPic: ... count=1 ... ok=true`，新消息 `subMsgType=8194`（含 8192 闪照位），聊天页气泡右下角显示「闪照」角标（截图 `/tmp/verify3_flash_sent_chat.png`）。
+
+## 当前最新：半屏相册按 P1–P4 对齐勾选 / 大图预览 / 全屏相册目录（2027-01-02 10:24，已自测通过）
+
+- **参考图**：`/sdcard/P1.jpg`（选 1 张）、`P2.jpg`（选 2 张）、`P3.jpg`（点缩略图中间进大图预览）、`P4.jpg`（点相册进全屏网格）。
+- **实现要点**（详见 `DECISIONS.md` 决策 15）：
+  - 交互分离：点缩略图右上角圆圈 → 勾选/取消（蓝底白字序号 `1`/`2`…、20% 黑蒙层、不加蓝框）；点缩略图中间 → 进入 P3 全屏大图预览（自动把该图纳入已选）。
+  - `ChatHalfAlbumPanel.kt` 用 `HalfSubScreen` 三态管理：`Strip`（底部 288dp 浅色半屏照片条，保留状态）+ `GridPicker`（全屏 `Dialog` 4 列深色方形网格，顶栏 `✕` + `最近照片 ⌄` 目录下拉 + 底部 `预览 ○原图 发送(N)`）+ `Preview`（全屏 `Dialog`，`HorizontalPager` 左右滑、右上勾选圆钮、已选缩略图条当前项蓝框、底栏 `编辑 ○闪照 ○原图 发送(N)`）。两个全屏页用 `DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)` 铺满状态栏，返回按层级逐级退回且保留勾选。
+  - 支持视频混选（图片+视频合并排序，视频角标 `▶ mm:ss`）：图片走缓存拷贝 + `sendImagesWithText`，视频走 `copyAndSendPickedVideo`。
+- **构建与自测**：
+  - `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 12s`，`adb -s 7d047e79 install -r ...` → `Success`（LSPosed 模式更新 APK 即生效，版本号未改）。
+  - 真机 `Haper` 会话自测截图：
+    - P1 选 1 张：`/tmp/self_p1.png`；P2 选 2 张：`/tmp/self_p2.png`
+    - P3 点图中间大图预览（右上 `1`、下方已选缩略图蓝框、`编辑 ○闪照 ○原图 发送(2)`，状态栏黑底白字）：`/tmp/self_p3_edge2.png`；按左上返回退回半屏照片条且勾选保留：`/tmp/self_back_from_p3.png`
+    - P4 点「相册」进全屏 4 列网格：`/tmp/self_p4_edge2.png`；`最近照片 ⌄` 目录下拉：`/tmp/self_p4_dropdown.png`；P4 点「预览」进大图预览：`/tmp/self_p4_preview.png`
+    - 返回栈验证：P4 预览按系统返回 → 回 P4 网格（`/tmp/self_p4_sysback_to_grid.png`）→ 再按系统返回 → 回底部半屏照片条（`/tmp/self_grid_sysback_to_strip.png`）。
+- 未 commit/push、未 bump 版本（仍为 `1.3.2` / `84`）。
+
+## 当前最新：半屏相册缩略图改为宽高比自适应 + 完整显示（2027-01-02 10:02，已装机自测）
+
+- 用户反馈「缩略图太窄了 要自适应」：原实现每个格子固定 `screenWidth/4` 宽（85.dp）+ `ContentScale.Crop` 拉高到 252.dp，把竖屏截图两侧和上下都裁窄了。
+- 改动（只动 `ui/screen/chat/ChatHalfAlbumPanel.kt`）：
+  - 缩略图宽度 = 照片条高度 × 图片原始宽高比（`photo.width / photo.height`，范围 `0.44..2.4` 防极端比例，`photo` 无宽高时默认 0.75），不再固定 1/4 屏宽。
+  - `ContentScale` 由 `Crop` 改为 `Fit`，每张缩略图完整显示整张图内容不裁切。
+  - 面板高度 `308.dp → 288.dp`（照片条高 232.dp + 底栏 56.dp）；`loadThumbnail` 请求尺寸提到 `Size(360, 640)`（640dpi 下更清晰），LruCache 改为按 `byteCount` 计字节上限 56MB。
+- 构建与自测：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 11s；`adb install -r` Success；force-stop 后用 `monkey -p com.tencent.mobileqq -c android.intent.category.LAUNCHER 1` 冷启动（避免 `am start` 投递到仍驻留的原生 AIO 实例导致点进原生会话），等 ModernQQ 消息页出现再点 Haper → + → 相册，截图 `/tmp/halfalbum_fit_adaptive.png` 验证每张竖图完整显示、宽度随比例自适应，测试后保留面板展开在屏幕上。`TODO.md` 同步更新。
+
+## 当前最新：h1.jpg 同款内置半屏相册面板 + 真机自测通过（2027-01-02 08:48，已装机，待用户最终确认）
+
+- **测试机模式**：`7d047e79` 为 **LSPosed 模式**（Override density=640，4px/dp）；更新 APK 用 `./gradlew :app:assembleRelease --console=plain` + `adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` 即生效。自测时以 `screencap` 截图实际像素坐标换算点击（不要用旧缓存 uiautomator bounds）。
+- **本次实现**（未 commit/push，versionCode 84 / 1.3.2 未改）：
+  - 参考 `/sdcard/h1.jpg` 做了模块内置半屏相册面板 `ui/screen/chat/ChatHalfAlbumPanel.kt`（`ChatPanel.HalfAlbum`），替代此前黑底 `WinkHomeActivity` 半屏窗口方案（旧代码已从 QqBridge/QqUiHook/UiHost 清理）。Material 与 Miuix 两套 `ChatDetail*` 均已接入同一面板。
+  - 布局：顶部横向 4 列缩略图条（`loadThumbnail` 解码、蓝圈序号多选），底部 `相册`（相册目录切换）/ `编辑`（调原生图片编辑回待发送）/ `○ 原图` / `发送(N)`。点发送直接发图（复用 `onSend("")`），`sendImagesWithText` 支持 `original` 透传 `createPicElement`。设置「原版半屏图片选择」开关默认开，关闭回退系统相册。
+- **构建与真机自测记录**：
+  - `./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 11s`；`adb install -r` → `Success`。
+  - 实测 Haper 会话：「+ → 相册」弹出与 h1.jpg 一致的浅色半屏面板（截图 `/tmp/halfalbum_panel.png`）→ 勾选 2 张出现蓝圈 1/2 与 `发送(2)`（`/tmp/halfalbum_selected.png`）→ 点发送后 2 图合并消息成功发出并刷新（`/tmp/halfalbum_sent.png`）→ 点「相册」进目录列表（`最近照片 67 张` 等，`/tmp/halfalbum_folders.png`）正常；补了目录内返回键只退回照片条。
+
+## 最新任务：#10 原版半屏图片选择已实现装机（2027-01-02 02:04，待用户验收）
+
+- **方案**：见 `DECISIONS.md` 决策 13。原生 `WinkHomeActivity`（`QAlbumPickerFragment` 九宫格）通过 `qbasealbum.a.d(...)` 官方构建 Intent，`startActivityForResult`（requestCode `48215`）拉起；窗口经 hook 调成贴底 78% 高半屏 + 0.45 蒙层，`show_album_mode_tips=false` 去掉切换横幅。结果解析 `ALBUM_RESULT` → `d()` → `getPath()`/`getMMimeType()` 回 ModernQQ。
+- **改动文件**：`QqBridge.kt`（`openNativeHalfAlbumPicker`/`applyNativeHalfAlbumWindow`/`handleNativeAlbumPickerResult`/`isNativeHalfAlbumActivity`）、`UiHost.kt`（`dispatchActivityResult` 消费）、`QqUiHook.kt`（`hookActivityResume` 窗口应用）、`ChatDetailScreen.kt`（`ChatAttachAction.Photo` 分支，Material/Miuix 共用）、Settings 全链路开关 `enableNativeAlbumPicker`（默认 true，`settings_native_album_picker`「原版半屏图片选择」）。versionCode 84 / versionName 1.3.2 未 bump，未 commit/push。
+- **构建与装机**：`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 26s`；`adb -s 7d047e79 install -r` Success（SHA256 `c81b295d8c496d21ed600e0a6cbdb6b47360e453ed6649f353c3c0d2cac39d19`）并 `am force-stop com.tencent.mobileqq`。
+- **待观察**：主题 `@0x7f130015` `windowIsTranslucent=false`，若系统因非半透明 Activity 隐藏了下层窗口导致上方呈暗色/黑色背景，需再加半透明主题 hook；选图/选视频回调和回退路径需用户实际点按验收。
+- **上一项待验收**：戳一戳已按 `/sdcard/c1.jpg`、`/sdcard/c2.jpg` 改为官方 `PaiYiPaiHandler.C2`（OIDB `0xed3`）+ `busiId=1061` `<gtip>` 纯居中灰条（无表情气泡），此前已自测出 `你👉戳了戳Haper`，同样等用户确认。
+
 ## GitHub Issue 整理（2027-01-02 01:26，当前 open 4 个）
 
 - 本轮关闭 4 个：#17（图片/文件/表情 w13/w7/H5/w1/w12）、#18（通知 H3/H10/H-03）、#19（联系人/搜索/群助手 w2/w8/w10）——对应修复均自 v1.2.0 起发布，已清理 `needs-verification` 并留言说明最新版（v1.3.2）可 reopen；#13 总跟踪单在正文末尾追加最终收口表后关闭（去掉 `bug` 保留 `tracking`），其中 #16 此前已由 @taoxike 复测通过关闭。

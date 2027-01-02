@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Extension
@@ -255,6 +256,15 @@ fun SettingPagerMaterial(
                             summary = stringResource(id = R.string.settings_view_system_raw_summary),
                             checked = uiState.enableViewSystemRaw,
                             onCheckedChange = actions.onSetViewSystemRaw,
+                        )
+                    },
+                    {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.Image,
+                            title = stringResource(id = R.string.settings_native_album_picker),
+                            summary = stringResource(id = R.string.settings_native_album_picker_summary),
+                            checked = uiState.enableNativeAlbumPicker,
+                            onCheckedChange = actions.onSetNativeAlbumPicker,
                         )
                     },
                     {

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -324,6 +325,22 @@ fun SettingPagerMiuix(
                                 },
                                 checked = uiState.enableViewSystemRaw,
                                 onCheckedChange = actions.onSetViewSystemRaw,
+                            )
+                        },
+                        CardItem("nativeAlbumPicker") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_native_album_picker),
+                                summary = stringResource(R.string.settings_native_album_picker_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Image,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.enableNativeAlbumPicker,
+                                onCheckedChange = actions.onSetNativeAlbumPicker,
                             )
                         },
                         CardItem("notificationMode") {

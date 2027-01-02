@@ -1,4 +1,9 @@
+
+- [x] 发版 v1.3.3（versionCode 85，tag `85-1.3.3`）：半屏内置相册面板、预览不自动勾选未选图、闪照真发送（2027-01-02）
+
+- [x] 半屏相册「未选中进预览不自动勾选」与「闪照真发送」（2027-01-02 已装机自测通过：预览右上圆钮保持空心；`PicElement.setIsFlashPic(Boolean.TRUE)` 发出 `subMsgType=8194` 真闪照且气泡带「闪照」角标，详见 HANDOFF.md）
 - [x] 发版 v1.1.5（versionCode 38）：提交 `2f044fa`、tag `38-1.1.5`、主仓与 Xposed-Modules-Repo 镜像仓 Release 均已完成并核对 sha256；测试机模块 App 与 Zygisk 模块文件均已更新到 v1.1.5，LSPosed 模式启动回归通过。
+- [ ] 验收 #10「原版半屏图片选择」：聊天「相册」默认拉起 QQ 原版 `WinkHomeActivity` 选图页（贴底 78% 半屏窗口 + 背景蒙层、无「切换半屏」横幅），选图后进 ModernQQ 待发送预览条、选视频直接发送；设置里「原版半屏图片选择」开关默认开（关闭/拉起失败回退系统相册）。2027-01-02 已编译装机 `7d047e79`（LSPosed 模式）并 force-stop QQ，等用户点开验收。若上方背景不透明（主题 `windowIsTranslucent=false` 导致上面呈黑底），再考虑半透明主题 hook。未 commit。
 - [ ] 验收已发版 v1.3.1（versionCode 83，tag `83-1.3.1`）上的联系人首页/「其他」/服务号图标改动（含 MD3「其他」格子 `MoreHoriz` 图标（原旧遗留机器人 `SmartToy` 图标；2027-01-02 01:03 装机，`assembleRelease` BUILD SUCCESSFUL in 1m 14s，`install -r` Success）。
 - [ ] 验收「服务号」内对话不显示小喇叭图标（2027-01-02 00:43 装机）：`ServiceFolderScreen` QQ提醒与普通服务号行标题右侧均不再显示喇叭图标，仅机器人行保留标记。`assembleRelease` BUILD SUCCESSFUL in 1m 14s，`install -r` Success。
 - [ ] 验收「其他」页与服务号页图标（2027-01-02 00:41 已装机未 commit，versionCode 82）：`OthersChatsScreen` 服务号图标 Material 与 Miuix 均用 `MiuixIcons.Promotions`（MD3 tint 固定 QQ 蓝 `#1677FF`），频道入口图标改 `avatarIcon="guild_entry"`（`ChatAvatar` 绘 `ic_guild_entry_avatar.png`，匹配 pd1.jpg），服务号内「我的关联QQ账号」改官方 `ic_subaccount_avatar.png`（匹配 gl.jpg，`FolderRow` 补传 `avatarIcon`）。`assembleRelease` BUILD SUCCESSFUL in 1m 14s，`install -r` Success。待用户桌面打开 QQ 验收。
@@ -13,7 +18,9 @@
 
 ## 当前交接快照（2027-01-01，Zygisk / LSPosed 双模式）
 
-### 正在进行
+#- [ ] 用户确认半屏相册 P1–P4 对齐效果：点右上角圆圈勾选/取消（P1/P2），点缩略图中间进大图预览（P3），点「相册」进全屏 4 列网格 + `最近照片 ⌄` 目录切换（P4），视频可带角标混选。已在测试机自测通过（截图 `/tmp/self_p1.png`、`/tmp/self_p2.png`、`/tmp/self_p3_edge2.png`、`/tmp/self_p4_edge2.png`），开关「设置 → 原版半屏图片选择」控制启用。
+
+## 正在进行
 - Zygisk 模式阶段 1–3 已实现并完成真机验证：中立 Hook API/状态迁移、Zygisk+LSPlant payload 注入、companion 预读模块设置、双加载器 claim 防护、`UiHost` ViewTree owner 重挂修复、`tools/package_zygisk.py` 刷机包。
 - 测试机 `7d047e79` 当前（自 2027-01-01 18:13 起）：**LSPosed 启用、Zygisk 模块 `modernqq_zygisk` 禁用（`disable` 标记保留不动）**，模块 App 通过 `pm install -r` 安装最新 release APK 即生效；QQ 9.2.55。
 - 已验证 Zygisk-only、LSPosed-only、双加载器同 APK、远程 prefs（material）、模块设置缺失回退、独立 App；截图与命令记录见 HANDOFF 当前总览。

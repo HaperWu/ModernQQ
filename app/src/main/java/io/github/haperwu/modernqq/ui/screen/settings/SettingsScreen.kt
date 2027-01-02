@@ -44,6 +44,7 @@ fun SettingPager(navigator: Navigator) {
         onSetCardJumpPackages = { packages -> viewModel.setCardJumpPackages(packages) },
         onSetAntiRecall = { enabled -> viewModel.setAntiRecall(enabled) },
         onSetViewSystemRaw = { enabled -> viewModel.setViewSystemRaw(enabled) },
+        onSetNativeAlbumPicker = { enabled -> viewModel.setNativeAlbumPicker(enabled) },
     )
 
     when (LocalUiMode.current) {

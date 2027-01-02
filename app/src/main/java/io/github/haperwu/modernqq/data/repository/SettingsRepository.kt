@@ -78,4 +78,6 @@ interface SettingsRepository {
     var enableAntiRecall: Boolean
     /** 查看系统消息原文：开启后点击任意系统灰条可弹出原始载荷（默认关）。 */
     var enableViewSystemRaw: Boolean
+    /** 聊天「相册」优先使用 QQ 原版半屏选图页（默认开，不可用时回退系统相册）。 */
+    var enableNativeAlbumPicker: Boolean
 }

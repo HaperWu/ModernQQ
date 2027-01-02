@@ -309,6 +309,8 @@ internal fun ChatDetailMiuix(
     newerGapBoundary: Int = -1,
     onRequestNewerMessages: () -> Unit = {},
     onAttachAction: (ChatAttachAction) -> Unit = {},
+    onSendHalfAlbumPhotos: (List<HalfAlbumPhoto>, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    onEditHalfAlbumPhoto: (HalfAlbumPhoto) -> Unit = {},
     onCameraAction: (Boolean) -> Unit = {},
     onSendCustomEmoji: (CustomEmoji) -> Unit = {},
     onSendStickerPackEmoji: (packId: String, eId: String) -> Unit = { _, _ -> },
@@ -482,6 +484,7 @@ internal fun ChatDetailMiuix(
     val panelHeight = when (composer.panel) {
         ChatPanel.Emoji -> ChatEmojiPanelHeight + 8.dp
         ChatPanel.Attach -> attachPanelHeight
+        ChatPanel.HalfAlbum -> HalfAlbumPanelHeight + navigationBarBottom
         ChatPanel.None -> 0.dp
     }
     val dockShift by animateDpAsState(
@@ -981,6 +984,26 @@ internal fun ChatDetailMiuix(
                     },
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = composer.panel == ChatPanel.HalfAlbum,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBarBottom),
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeIn(tween(durationMillis = 160)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            ChatHalfAlbumPanelMiuix(
+                maxCount = 9, // 与 MAX_PICK_IMAGES 一致
+                onClose = composer::closePanels,
+                onSendPhotos = onSendHalfAlbumPhotos,
+                onEditPhoto = onEditHalfAlbumPhoto,
+            )
         }
         // 表情/附件面板展开时补齐系统导航栏区域底色（面板本身停在导航栏 inset 之上）。
         if (composer.panel != ChatPanel.None) {
