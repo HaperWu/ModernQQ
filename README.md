@@ -24,7 +24,6 @@
 
 ## 上游与许可
 
-> **改自 upstream**：本仓库 fork 自 **[taoxike/ModernQQ](https://github.com/taoxike/ModernQQ)**（v1.1.3，提交 `afa1809`），并在其基础上继续开发；以下功能与修复均为本分支新增。
 
 本项目 fork 自 **[Material3Tim](https://github.com/linx3141/Material3Tim)**（作者 [@linx3141](https://github.com/linx3141)），
 在其「自写 Compose UI 接管 TIM 界面」的架构与桥接实现之上，把宿主从 TIM（`com.tencent.tim`）换成 QQ
