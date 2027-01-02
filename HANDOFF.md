@@ -22,7 +22,7 @@
   - `app/build/outputs/zygisk/update.json` 与 `changelog.md`（作为 Release asset 一并上传，`update.json.zipUrl` / `changelog` 指向对应 tag 的 Release asset）。
   - 支持 `--notes-file <md>` 指定 changelog 正文。
 - **已同步更新已发布的 `92-1.4.0` Release**：
-  - `ModernQQ-v1.4.0-zygisk.zip` 已用 `--clobber` 替换为带 `updateJson` 的新包（11,599,144 B，sha256 `4dcba7391b7538918d12d8074cbc630fabdc21cd94aa760c3a959316c279a212`），并新增上传 `update.json`、`changelog.md` 两个 asset。
+  - `ModernQQ-v1.4.0-zygisk.zip` 已用 `--clobber` 替换为带 `updateJson` 的新包（11,599,144 B，sha256 `359063276631aa5e1045a6319a492fde253c62b0d28df8fcce7c008734a5b529`），并新增上传 `update.json`、`changelog.md` 两个 asset。
   - **`ModernQQ-v1.4.0.apk` 未改动**（仍为 6,081,968 B，sha256 `27d7831a9cc01e5ab643c1755497a54ddcb88546cdad378edf6724b72e28a5a2`），tag `92-1.4.0` 未移动，镜像仓库无需重新同步。
 - **更新链路说明**：已安装旧版 Zygisk 的用户升级到“本次及以后带 updateJson 的包”后，后续新版本发布时在 Magisk / KernelSU 模块页即可收到更新提示（按 `versionCode` 比较）；当前 v1.4.0 与 root `update.json` 的 `versionCode=92` 一致，不会自报更新。
 

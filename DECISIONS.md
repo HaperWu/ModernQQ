@@ -307,8 +307,8 @@
 
 - **背景**：Magisk 与 KernelSU 均通过 Zygisk `module.prop` 中的 `updateJson` 字段做模块内在线更新检查（读取 `version` / `versionCode` / `zipUrl` / `changelog`，按 `versionCode` 大小提示更新）。此前 Zygisk zip 的 `module.prop` 没有 `updateJson`，管理器内无法提示升级。
 - **选择**：
-  1. `module.prop` 中 `updateJson` 固定指向主分支 raw 地址 `https://raw.githubusercontent.com/HaperWu/ModernQQ/main/update.json`（管理器 OkHttp 自带 `CacheControl.noCache()`）。
+  1. `module.prop` 中 `updateJson` 固定指向主分支 raw 地址 `https://raw.githubusercontent.com/HaperWu/ModernQQ/main/update.json`（按用户指定使用 raw.githubusercontent.com；管理器 OkHttp 自带 `CacheControl.noCache()`）。
   2. 根目录 `update.json` 纳入 git 跟踪，由 `tools/package_zygisk.py` 每次打包自动生成/覆盖：`version` 带 `v` 前缀（与 Zygisk `module.prop` 一致）、`versionCode` 为整数、`zipUrl` 指向对应 Release tag（`<versionCode>-<versionName>`）下的 `ModernQQ-v<versionName>-zygisk.zip`、`changelog` 指向同一 Release 下的 `changelog.md` asset。
   3. `module.prop` 强制 LF 换行（`newline="\n"`）。
-- **原因**：固定 `main/update.json` 避免每次发版改动模块内 URL；`versionCode` 递增驱动提示更新；不改动 tag 指向即可给已发版 Zygisk zip 替换带 `updateJson` 的版本，同时 APK 产物与 sha256 完全不变，不影响镜像仓库 `sync-module-repo.yml`（它只读 tag 的 module.prop `id/version/versionCode` 并拉取 `-release.apk`）。
+- **原因**：固定 `main/update.json` 避免每次发版改动模块内 URL，raw 地址静态文件无 API 限流；`versionCode` 递增驱动提示更新；不改动 tag 指向即可给已发版 Zygisk zip 替换带 `updateJson` 的版本，同时 APK 产物与 sha256 完全不变，不影响镜像仓库 `sync-module-repo.yml`（它只读 tag 的 module.prop `id/version/versionCode` 并拉取 `-release.apk`）。
 - **影响文件**：`tools/package_zygisk.py`、`update.json`（新增）、各 Release 的 `update.json` 与 `changelog.md` asset、Zygisk zip 内 `module.prop`。
