@@ -1043,14 +1043,60 @@ internal object QqBridge {
     internal fun hostRuntimeFailure(): String = lastHostRuntimeFailure
 
     /**
-     * 解析宿主 AppRuntime。不要只依赖 `mqq.app.MobileQQ.sMobileQQ`：新版 QQ 里该静态字段
-     * 在模块 classloader 下可能为 null，甚至 Application 类/方法名都变了。
-     * 统一交给 [HostRuntimeProbe] 从 Activity / Application / MobileQQ 静态实例按类层级探测。
+     * v1.2.5 非阻塞 runtime 快路径：读 `mqq.app.MobileQQ.sMobileQQ`（或静态 `getMobileQQ()`）后调 `peekAppRuntime()`。
+     * 只读字段 + `peek` 方法，绝不触发 `waitAppRuntime()` / `doInit()` / `MsfCore.<clinit>`。
+     * 注意直接用 [HostState.hostClassLoader] 而不调 [hostClassLoader]，避免与 hostClassLoader() 互相递归。
+     */
+    internal fun peekHostRuntimeNonBlocking(): Any? = runCatching {
+        val loaders = LinkedHashSet<ClassLoader>()
+        HostState.hostClassLoader?.let { loaders.add(it) }
+        runtimeClassLoaderCache?.let { loaders.add(it) }
+        for (cl in loaders) {
+            val mobileQQClass = runCatching { Class.forName("mqq.app.MobileQQ", false, cl) }.getOrNull() ?: continue
+            val mobileQQ = runCatching { mobileQQClass.getField("sMobileQQ").get(null) }.getOrNull()
+                ?: runCatching {
+                    mobileQQClass.getDeclaredField("sMobileQQ").apply { isAccessible = true }.get(null)
+                }.getOrNull()
+                ?: runCatching { mobileQQClass.getMethod("getMobileQQ").invoke(null) }.getOrNull()
+            if (mobileQQ != null) {
+                val peekMethod = runCatching { mobileQQClass.getMethod("peekAppRuntime") }.getOrNull()
+                    ?: runCatching {
+                        mobileQQ.javaClass.methods.firstOrNull { it.name == "peekAppRuntime" && it.parameterCount == 0 }
+                    }.getOrNull()
+                val rt = runCatching { peekMethod?.invoke(mobileQQ) }.getOrNull()
+                if (rt != null) {
+                    rt.javaClass.classLoader?.let { runtimeClassLoaderCache = it }
+                    return@runCatching rt
+                }
+            }
+        }
+        null
+    }.getOrNull()
+
+    /** 后台预热门控：宿主 AppRuntime 是否已可由非阻塞 peekAppRuntime 取到。 */
+    internal fun isHostRuntimeReadyForWarmup(): Boolean = peekHostRuntimeNonBlocking() != null
+
+    /**
+     * 解析宿主 AppRuntime。优先走非阻塞 `peekAppRuntime()` 快路径（恢复 v1.2.5 行为）：
+     * - `peekAppRuntime()` 非 null 直接用它；
+     * - 非 Activity 场景（primary == null）下 `peekAppRuntime()` 为 null 时本轮直接返回 null 等下次重试，
+     *   绝不落到 `getRuntime()` / `getAppRuntime()` 等可能触发 `waitAppRuntime` / `doInit` 的探测分支；
+     * - 仅当已存在前台 Activity 时才交给 [HostRuntimeProbe] 做其余兜底（且已彻底排除 `getRuntime`）。
      */
     internal fun resolveHostRuntime(activity: Activity? = null): Any? = runCatching {
+        peekHostRuntimeNonBlocking()?.let { rt ->
+            lastHostRuntimeSource = "MobileQQ.peekAppRuntime"
+            lastHostRuntimeFailure = ""
+            return rt
+        }
         val primary = activity
             ?: hostActivity()
             ?: lastResumedActivity.get()
+        if (primary == null) {
+            lastHostRuntimeSource = "peekAppRuntime=null(no-activity)"
+            lastHostRuntimeFailure = "peekAppRuntime=null; non-activity path skips getRuntime/getAppRuntime"
+            return null
+        }
         val extras = mutableListOf<Pair<String, Any?>>()
         val seenActivities = IdentityHashMap<Any, Boolean>()
         if (primary != null) seenActivities[primary] = true
@@ -1061,7 +1107,7 @@ internal object QqBridge {
         val app = runCatching { primary?.application }.getOrNull() ?: hostApplication()
         if (app != null) extras.add("application" to app)
         val loaders = HostRuntimeProbe.classLoaders(primary, app, *extras.map { it.second }.toTypedArray())
-        val result = HostRuntimeProbe.probe(primary, app, extras, loaders)
+        val result = HostRuntimeProbe.probe(primary, app, extras, loaders, nonBlockingOnly = false)
         lastHostRuntimeSource = result.source
         lastHostRuntimeFailure = if (result.runtime == null) result.failureDetail else ""
         result.runtime?.javaClass?.classLoader?.let { runtimeClassLoaderCache = it }
@@ -31005,6 +31051,9 @@ internal object QqBridge {
     private var lastModuleHandleAt = 0L
 
     fun warmUpPushListener(): Boolean {
+        // 非阻塞运行时门控：peekAppRuntime() 为 null 时本轮直接返回 false 等下一秒，绝不进入会触发
+        // getRuntime/waitAppRuntime/doInit 的 ensureServices/initKernel 链（QQ 9.2.55 MsfCore NPE 闪退根因）。
+        if (!isHostRuntimeReadyForWarmup()) return false
         install()
         if (!ensureServices()) return false
         return msgListenerRegistered

@@ -1,3 +1,74 @@
+## 发版 v1.3.8（versionCode 90，tag `90-1.3.8`，2027-01-02 19:03）
+
+- 用户指令：`v1.3.8`。本版为 **QQ 9.2.55 Zygisk LSPosed 冷启动 `MsfCore`/`MsfService` 秒崩热修**（已在问题机 PLZ110 `3B162D00BF700000` 未重启条件下连测 3 次桌面冷启动通过，零 FATAL；详见下方热修记录），修复内容即 `PushWarmupHook` 4s 初延迟 + `peekAppRuntime` 非阻塞门控、`QqBridge.peekHostRuntimeNonBlocking` 快路径与无 Activity 未就绪直接返回 null、`HostRuntimeProbe` 移除 `getRuntime` 并增加 `nonBlockingOnly`。
+- 版本号：`app/build.gradle.kts` 与 LSPosed `module.prop` 为 `versionCode=90` / `1.3.8`；Zygisk `module.prop` 自动生成为 `version=v1.3.8` / `versionCode=90`。
+- 构建命令：`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk python3 tools/package_zygisk.py` → 成功。
+- 校验：`aapt2 dump badging` 确认 `versionCode='90' versionName='1.3.8'`；Zygisk zip 内 `payload/modernqq.apk` 与独立 `app-release.apk` 字节完全一致；两包内打包的 libxposed `ClassDef` 数均为 `32`，与 v1.3.7 正式包基线（32）一致（未打入额外重复依赖）。
+- 本地构建产物 sha256（与远端 Release 资产对齐）：
+  - `ModernQQ-v1.3.8.apk`（6,066,948 B）：`275f33981d027d371f426ba2d496e5ff1cae558f8c5f83a7167a8e09da276691`（staging 路径 `build/release-staging/ModernQQ-v1.3.8.apk`）
+  - `ModernQQ-v1.3.8-zygisk.zip`（11,570,809 B）：`2031b58042608073aedd35f39bd2c124f44bc86c06f8cc4175d36d0a7c491453`（原始路径 `app/build/outputs/zygisk/ModernQQ-v1.3.8-zygisk.zip`）
+- 远端发布与同步结果见下方「远端发布与同步结果（v1.3.8）」小节。
+
+## 热修复：QQ 9.2.55 Zygisk LSPosed 冷启动 MsfCore/MsfService 闪退（2027-01-02 18:38 构建；18:55 已在 PLZ110 真机 3 次冷启动验收通过；已随 v1.3.8 / 90 发版）
+
+### 真机验收结果（PLZ110 serial `3B162D00BF700000`，用户临时连接仅此一次）
+- `adb -s 3B162D00BF700000 install -r .../app-release.apk` → `Success`（包内版本 1.3.7(89)，覆盖原 v1.3.7）。
+- 全程**未重启手机**、未模拟点击输入，仅 `am force-stop` 后由用户在桌面图标点开 QQ：
+  - 第 1 次：PID `32083`（18:51:54 启动），`backend=libxposed`、`overlay attached` (`v=1.3.7(89)`)、`push: kernel msg listener registered on MsgService`、`loadRecentChats: 57 conversations`，15s+ 存活，FATAL=0。
+  - 第 2 次：PID `1948`（18:53:46 启动），ModernQQ overlay、`loadRecentChats: 57 conversations` 正常，FATAL=0。
+  - 第 3 次：PID `6147`（18:54:50 启动），`loadRecentChats: 57 conversations` 正常，15s+ 存活，FATAL=0。
+- 证据日志已存主机 `/tmp/plz110_coldstart_evidence.log`；后台 logcat 流进程已 kill 清理。
+
+### 关联发现：用户反馈「悬浮底栏风格被改成 Original，原本是 iOS-like」的原因（已取证确认）
+- 读取 PLZ110 `/data/user/0/com.tencent.mobileqq/cache/modernqq_recovery_report.txt` 证实是 `UiAppearanceRecovery`（`UiAppearanceRecovery.kt`）自动回滚触发，而非本次 `getRuntime` 热修改动：
+  ```
+  [2027-01-02 18:51:48] reason=consecutive risky appearance crashes (2)
+    before: floating_navigation_bar_style=2, pager_interception_mode=0
+    after:  floating_navigation_bar_style=0, pager_interception_mode=0, enable_floating_bottom_bar_blur=false
+  [2027-01-02 18:53:49] reason=consecutive risky appearance crashes (2) (同上)
+  ```
+- 机制：1.3.6 的 `MsfCore` 启动崩溃发生在启动后 ~1 秒内（远在 60s `STAY_ALIVE_CONFIRM_MS` 存活确认之前），导致 `modernqq_ui_guard` 里 `risky_active=true`、`fail_count` 连续累加；自救逻辑无法区分「iOS-like 液体玻璃渲染崩」与「后台预热反射 `getRuntime` 崩」，在启动 2 次未撑满存活窗口后把 `floating_navigation_bar_style` 从 `2`（iOS-like）回滚为 `0`（Original）并关掉底栏模糊。
+- **已恢复（2027-01-02 18:58，经用户确认选项）**：`am force-stop` QQ 后备份 `modernqq_host.xml`（`su` 下 `/data/local/tmp/modernqq_host.xml.bak_before_ios_restore`），将 `floating_navigation_bar_style` 改回 `2`，清空 `modernqq_ui_guard.xml` 为 `<map />`，保留 `u0_a427` 权限与 SELinux context。QQ 当前处于 force-stop 状态，用户从桌面点开即可回到 iOS-like 底栏。
+
+---
+
+## 热修构建与静态自检详情（2027-01-02 18:38）
+
+### 背景与根因（用户崩溃证据 + git 对比 `44-1.2.5` 与 `88-1.3.6`）
+- 环境：手机 `PLZ110`（Android 17 / ColorOS），QQ `9.2.55`（versionCode 12840）+ ModernQQ `1.3.6`（versionCode 88），通过 Zygisk LSPosed（`zygisk_lsposed`）注入；用户反馈从 v1.2.5 升级到 v1.3.6 后开始一打开即闪退，1.2.5 正常。
+- 致命异常链：`FATAL EXCEPTION: NtStartup_pool_2` → `java.lang.NoClassDefFoundError: com.tencent.mobileqq.msf.service.MsfService` ← `ExceptionInInitializerError`（`MsfService.<clinit>`）← `NullPointerException: Attempt to invoke virtual method 'java.io.File com.tencent.mobileqq.app.qfix.ApplicationDelegate.getFilesDir()' on a null object reference`（`MsfCore.<clinit>`）。
+- 根因：v1.3.x `8619b0a` 新增 `HostRuntimeProbe`，`KNOWN_GETTERS` 含 `"getRuntime"` 且 `find()` 步骤 2 还会扫描所有名字含 `runtime` 的非静态零参 `get*`/`peek*` 方法；`PushWarmupHook` 在 `Application.onCreate` 返回后零延迟起后台线程循环调 `warmUpPushListener()` → `ensureServices()` → `initKernel()` → `currentHostRuntime()` → `resolveHostRuntime(null)` → `HostRuntimeProbe.probe/find`，提前在后台线程调了 `BaseApplicationImpl.getRuntime()` → `MobileQQ.waitAppRuntime` → `doInit` → `MainService.<init>` → `MsfService.<clinit>` → `MsfCore.<clinit>`（此时 `ApplicationDelegate` 为 null 抛 NPE）。`<clinit>` 失败使 JVM 将整个进程内 `MsfCore`/`MsfService` 永久标记为初始化失败，模块线程 `runCatching` 接住第一次 NPE 后，QQ 自身 `NtStartup_pool_2` 线程加载 `MsfService` 即收到 `NoClassDefFoundError` 崩掉进程。
+
+### 最小改动（3 个代码文件，未 commit / 未 bump 版本号）
+1. `app/src/main/java/io/github/haperwu/modernqq/xposed/HostRuntimeProbe.kt`：
+   - `KNOWN_GETTERS` 移除 `"getRuntime"`。
+   - `probe` 与 `find` 新增 `nonBlockingOnly: Boolean = false` 参数（默认 `false` 保持现有签名兼容）：`nonBlockingOnly = true` 时只允许调 `peekAppRuntime()` 和纯字段读取，跳过所有其它 getter 扫描与 `mobileQQCandidates` 里的静态方法调用（`if (nonBlockingOnly) continue`）。
+   - `nonBlockingOnly = false` 路径同样彻底拦截 `getRuntime`（步骤 2 方法扫描加 `name == "getRuntime"` 过滤），且 `owner is Application` 时步骤 1/2 只允许 `peekAppRuntime()`（避免 Application 上 `getAppRuntime()` 内部转调 `getRuntime`）。
+2. `app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`：
+   - 新增 `internal fun peekHostRuntimeNonBlocking()`（`QqBridge.kt:1050`）：完全恢复 v1.2.5 快路径（按 `HostState.hostClassLoader` / `runtimeClassLoaderCache` 用 `Class.forName("mqq.app.MobileQQ", false, cl)` 读静态字段 `sMobileQQ`，兜底 `getMobileQQ()`，再反射调 `peekAppRuntime()`；不调用 `hostClassLoader()` 以免递归，不触发 `doInit`）。
+   - 新增 `internal fun isHostRuntimeReadyForWarmup()`（`:1077`）即 `peekHostRuntimeNonBlocking() != null`。
+   - `resolveHostRuntime(activity)`（`:1086`）第一步走 `peekHostRuntimeNonBlocking()`，非 null 直接返回；为 null 时若 `primary`（`activity ?: hostActivity() ?: lastResumedActivity.get()`）为 null，则本轮直接返回 `null` 等下次重试，绝不落入 `HostRuntimeProbe.probe`；仅当存在前台 Activity 时才走 `HostRuntimeProbe.probe(..., nonBlockingOnly = false)` 兜底（已排除 `getRuntime` 与 Application 非 peek getter）。`currentHostRuntime()`（`:1118`）统一走 `resolveHostRuntime()`。
+   - `warmUpPushListener()`（`:31053`）最前面加 `if (!isHostRuntimeReadyForWarmup()) return false`，`peekAppRuntime()` 为 null 时本轮直接返回 false，不再进入 `install()`/`ensureServices()`/`initKernel()`。
+3. `app/src/main/java/io/github/haperwu/modernqq/xposed/PushWarmupHook.kt`：
+   - 后台 `m3tim-push-warmup` 线程首次循环前先 `Thread.sleep(INITIAL_DELAY_MS)`（4 秒，`22` 行常量，`50` 行执行）。
+   - 之后每轮先 `runCatching { QqBridge.isHostRuntimeReadyForWarmup() }.getOrDefault(false)`（`:54`），未就绪时打节流日志（10s 一次）并 `sleep(1000)` 后 `continue`，**不调 `warmUpPushListener()`**；保留原 `WARMUP_TIMEOUT_MS = 60_000L`、1s 轮询间隔与 `runCatching` 兜底。
+   - Hook 注册链路（`Application.onCreate` hook、`HookHost` 抽象）未动，LSPosed 与 Zygisk LSPosed 两套注入方式行为一致；预热代码只在宿主进程内执行，独立 App 形态不触发 `PushWarmupHook`。
+
+### 构建与静态自检结果（2027-01-02 18:38）
+- 命令：`export JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk && ./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 35s`；`./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 28s`。
+- 产物 APK 绝对路径：`/home/haper/Documents/deepseek-harness/ModernQQ/app/build/outputs/apk/release/app-release.apk`（2027-01-02 18:38:07 生成，6,066,944 字节，sha256 = `855f412a8e295b5b8b4db13918f3ce77df415bfd793ec3cd81fa770a75194f2b`）。
+- `aapt2 dump badging`：`versionCode='89' versionName='1.3.7'`；包内 `META-INF/xposed/module.prop` 为 `version=1.3.7` / `versionCode=89`，与 `app/build.gradle.kts` 一致（**未 bump**）。
+- **未触碰用户出问题的手机 `PLZ110`**，也未向本地测试机 `7d047e79` 刷此未验收热修包（`7d047e79` 仍装已发版的 v1.3.7 正式包）。
+
+### 待用户在问题机 PLZ110 手测步骤（验收入口）
+1. 在 PLZ110 上安装上面的新 APK（`adb install -r` 或本地安装器覆盖安装）。
+2. 在 LSPosed 管理器中确认 ModernQQ 对 QQ（`com.tencent.mobileqq`）的作用域已勾选。
+3. 若走的是 Zygisk LSPosed（`zygisk_lsposed`）注入，执行 `adb shell am force-stop com.tencent.mobileqq` 并建议直接**重启手机**，确保旧进程完全退出、新模块代码被 Zygisk 重新加载。
+4. 用户**从桌面图标点开 QQ**，连续冷启动测试 **3 次**，确认不再出现 `MsfService` / `MsfCore` / `ApplicationDelegate.getFilesDir()` 崩溃。
+5. 反馈日志：`adb logcat -d -s ModernQQ:V` 以及 `adb logcat -d -b crash`（正常应看到 `push: host runtime not ready ... waiting`（若启动早期 runtime 未就绪）随后 `QqBridge kernel ready` / `push: warm up ok` 之类日志，且 crash buffer 无 `MsfService`/`NoClassDefFoundError`）。
+
+---
+
 ## 发版 v1.3.7（versionCode 89，tag `89-1.3.7`，2027-01-02 18:14）
 
 - 用户指令：`v1.3.7`（m11707）。本版主内容为 **issue #22 修复**（`HyperTopAppBar` Glass 带 `progressiveBlur = true` + `ChatMiuix` 底栏未读索引 `programmaticJumping` 持锁与 150ms 过渡保持，详见下方「修复 #22」记录与 `DECISIONS.md` 决策 17），并发布 #23 合入后的 Glass 顶栏渐进模糊带改进。

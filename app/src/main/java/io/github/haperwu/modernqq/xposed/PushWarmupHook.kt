@@ -19,6 +19,8 @@ internal object PushWarmupHook {
 
     private const val TAG = "ModernQQ"
     private const val WARMUP_TIMEOUT_MS = 60_000L
+    private const val INITIAL_DELAY_MS = 4_000L
+    private const val NOT_READY_RETRY_DELAY_MS = 1_000L
 
     private val started = AtomicBoolean(false)
 
@@ -42,9 +44,23 @@ internal object PushWarmupHook {
     private fun start() {
         if (!started.compareAndSet(false, true)) return
         Thread({
+            // Application.onCreate 刚结束 QQ 内核/MSF 尚未初始化（ApplicationDelegate 仍为空）：
+            // 先延迟 4s 再探测，且每次调用 warmUpPushListener 前用非阻塞 peekAppRuntime 做门控，
+            // 绝不通过 getRuntime/waitAppRuntime 在后台线程提前触发宿主初始化（1.3.x QQ 9.2.55 闪退根因）。
+            runCatching { Thread.sleep(INITIAL_DELAY_MS) }
             val deadline = SystemClock.uptimeMillis() + WARMUP_TIMEOUT_MS
             var lastLog = 0L
             while (SystemClock.uptimeMillis() < deadline) {
+                val runtimeReady = runCatching { QqBridge.isHostRuntimeReadyForWarmup() }.getOrDefault(false)
+                if (!runtimeReady) {
+                    val waitNow = SystemClock.uptimeMillis()
+                    if (lastLog == 0L || waitNow - lastLog >= 10_000L) {
+                        lastLog = waitNow
+                        Log.i(TAG, "push: host runtime not ready (peekAppRuntime=null), waiting before warmup")
+                    }
+                    runCatching { Thread.sleep(NOT_READY_RETRY_DELAY_MS) }
+                    continue
+                }
                 val ready = runCatching { QqBridge.warmUpPushListener() }.getOrDefault(false)
                 if (ready) {
                     Log.i(TAG, "push: background listener ready (no ui)")

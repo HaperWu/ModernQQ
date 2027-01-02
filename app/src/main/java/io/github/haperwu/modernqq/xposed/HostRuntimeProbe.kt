@@ -30,10 +30,13 @@ internal object HostRuntimeProbe {
         val failureDetail: String,
     )
 
+    // 注意：绝不包含 "getRuntime"——BaseApplicationImpl.getRuntime() 会阻塞调用
+    // MobileQQ.waitAppRuntime() → doInit → MainService.<init> → MsfService/MsfCore.<clinit>，
+    // 在宿主未初始化完时从后台线程触发会导致 MsfCore 静态初始化失败（ApplicationDelegate 为空 NPE），
+    // JVM 随后把该类永久标记为初始化失败，QQ 自己的线程再加载 MsfService 直接 NoClassDefFoundError 闪退。
     private val KNOWN_GETTERS = listOf(
         "peekAppRuntime",
         "getAppRuntime",
-        "getRuntime",
         "getAppRuntimeInstance",
         "getCurrentRuntime",
         "getQQAppInterface",
@@ -89,6 +92,7 @@ internal object HostRuntimeProbe {
         application: Application?,
         extras: List<Pair<String, Any?>>,
         loaders: List<Pair<String, ClassLoader>>,
+        nonBlockingOnly: Boolean = false,
     ): ProbeResult {
         val tried = IdentityHashMap<Any, Boolean>()
         val owners = mutableListOf<Pair<String, Any>>()
@@ -114,19 +118,19 @@ internal object HostRuntimeProbe {
 
         // 先试已经拿到的宿主对象（activity / application 命中率最高）
         for ((label, owner) in owners) {
-            find(owner)?.let { lookup ->
+            find(owner, nonBlockingOnly = nonBlockingOnly)?.let { lookup ->
                 return ProbeResult(lookup.value, "$label -> ${lookup.how}", "")
             }
         }
 
         // 再试 mqq.app.MobileQQ 的静态实例；这一步同时会覆盖 sMobileQQ 在不同 classloader 下
         // 有不同副本 / 字段名变化 / 静态 getter 改名的情况。
-        val mobileQQCandidates = mobileQQCandidates(loaders)
+        val mobileQQCandidates = mobileQQCandidates(loaders, nonBlockingOnly = nonBlockingOnly)
         for ((label, candidate) in mobileQQCandidates) {
             if (looksLikeRuntime(candidate)) {
                 return ProbeResult(candidate, label, "")
             }
-            find(candidate)?.let { lookup ->
+            find(candidate, nonBlockingOnly = nonBlockingOnly)?.let { lookup ->
                 return ProbeResult(lookup.value, "$label -> ${lookup.how}", "")
             }
             // Application / Context 候选再补一层
@@ -138,7 +142,7 @@ internal object HostRuntimeProbe {
                 }
             }.getOrNull()
             if (app != null && app !== candidate) {
-                find(app)?.let { lookup ->
+                find(app, nonBlockingOnly = nonBlockingOnly)?.let { lookup ->
                     return ProbeResult(lookup.value, "$label.application -> ${lookup.how}", "")
                 }
             }
@@ -179,21 +183,35 @@ internal object HostRuntimeProbe {
     }
 
     /** 在某个对象（含父类）上找 runtime 并返回来源描述。 */
-    fun find(owner: Any?): Lookup? {
+    fun find(owner: Any?, nonBlockingOnly: Boolean = false): Lookup? {
         if (owner == null) return null
         if (looksLikeRuntime(owner)) return Lookup(owner, "self(${owner.javaClass.name})")
 
-        // 1) 常见零参方法名
-        for (name in KNOWN_GETTERS) {
-            val method = findMethod(owner.javaClass, name, 0) ?: continue
-            val value = invokeMethod(owner, method, emptyArray()) ?: continue
-            if (looksLikeRuntime(value)) {
-                return Lookup(value, "${method.declaringClass.name}.$name()")
+        // nonBlockingOnly 场景（非 Activity / 后台预热）：只准调用确认非阻塞的 peekAppRuntime。
+        if (nonBlockingOnly) {
+            val method = findMethod(owner.javaClass, "peekAppRuntime", 0)
+            if (method != null) {
+                val value = invokeMethod(owner, method, emptyArray())
+                if (value != null && looksLikeRuntime(value)) {
+                    return Lookup(value, "${method.declaringClass.name}.peekAppRuntime()")
+                }
+            }
+        } else {
+            // 1) 常见零参方法名（Application 上只允许 peekAppRuntime，避免 getAppRuntime 内部转调 getRuntime）
+            for (name in KNOWN_GETTERS) {
+                if (owner is Application && name != "peekAppRuntime") continue
+                val method = findMethod(owner.javaClass, name, 0) ?: continue
+                val value = invokeMethod(owner, method, emptyArray()) ?: continue
+                if (looksLikeRuntime(value)) {
+                    return Lookup(value, "${method.declaringClass.name}.$name()")
+                }
             }
         }
 
-        // 2) 扫描类层级里的 get*/peek* 零参方法：名字带 runtime/appinterface，或返回类型是 runtime
-        for (cls in hierarchy(owner.javaClass)) {
+        // 2) 扫描类层级里的 get*/peek* 零参方法：名字带 runtime/appinterface，或返回类型是 runtime。
+        // nonBlockingOnly 或 Application 持有者上跳过方法扫描：Application.getAppRuntime()/getRuntime()
+        // 都可能内部调用 waitAppRuntime/doInit；Application 仅依赖上面的 peekAppRuntime 和下面的字段读取。
+        if (!nonBlockingOnly && owner !is Application) for (cls in hierarchy(owner.javaClass)) {
             if (!isAppClass(cls.name)) continue
             val methods = runCatching { cls.declaredMethods }.getOrDefault(emptyArray())
             for (method in methods) {
@@ -201,7 +219,7 @@ internal object HostRuntimeProbe {
                 if (Modifier.isStatic(method.modifiers)) continue
                 val name = method.name
                 if (!(name.startsWith("get") || name.startsWith("peek"))) continue
-                if (name.contains("wait", true)) continue
+                if (name == "getRuntime" || name.contains("wait", true)) continue
                 val nameHit = name.contains("runtime", true) || name.contains("appinterface", true)
                 val typeHit = isRuntimeType(method.returnType)
                 if (!nameHit && !typeHit) continue
@@ -255,7 +273,10 @@ internal object HostRuntimeProbe {
     // mqq.app.MobileQQ 静态实例
     // ---------------------------------------------------------------------
 
-    private fun mobileQQCandidates(loaders: List<Pair<String, ClassLoader>>): List<Pair<String, Any>> {
+    private fun mobileQQCandidates(
+        loaders: List<Pair<String, ClassLoader>>,
+        nonBlockingOnly: Boolean = false,
+    ): List<Pair<String, Any>> {
         val out = mutableListOf<Pair<String, Any>>()
         val seen = IdentityHashMap<Any, Boolean>()
 
@@ -290,11 +311,13 @@ internal object HostRuntimeProbe {
             }
 
             // 静态零参方法：getMobileQQ() / getInstance() / getContext() / getApplication()
+            // nonBlockingOnly 下不调用任何静态方法（避免 get* 返回 AppRuntime 的方法阻塞等待初始化），只读静态字段。
+            if (nonBlockingOnly) continue
             val methods = runCatching { cls.declaredMethods }.getOrDefault(emptyArray())
             for (method in methods) {
                 if (!Modifier.isStatic(method.modifiers) || method.parameterCount != 0) continue
                 val name = method.name
-                if (name.contains("wait", true) || name.contains("create", true)) continue
+                if (name == "getRuntime" || name.contains("wait", true) || name.contains("create", true)) continue
                 val returnName = method.returnType.name
                 val interesting = name in MOBILE_QQ_METHOD_NAMES ||
                     (name.startsWith("get") && (
