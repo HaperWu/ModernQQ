@@ -808,6 +808,8 @@ private fun ChatInfoHeaderMiuix(
             isGroup = chat.isGroup,
             isOnline = chat.isOnline,
             onDismiss = { showAvatarPreview = false },
+            avatarUin = if (chat.isGroup) null else data.timId,
+            avatarGroupCode = if (chat.isGroup) data.timId else null,
         )
     }
     Card(

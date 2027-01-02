@@ -159,6 +159,7 @@ fun ChatRecordScreen(
     rootMsgId: Long = 0L,
 ) {
     val navigator = LocalNavigator.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var messages by remember(chatId, msgId, elementId, parentMsgId, rootMsgId) {
         mutableStateOf<List<ChatMessage>>(emptyList())
     }
@@ -205,6 +206,21 @@ fun ChatRecordScreen(
     }
 
     val onBack: () -> Unit = { navigator.pop() }
+    // 聊天记录里点头像打开用户资料页（资料页再点头像可预览大图）；系统消息不响应。
+    val onRecordAvatarClick: (ChatMessage) -> Unit = { menuMessage ->
+        if (menuMessage.type != ChatMessageType.SYSTEM &&
+            (menuMessage.senderUid.isNotBlank() || menuMessage.senderUin.isNotBlank())
+        ) {
+            navigator.push(
+                Route.ContactDetail(
+                    contactId = "",
+                    chatId = menuMessage.chatId.ifBlank { chatId },
+                    uid = menuMessage.senderUid,
+                    uin = menuMessage.senderUin,
+                ),
+            )
+        }
+    }
     val onRetry: () -> Unit = {
         messages = emptyList()
         retryTick += 1
@@ -212,9 +228,22 @@ fun ChatRecordScreen(
     // 向子树提供当前页 msgId 与最外层 root：记录页内嵌的「聊天记录」卡片点开时作为 parent/root。
     // 顶层页 root = 自身 msgId；嵌套页沿用外层传入的 root。
     val providedRootMsgId = if (rootMsgId != 0L) rootMsgId else msgId
+    // 合并转发记录是只读页面：长按菜单只配置「复制」，其余动作没有处理端不展示。
+    val recordMenuAction: (MessageMenuAction, ChatMessage) -> Unit = { action, menuMessage ->
+        if (action == MessageMenuAction.COPY) {
+            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            clipboard.setPrimaryClip(
+                android.content.ClipData.newPlainText("ModernQQ", menuMessage.content),
+            )
+            android.widget.Toast.makeText(context, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     CompositionLocalProvider(
         LocalChatRecordParentMsgId provides msgId,
         LocalChatRecordRootMsgId provides providedRootMsgId,
+        LocalMessageMenuAction provides recordMenuAction,
+        LocalMessageMenuAllowedActions provides listOf(MessageMenuAction.COPY),
     ) {
         when (LocalUiMode.current) {
             UiMode.Miuix -> ChatRecordMiuix(
@@ -222,12 +251,14 @@ fun ChatRecordScreen(
                 state = state,
                 onBack = onBack,
                 onRetry = onRetry,
+                onAvatarClick = onRecordAvatarClick,
             )
             UiMode.Material -> ChatRecordMaterial(
                 messages = messages,
                 state = state,
                 onBack = onBack,
                 onRetry = onRetry,
+                onAvatarClick = onRecordAvatarClick,
             )
         }
     }

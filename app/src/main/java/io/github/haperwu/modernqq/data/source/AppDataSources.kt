@@ -613,6 +613,9 @@ interface HostPageSource {
     /** 打开 QQ 空间（我的 → QQ 空间入口）。@return true = 已拉起。 */
     fun openNativeQzone(): Boolean = false
 
+    /** 打开指定好友的 QQ 空间主页（资料页入口，mqzone://arouse/homepage?uin=）。@return true = 已拉起。 */
+    fun openUserQzone(uin: String): Boolean = false
+
     /** 我加入的频道列表；null = 宿主拿不到。 */
     fun loadJoinedGuilds(): List<io.github.haperwu.modernqq.data.model.GuildItem>? = null
 }

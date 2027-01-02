@@ -35,6 +35,7 @@ internal fun ChatRecordMaterial(
     state: ChatRecordUiState,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    onAvatarClick: (ChatMessage) -> Unit = {},
 ) {
     ExpressiveScaffold(
         topBar = {
@@ -114,7 +115,7 @@ internal fun ChatRecordMaterial(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     items(grouped, key = { it.message.id }) { item ->
-                        ChatMessageItemMaterial(item = item)
+                        ChatMessageItemMaterial(item = item, onAvatarClick = onAvatarClick)
                     }
                 }
             }

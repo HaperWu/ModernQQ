@@ -1087,13 +1087,16 @@ internal fun ChatMessageItemMiuix(
             TimeSeparatorMiuix(separator)
         }
         if (message.type == ChatMessageType.SYSTEM) {
-            SystemMessageMiuix(
-                text = message.content,
-                raw = message.systemRaw,
-                unknown = message.systemUnknown,
-                plain = message.systemPlain,
-                onReedit = recallReeditText?.let { text -> onRecallReedit?.let { cb -> { cb(text) } } },
-            )
+            // 系统灰条也挂长按菜单宿主：当前只配置「复制」文本动作，避免长按无反应。
+            BubbleActionMenuHost(message = message) {
+                SystemMessageMiuix(
+                    text = message.content,
+                    raw = message.systemRaw,
+                    unknown = message.systemUnknown,
+                    plain = message.systemPlain,
+                    onReedit = recallReeditText?.let { text -> onRecallReedit?.let { cb -> { cb(text) } } },
+                )
+            }
         } else {
             MessageRowMiuix(
                 message = message,

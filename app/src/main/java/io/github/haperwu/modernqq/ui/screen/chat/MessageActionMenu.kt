@@ -79,8 +79,17 @@ internal fun visibleMessageMenuActions(
     canAtSender: Boolean = false,
     canAddToFavorite: Boolean = false,
 ): List<MessageMenuAction> {
-    val withinRecallWindow = message.chatRecordMsgId != 0L &&
-        message.timestampMs > 0L &&
+    // 系统灰条（撤回提示/入群提示等）：只需要「复制」文本，其余动作（引用/转发/删除等）都不适用。
+    if (message.type == ChatMessageType.SYSTEM) {
+        return if (message.content.isBlank()) emptyList() else listOf(MessageMenuAction.COPY)
+    }
+    // 本地乐观消息（尚未回显真实 msgId）：只有「复制」能生效，其余动作都会因为拿不到
+    // 真实消息而静默失败，不能露出来误导用户。
+    val hasRealId = message.chatRecordMsgId != 0L
+    if (!hasRealId) {
+        return if (message.content.isBlank()) emptyList() else listOf(MessageMenuAction.COPY)
+    }
+    val withinRecallWindow = message.timestampMs > 0L &&
         System.currentTimeMillis() - message.timestampMs <= RECALL_TIME_WINDOW_MS
     val recallVisible = withinRecallWindow && (message.isMe || canRecallOthers)
     // 「at对方」仅群聊、非自己消息、发送者 uid 可用时可见。
@@ -88,8 +97,14 @@ internal fun visibleMessageMenuActions(
     // 「添加到表情」仅图片/表情类消息、且宿主有 emojiSource 时可见（自己/他人均可）。
     val addToFavoriteVisible = canAddToFavorite &&
         (message.type == ChatMessageType.IMAGE || message.isEmojiImage)
+    // 无正文占位（[图片] 等）不显示「复制」，避免复制出一条无意义占位文本。
+    val copyVisible = message.content.isNotBlank() &&
+        message.content.trim() !in setOf(
+            "[图片]", "[视频]", "[文件]", "[语音]", "[表情]", "[红包]", "[消息]", "[系统消息]",
+        )
     return MessageMenuAction.entries.filter { action ->
         when (action) {
+            MessageMenuAction.COPY -> copyVisible
             MessageMenuAction.RECALL -> recallVisible
             MessageMenuAction.AT_SENDER -> atSenderVisible
             MessageMenuAction.ADD_TO_FAVORITE -> addToFavoriteVisible
@@ -101,6 +116,13 @@ internal fun visibleMessageMenuActions(
 /** 页面级提供的菜单动作处理（复制/引用/删除/转发/+1 由页面实现）。 */
 internal val LocalMessageMenuAction =
     compositionLocalOf<((MessageMenuAction, ChatMessage) -> Unit)?> { null }
+
+/**
+ * 页面级限制长按菜单可展示的动作白名单（null = 不限制）。
+ * 用于只读页面（如合并转发聊天记录）：那里只提供「复制」，其它动作没有处理端。
+ */
+internal val LocalMessageMenuAllowedActions =
+    compositionLocalOf<List<MessageMenuAction>?> { null }
 
 /**
  * 气泡容器：长按气泡才呼出菜单，带触感振动。
@@ -135,8 +157,12 @@ internal fun BubbleActionMenuHost(
     val haptic = LocalHapticFeedback.current
     // 按消息状态过滤可见动作（如「撤回」只在这条消息可撤回时出现）；show 变化时重算，
     // 保证每次打开菜单都用当前时间判断 2 分钟撤回时限。
-    val menuActions = remember(message, show, canRecallOthers, canAtSender, canAddToFavorite) {
-        visibleMessageMenuActions(message, canRecallOthers, canAtSender, canAddToFavorite)
+    val allowedActions = LocalMessageMenuAllowedActions.current
+    val menuActions = remember(
+        message, show, canRecallOthers, canAtSender, canAddToFavorite, allowedActions,
+    ) {
+        val base = visibleMessageMenuActions(message, canRecallOthers, canAtSender, canAddToFavorite)
+        if (allowedActions == null) base else base.filter { it in allowedActions }
     }
     val viewConfiguration = LocalViewConfiguration.current
     Box(
@@ -183,7 +209,7 @@ internal fun BubbleActionMenuHost(
                             lastTapPosition = down.position
                         }
                     }
-                    if (!releasedBeforeLongPress) {
+                    if (!releasedBeforeLongPress && menuActions.isNotEmpty()) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         pressPosition = down.position
                         pressOffset = IntOffset(

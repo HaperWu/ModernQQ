@@ -1,3 +1,14 @@
+## 合并 PR #21（2027-01-02 13:43，已并入 main，未发新版）
+
+- 用户指令：`合并PR21`（m09970）。PR #21（taoxike，`fix/avatar-preview-qzone`，head `746c3e3`）基于 `280d529`（v1.3.3 之后），本地先与 `main`（`31b1133`，v1.3.4 已发版提交之后）试合并，**无冲突**，`app/build.gradle.kts` 与 `module.prop` 双方同为 `1.3.4` / `86` 自动合并一致。
+- 合入内容（20 个文件，Material 与 Miuix 同步改）：
+  1. 头像点击预览大图（优先 qlogo 方形原图，本地缓存 `modernqq_avatar_square/`，失败回退）、长按保存方形原图（png/gif/webp/jpg 魔数识别存 `Pictures/ModernQQ`，失败回退本地文件）；
+  2. `LocalMessageMenuAllowedActions` 长按菜单按消息类型过滤：`SYSTEM` / 只读聊天记录页 / 本地乐观消息仅允许「复制」，过滤占位文本，无动作不触发长按震动；
+  3. 文件点击与下载完成态：已下载直接外部打开不重播动画，未下载完成后回填 `mediaPath` 切「打开」图标并 `markFileDownloaded` 同步 `baseMessages`/`olderMessages`/`localMessages`；
+  4. 好友资料页新增「QQ 空间 · 查看空间」入口：`HostPageSource.openUserQzone(uin)`（接口默认 `false`）→ `QqBridge.openUserQzone` 走 `launchQZoneScheme` 原生路由，失败回退 `mqqapi://qzoneschema/` 与 `user.qzone.qq.com` H5；非好友/资料未就绪隐藏。
+- 构建验证：合并结果执行 `./gradlew :app:assembleRelease --console=plain`（`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2`）→ `BUILD SUCCESSFUL in 1m 29s`。
+- 版本与发布说明：按项目规则未 bump 版本号，`main` 仍为 `1.3.4` / `86`；已发布 tag `86-1.3.4` 指向发版提交 `5fe1da3`（不含 PR #21），因此 PR #21 的功能目前在 `main` 上待下次发版携带。
+
 ## 发版 v1.3.4（versionCode 86，tag `86-1.3.4`，2027-01-02 13:38）
 
 - 用户指令：`V1.3.4`（m09929）。包含 v1.3.3 之后的全部未提交改动：

@@ -336,6 +336,23 @@ fun ContactDetailScreen(
     val showProfilePlaceholders = isChatProfile && profile == null
     val profileLoading = showProfilePlaceholders && loading
     val profileLoadFailed = showProfilePlaceholders && loadFailed
+    // 好友 QQ 空间入口：优先用路由 uin / 群成员 uin / 资料 timId（须为纯数字 QQ 号）。
+    val qzoneUin = listOf(uin, targetMember?.uin.orEmpty(), pageDetail.timId)
+        .map { it.trim() }
+        .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+        .orEmpty()
+    val showQzoneEntry = !isSelf && dataLineKind == 0 && qzoneUin.isNotEmpty() &&
+        !profileLoading && !profileLoadFailed
+    val onOpenQzone: () -> Unit = {
+        val ok = AppDataSources.hostPageSource?.openUserQzone(qzoneUin) == true
+        if (!ok) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.profile_qzone_open_failed),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 
     when (LocalUiMode.current) {
         UiMode.Material -> ContactDetailMaterial(
@@ -365,6 +382,8 @@ fun ContactDetailScreen(
             showGroupPicker = showGroupPicker,
             onDismissGroupPicker = { showGroupPicker = false },
             onPickGroup = onPickGroup,
+            showQzoneEntry = showQzoneEntry,
+            onOpenQzone = onOpenQzone,
         )
 
         UiMode.Miuix -> ContactDetailMiuix(
@@ -394,6 +413,8 @@ fun ContactDetailScreen(
             showGroupPicker = showGroupPicker,
             onDismissGroupPicker = { showGroupPicker = false },
             onPickGroup = onPickGroup,
+            showQzoneEntry = showQzoneEntry,
+            onOpenQzone = onOpenQzone,
         )
     }
 }
