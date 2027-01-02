@@ -343,6 +343,22 @@ fun SettingPagerMiuix(
                                 onCheckedChange = actions.onSetNativeAlbumPicker,
                             )
                         },
+                        CardItem("showGroupMemberMeta") {
+                            SwitchPreference(
+                                title = stringResource(R.string.settings_group_member_meta),
+                                summary = stringResource(R.string.settings_group_member_meta_summary),
+                                startAction = {
+                                    Icon(
+                                        imageVector = Icons.Filled.AccountCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(end = 6.dp),
+                                        tint = colorScheme.onBackground,
+                                    )
+                                },
+                                checked = uiState.showGroupMemberMeta,
+                                onCheckedChange = actions.onSetShowGroupMemberMeta,
+                            )
+                        },
                         CardItem("notificationMode") {
                             MiuixDropdownPreference(
                                 title = stringResource(R.string.settings_notification_mode),

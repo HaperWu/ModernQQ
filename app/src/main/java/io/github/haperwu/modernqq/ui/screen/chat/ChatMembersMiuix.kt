@@ -59,6 +59,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import io.github.haperwu.modernqq.ui.component.rememberLocalImage
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -123,6 +129,7 @@ internal fun ChatMembersMiuix(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenMemberProfile: (ChatMember) -> Unit = {},
+    showGroupMemberMeta: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -347,6 +354,7 @@ internal fun ChatMembersMiuix(
                         items(filtered, key = { memberKey(it) }) { member ->
                             ChatMemberCardMiuix(
                                 member = member,
+                                showGroupMemberMeta = showGroupMemberMeta,
                                 onClick = {
                                     onSearchStatusChange(
                                         searchStatus.copy(
@@ -437,6 +445,7 @@ internal fun ChatMembersMiuix(
                         items(privilegedMembers, key = { "privileged_${memberKey(it)}" }) { member ->
                             ChatMemberCardMiuix(
                                 member = member,
+                                showGroupMemberMeta = showGroupMemberMeta,
                                 onClick = { onMemberClick(member) },
                                 showRoleBadge = true,
                                 canManage = canOperateMember(role, member),
@@ -471,6 +480,7 @@ internal fun ChatMembersMiuix(
                         items(groupMembers, key = { memberKey(it) }) { member ->
                             ChatMemberCardMiuix(
                                 member = member,
+                                showGroupMemberMeta = showGroupMemberMeta,
                                 onClick = { onMemberClick(member) },
                                 canManage = canOperateMember(role, member),
                                 canSetAdmin = canSetMemberAdmin(role, member),
@@ -826,6 +836,7 @@ private fun memberSheetBottomInset(): Dp =
 @Composable
 private fun ChatMemberCardMiuix(
     member: ChatMember,
+    showGroupMemberMeta: Boolean = true,
     onClick: () -> Unit,
     showRoleBadge: Boolean = false,
     canManage: Boolean = false,
@@ -873,13 +884,25 @@ private fun ChatMemberCardMiuix(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = member.name,
-                        fontSize = 15.sp,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showGroupMemberMeta && memberMetaCapsuleText(member).isNotBlank()) {
+                            GroupMemberLevelCapsuleMiuix(member)
+                        }
+                        Text(
+                            text = member.name,
+                            fontSize = 15.sp,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (showGroupMemberMeta) {
+                            GroupMemberHonorIconsMiuix(member, iconSize = 16.dp)
+                        }
+                    }
                     if (subtitle.isNotBlank()) {
                         Text(
                             text = subtitle,

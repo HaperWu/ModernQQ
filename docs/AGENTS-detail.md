@@ -58,18 +58,20 @@ app/src/main/java/io/github/haperwu/modernqq/
 # 拷贝 APK（按版本命名）
 cp app/build/outputs/apk/release/app-release.apk ModernQQ-vX.Y.Z.apk
 
-# 安装 + 重启 QQ（设备序列号见下）
-adb -s <DEVICE_SERIAL> install -r app/build/outputs/apk/release/app-release.apk
-adb -s <DEVICE_SERIAL> shell am force-stop com.tencent.mobileqq
-adb -s <DEVICE_SERIAL> shell am start -n com.tencent.mobileqq/com.tencent.mobileqq.activity.SplashActivity
+# 安装 + 重启 QQ（先 adb devices -l 确认当前目标设备序列号，用环境变量 SERIAL 传入，勿写死）
+export SERIAL=<DEVICE_SERIAL>   # 替换为当前目标机序列号，或设置 export ANDROID_SERIAL="$SERIAL"
+adb -s "$SERIAL" install -r app/build/outputs/apk/release/app-release.apk
+adb -s "$SERIAL" shell am force-stop com.tencent.mobileqq
+adb -s "$SERIAL" shell am start -n com.tencent.mobileqq/.activity.SplashActivity
 ```
 
 - **版本号**：以 `app/build.gradle.kts` 的 `versionName` + `versionCode` 为准（fork 后基线 **0.1.0 / 1**）；**只有用户明确要求发版时才递增，日常修复不要 bump 版本号**。
 - **Git**：按你的本地 Git 配置提交（如需签名可用 `git commit -S`）；
   发布时 `git tag -a vX.Y.Z -m "..."`。
 - **安装策略（用户已授权）**：构建成功后默认 **安装 + 强制停止 QQ + 重新打开**，不必每次询问；
-  但**不允许模拟点击/输入去做功能测试**，也不允许擅自启动其它页面。跑 adb 前确认设备：
-  把 `adb devices` 里你自己的测试机序列号填到上面的 `<DEVICE_SERIAL>`。
+  **允许用 `input tap/swipe/text/keyevent`、`am start`、uiautomator 手势等模拟点击/输入去做功能测试**（可主动导航到被测页面验证，功能验证时尽量只操作被测相关页面）。
+  跑 adb 前先执行 `adb devices -l` 确认目标机序列号，通过 `SERIAL` 环境变量传递，不要在文档或脚本里写死序列号。
+  注意：部分 ColorOS/OPPO 机型冷启动 `am start` 可能命中 AppQuickStart 预热进程绕过注入；若验证发现模块未挂载，再从桌面图标点开复验（见 `docs/QQ适配.md` 第 6.3 节）。
 - 独立 App 形态也应能编译/运行（所有 live source 为 null 时走示例数据或空态）。
 
 ## 4. 开发流程（建议）
@@ -78,7 +80,7 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.mobileqq/com.tencent.mobile
 2. **小步实现**：桥接与 UI 尽量拆成独立改动；改前先想好失败兜底（所有桥方法失败返回 false/null，绝不崩溃）。
 3. **本地编译**：`./gradlew :app:compileReleaseKotlin` 通过后再出包。
 4. **构建安装**：`./gradlew :app:assembleRelease` → `adb install -r` → force-stop QQ → 重新启动，真机回归。
-5. **真机验证**：功能由人工点击验证（不要用 adb 模拟点击/输入）；问题用 logcat（TAG `ModernQQ`）定位。
+5. **真机验证**：允许用 adb `input tap/swipe/text/keyevent` 等模拟点击/输入做功能验证（结合 `uiautomator dump` 取控件坐标、`screencap` 截图核对）；也可结合人工点按；问题用 logcat（TAG `ModernQQ`）定位。
 6. **提交发布**：一个功能/修复一个 commit；只有用户明确要求发版时才递增 `versionName`/`versionCode` 并打 annotated tag，根目录 APK 不入库。
 
 ## 5. UI 规范
@@ -223,7 +225,7 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.mobileqq/com.tencent.mobile
   `applyChats` 等值短路；`ChatActions.onListScrollStateChange` 由两个首页列表上报 `isScrollInProgress`。
   **不要**恢复"滚动暂停动图/图片加载"（用户明确要求保留）；但 `basicMarquee` 跑马灯在滚动中会暂停（布局/动画开销），停手恢复。
 - **验证方法**：分 UI 模式单独测——先切到目标模式、等 3~5s 预热、`adb shell dumpsys gfxinfo com.tencent.mobileqq reset`、
-  让用户连续滑动 6s、再 `dumpsys gfxinfo` 读 janky/p90/p95/p99/Slow UI；不要混入切换 UI/页面转场的帧。
+  用 `input swipe` 连续模拟滑动 6s（或手动滑动）后 `dumpsys gfxinfo` 读 janky/p90/p95/p99/Slow UI；不要混入切换 UI/页面转场的帧。
 
 ### Phase 2（已基本完成）
 已把 Miuix 顶栏/底栏/弹窗/Sheet 迁移到 `miuix-glass`：`GlassTopAppBar`（`HyperTopAppBar`）、`GlassNavigationBar`、`GlassPopup`/`GlassTransformPopup`（长按菜单/顶栏菜单，支持预测性返回）、`GlassDialog`/`GlassBottomSheet`、`GlassDropdownPreference`、`GlassSegmentedTabRow`；页面通过 `rememberPageBackdrop`/`LocalPageBackdrop` 采样，`isRuntimeShaderSupported()` 为 false 时自动回退纯色。主题外观页提供 example Layout 的同款设置（显示顶栏/顶栏风格/显示底栏/导航栏模式/悬浮底栏等）。
@@ -259,7 +261,7 @@ adb -s <DEVICE_SERIAL> shell am start -n com.tencent.mobileqq/com.tencent.mobile
 ## 7. 设备与验证
 
 - 测试机：一台已 root / 装了 LSPosed 的 Android 设备（Android 14+，adb 连接；具体序列号不写进文档）。
-- 用户授权范围：**安装 + force-stop + 启动 App**；**不模拟点击/手势**，功能验证由用户点或用户授权后截图/日志取证。
+- 用户授权范围：**安装 + force-stop + 启动 App**，以及**允许用 `input tap/swipe/text/keyevent` 等模拟点击/手势**做功能测试；结合 `uiautomator dump`、截图与日志取证（测试完清理临时测试钩子）。
 - 拉截图：`adb -s <serial> exec-out screencap -p > x.png` 或从 `/sdcard/Pictures/Screenshots/` pull 最新图。
 - 拉日志：`adb -s <serial> logcat -d | grep -aE 'ModernQQ|ime:|emoji:|perf:'`。
 - 常见随机问题先怀疑：宿主窗口焦点/IME、NavDisplay 组合重建、缓存竞争、QQ 产品权限。

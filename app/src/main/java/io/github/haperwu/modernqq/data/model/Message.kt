@@ -309,6 +309,19 @@ data class ChatMember(
     val isMe: Boolean = false,
     /** 群名片（无名片时为空串；`name` 已是 名片→备注→昵称 的回退显示名）。 */
     val cardName: String = "",
+    /** 群活跃等级（MemberInfo.memberRealLevel，0 表示无等级/未知）。 */
+    val memberLevel: Int = 0,
+    /** 群专属头衔（MemberInfo.memberSpecialTitle，已去控制字符；无则为空串）。 */
+    val specialTitle: String = "",
+    /** 群荣誉铭牌（按 QQ 默认优先级排序，最多 3 枚，iconPath 为本地缓存路径）。 */
+    val honorBadges: List<ChatMemberHonorBadge> = emptyList(),
+)
+
+@Immutable
+data class ChatMemberHonorBadge(
+    val id: Int,
+    val name: String,
+    val iconPath: String,
 )
 
 /** 一条群公告（来自 QQ 的群公告 feeds 缓存，含历史公告）。 */

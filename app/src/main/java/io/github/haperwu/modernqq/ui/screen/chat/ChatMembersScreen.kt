@@ -48,6 +48,7 @@ fun ChatMembersScreen(chatId: String) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val isHost = AppDataSources.hasLiveDataSource
+    val showGroupMemberMeta = rememberShowGroupMemberMeta()
     var members by remember(chatId) { mutableStateOf<List<ChatMember>>(emptyList()) }
     var groupName by remember(chatId) { mutableStateOf("") }
     var loading by remember(chatId) { mutableStateOf(isHost) }
@@ -147,6 +148,7 @@ fun ChatMembersScreen(chatId: String) {
             onBack = onBack,
             onRefresh = { refreshTick += 1 },
             onOpenMemberProfile = onOpenMemberProfile,
+            showGroupMemberMeta = showGroupMemberMeta,
         )
         UiMode.Material -> ChatMembersMaterial(
             groupName = groupName,
@@ -156,6 +158,7 @@ fun ChatMembersScreen(chatId: String) {
             onBack = onBack,
             onRefresh = { refreshTick += 1 },
             onOpenMemberProfile = onOpenMemberProfile,
+            showGroupMemberMeta = showGroupMemberMeta,
         )
     }
 }

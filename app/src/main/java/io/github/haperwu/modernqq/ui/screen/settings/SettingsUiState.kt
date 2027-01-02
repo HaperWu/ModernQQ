@@ -84,6 +84,7 @@ data class SettingsUiState(
     /** 允许点击任意系统消息查看原文（XML/JSON 等原始载荷）。 */
     val enableViewSystemRaw: Boolean = false,
     val enableNativeAlbumPicker: Boolean = true,
+    val showGroupMemberMeta: Boolean = true,
 )
 
 @Immutable
@@ -112,4 +113,5 @@ data class SettingsScreenActions(
     val onSetAntiRecall: (Boolean) -> Unit = {},
     val onSetViewSystemRaw: (Boolean) -> Unit = {},
     val onSetNativeAlbumPicker: (Boolean) -> Unit = {},
+    val onSetShowGroupMemberMeta: (Boolean) -> Unit = {},
 )

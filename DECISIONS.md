@@ -118,7 +118,7 @@
 - 选择：
   - 装机脚本 `tools/install_and_enable.sh` 六步完成安装/注册/重启，幂等
   - 快速迭代时手动改 `modules.apk_path`（重装后路径必变）后 `am force-stop com.tencent.mobileqq`
-  - **不模拟点击/输入**，功能由用户点、用 `logcat`（TAG `ModernQQ`）+ `uiautomator dump` + `screencap` 取证
+  - ~~**不模拟点击/输入**，功能由用户点~~（**已于 2027-01-02 废止**，现允许 `input tap/swipe` 等模拟交互做功能测试，见文末「放开模拟点击」决策）；取证用 `logcat`（TAG `ModernQQ`）+ `uiautomator dump` + `screencap`
 - 原因：db 直接改是唯一可行通路（无管理器 APK）；脚本点按与真实手指输入在 IME/滚动上行为不同，验证价值低且可能误判。
 - 影响文件：`tools/install_and_enable.sh`、`tools/lspd_enable.py`
 
@@ -271,3 +271,34 @@
 - **原因**：与官方 `MsgUtil` 的 `PicElement.isFlashPic = Boolean.valueOf(isFlashPic)` 实现一致；复用成熟的缓存 staging 与发送链路，零新增内核接口。真机验证落地消息 `subMsgType=8194`（8192+2）且原生/模块均识别为闪照。
 - **影响文件**：`AppDataSources.kt`、`QqBridge.kt`、`ChatHalfAlbumPanel.kt`、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`。
 
+## 决策 17：群成员等级 / 头衔 / 铭牌读取自 `getAllMemberListV2` 的 `MemberInfo` 本地字段（issue #5，2027-01-02）
+
+- **背景**：用户要求群成员列表显示等级、头衔与铭牌（GitHub issue #5）。此前探针验证发现 `getMemberExtInfo` 在大 uin 列表（如 1597 人群全量）调用下会同步阻塞挂起线程超时；而 `getAllMemberListV2`（返回 `infos: Map<Long, MemberInfo>`）在 1597 人规模实测 ~3s 返回，且单进程缓存后零额外网络请求。
+- **选择**：
+  1. 在唯一成员构造点 `QqBridge.queryGroupMembersBlocking` 直接从 `MemberInfo` 读取 `getMemberRealLevel`（0..100，`memberLevel`）、`getMemberSpecialTitle`（经 `GroupHonorParser.cleanSpecialTitle` 清洗控制符/私用区/Latin 扩展乱码且保留 emoji 代理对）和 `getGroupHonor: ByteArray`（`GroupHonorParser.parseBadgeIds` 按 protobuf tag 8 非打包 varint / tag 10 packed varint 解析，忽略 tag 16 level 字段，映射到 `GroupHonorParser.DEFAULT_BADGES` 静态表并按 QQ 展示优先级排序取前 3）。
+  2. 铭牌定义取自 QQ `troop/honor/config/b` 默认配置表（10 项：龙王 id=1、善财福禄寿 id=14、群聊之火 id=2、群聊炽焰 id=3、快乐源泉 id=6、学术新星 id=7、顶尖学霸 id=8、至尊学神 id=9、一笔当先 id=10、壕礼皇冠 id=13）。图标 URL 由 `QqBridge.honorBadgeIconPath` 在单线程 daemon executor 上后台下载到宿主 `cacheDir/modernqq_honor/badge_<id>.png`（`.tmp` 写完原子 rename），立即返回目标路径给 UI，UI 用 `rememberLocalImage(..., retryWhileMissing = true)` 解码并显示。
+  3. 模型 `ChatMember` 新增带默认值的 `memberLevel: Int = 0`、`specialTitle: String = ""`、`honorBadges: List<ChatMemberHonorBadge> = emptyList()`，保持其他构造点与示例数据兼容；Miuix 与 Material 双套成员页同步新增等级/头衔/铭牌行，双端一致展示。不实现 `getMemberExtInfo` 扩展资料网络接口，避免阻塞与启动稳定性风险。
+- **原因**：原生内核接口大批量同步阻塞会导致成员列表超时和进程挂起线程；`getAllMemberListV2` 本地已带这三个字段，代价低、覆盖全量成员。实测 1598 人群：withLevel=906、withTitle=12（清洗后干净头衔，含 emoji `💩务大臣`）、withBadge=10。
+- **图标加载与刷新**：`honorBadgeIconPath` 先校验缓存文件 `>100B` 且 `BitmapFactory.inJustDecodeBounds` 宽高有效（防把 CDN HTML 错误页当图标缓存）；下载到 `.tmp` 校验图片解码有效后再原子 `renameTo` 到目标文件，成功后回调 `LocalImageCache.notifyFileUpdated(path)` 清除该文件的内存缓存前缀并 bump `refreshVersion`，配合 `rememberLocalImage(..., retryWhileMissing = true)` 让首次打开时尚未下载完的行在图片落盘后自动补图。铭牌图标显示尺寸为 `16.dp`（`ContentScale.Fit`），多枚铭牌并排，解码失败时降级显示铭牌名称小胶囊。
+- **影响文件**：`app/src/main/java/io/github/haperwu/modernqq/xposed/GroupHonorParser.kt`（新）、`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`、`app/src/main/java/io/github/haperwu/modernqq/data/model/Message.kt`、`app/src/main/java/io/github/haperwu/modernqq/ui/component/LocalBitmap.kt`、`app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatMembersMiuix.kt`、`app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatMembersMaterial.kt`。
+
+## 决策 18：群成员元数据「显示在用户名旁」用非阻塞缓存映射、共享双端组件与 prefs 监听开关（2027-01-02）
+
+- **背景**：issue #5 第一版把等级/头衔/铭牌放在成员行名称下方，用户要求对齐原版 QQ 放到「用户名旁」，同时覆盖聊天页消息发送者昵称旁，并加设置开关。若直接复用 `ChatDetailScreen` 已有的 `loadGroupMemberRoles` 或 `loadGroupMembers` 取 `ChatMember`，在群成员缓存未命中时会触发 `ensureGroupMembersForManage` / `queryGroupMembersBlocking` 同步内核查询（最坏阻塞数秒）。
+- **选择**：
+  1. 在 `ChatSource` 新增默认空实现的 `loadGroupMembersCached(chatId)`，桥接 `QqBridge.loadGroupMembersCached` 只走非阻塞 `groupMembersFast`（只读缓存，过期/缺失由后台 executor 刷新并广播 `DataUpdate.Kind.MEMBERS`）。`ChatDetailScreen` 在开关开启且为群聊时订阅 `LiveEvents.dataUpdates` 的 MEMBERS 事件重建 `uid / uin / "name:显示名"` 三级 key 映射，绝不阻塞主线程或进入会话路径。
+  2. 共享组件文件 `ui/screen/chat/GroupMemberMetaInline.kt` 同时提供 Material 与 Miuix 两套胶囊与铭牌图标组合（尺寸、配色逻辑、最大宽度、省略规则一致），供聊天页和群成员页共同调用，避免双端手抄后样式漂移。
+  3. 设置开关 `show_group_member_meta`（默认 true）通过 `rememberShowGroupMemberMeta()` 直接注册宿主全局 `settings` prefs（`HostSettingsPrefs`）的 `OnSharedPreferenceChangeListener` 读取。`HostSettingsPrefs` 写入时同步 `notifyChanged`，返回上一级立即触发重组，无需等 Activity `ON_RESUME`，也不依赖路由 `UiState` 全量刷新。
+  4. 胶囊配色：有 `specialTitle` 时用 6 色 QQ 预设色系按 `specialTitle.hashCode()` 稳定取色（同一头衔颜色恒定，因内核 `MemberInfo`/`MemberExtInfo` 均不提供头衔颜色字符串字段）；无专属头衔时用灰色底 `Color(0xFFA3A5AC)` + 默认等级称号映射（1..10 青铜、11..20 白银、21..30 黄金、31..40 铂金、41..50 钻石、>50 王者）。
+- **原因**：既不改变聊天页已有的 `memberRoles` 角色徽标语义（避免触发额外同步成员查询），又能让群等级/专属头衔/铭牌在成员列表和聊天页一致、即时地跟随开关切换；稳定配色比随机色更可预期。
+- **影响文件**：`AppDataSources.kt`、`QqBridge.kt`、`SettingsRepository.kt`、`SettingsRepositoryImpl.kt`、`SettingsUiState.kt`、`SettingsViewModel.kt`、`SettingsScreen.kt`、`SettingsMaterial.kt`、`SettingsMiuix.kt`、`res/values/strings.xml`、`GroupMemberMetaInline.kt`（新）、`ChatDetailScreen.kt`、`ChatDetailMaterial.kt`、`ChatDetailMiuix.kt`、`ChatMembersScreen.kt`、`ChatMembersMaterial.kt`、`ChatMembersMiuix.kt`。
+
+## 决策：放开模拟点击/输入测试、常用命令与装机脚本不写死设备序列号（2027-01-02，取代决策 6 中「不模拟点击/输入」约定）
+
+- **背景**：原先 `AGENTS.md` 规则 10、`docs/AGENTS-detail.md` 第 3/4/7 节、`DECISIONS.md` 决策 6 及 `HANDOFF.md` 测试小节均禁止模拟点击/输入，导致 AI 需要反复让用户手动点按验收（尤其在二级页深处或需滚动到的开关处完全无法自测）；同时 `AGENTS.md` 常用命令与 `tools/install_and_enable.sh` 写死 `3B157N001GB00000`（旧机序列号，现有多台设备交替连接，存在误装到错误手机的隐患），`AGENTS.md` 关键文件描述也残留早期版本号/行数。
+- **选择**：
+  1. 允许 AI 在功能测试中使用 `input tap/swipe/text/keyevent`、uiautomator 手势或受控测试钩子完成点击、滑动、表单输入与页面导航，并用 `logcat` / `uiautomator dump` / `screencap` 取证；测试结束清理临时钩子。保留 `docs/QQ适配.md` 中「部分机型 `am start` 冷启动可能因预加载绕过注入」的提示作为排障注意事项而非禁止模拟启动的规定。
+  2. 文档常用命令统一使用环境变量 `SERIAL`（或 `ANDROID_SERIAL`），运行前先 `adb devices` 确认目标机。`tools/install_and_enable.sh` 去掉硬编码默认序列号 `3B157N001GB00000`，目标设备解析顺序为：第 1 个参数 > `ANDROID_SERIAL` > `adb devices` 中恰好 1 台在线 `device` 状态设备；多台在线或 0 台时明确报错并提示指定序列号（不盲猜设备）。
+  3. 顺带清理 `AGENTS.md` 中过时的版本号、行号与 `module.prop` 滞后说明，改为指向源码为准；补充中立 Hook API、`ModuleLifecycle` 与 Zygisk 入口文件说明。
+- **原因**：消除不同文档之间互相矛盾的规则导致 AI 误拒测试的问题；避免多设备环境下写死序列号引发误装/误操作手机；减少随代码演进而失效的硬编码行数/版本描述。
+- **影响文件**：`AGENTS.md`、`docs/AGENTS-detail.md`、`tools/install_and_enable.sh`、`DECISIONS.md`、`HANDOFF.md`、`TODO.md`。

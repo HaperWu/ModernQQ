@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -74,6 +75,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
+import io.github.haperwu.modernqq.ui.component.rememberLocalImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,6 +115,7 @@ internal fun ChatMembersMaterial(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenMemberProfile: (ChatMember) -> Unit = {},
+    showGroupMemberMeta: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -235,6 +241,7 @@ internal fun ChatMembersMaterial(
                     } else {
                         MemberListMaterial(
                             groups = groups,
+                            showGroupMemberMeta = showGroupMemberMeta,
                             bottomPadding = bottomPadding,
                             loading = loading,
                             memberCount = 0,
@@ -259,6 +266,7 @@ internal fun ChatMembersMaterial(
     ) { innerPadding ->
         MemberListMaterial(
             groups = groups,
+            showGroupMemberMeta = showGroupMemberMeta,
             bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             loading = loading,
             memberCount = members.size,
@@ -362,6 +370,7 @@ private fun MemberListMaterial(
     modifier: Modifier = Modifier,
     memberCount: Int = 0,
     privilegedMembers: List<ChatMember> = emptyList(),
+    showGroupMemberMeta: Boolean = true,
 ) {
     if (loading && groups.isEmpty()) {
         Box(
@@ -394,6 +403,7 @@ private fun MemberListMaterial(
                         item(key = "privileged_${memberKey(member)}") {
                             ChatMemberRowMaterial(
                                 member = member,
+                                showGroupMemberMeta = showGroupMemberMeta,
                                 onClick = { onMemberClick(member) },
                                 showRoleBadge = true,
                                 canManage = canOperateMember(role, member),
@@ -431,6 +441,7 @@ private fun MemberListMaterial(
                 SegmentedItem(index = index, count = groupMembers.size) {
                     ChatMemberRowMaterial(
                         member = member,
+                        showGroupMemberMeta = showGroupMemberMeta,
                         onClick = { onMemberClick(member) },
                         canManage = canOperateMember(role, member),
                         canSetAdmin = canSetMemberAdmin(role, member),
@@ -462,6 +473,7 @@ internal fun memberSubtitle(member: ChatMember): String {
 @Composable
 private fun ChatMemberRowMaterial(
     member: ChatMember,
+    showGroupMemberMeta: Boolean = true,
     onClick: () -> Unit,
     showRoleBadge: Boolean = false,
     canManage: Boolean = false,
@@ -495,11 +507,23 @@ private fun ChatMemberRowMaterial(
                 )
             },
             headlineContent = {
-                Text(
-                    text = member.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (showGroupMemberMeta && memberMetaCapsuleText(member).isNotBlank()) {
+                        GroupMemberLevelCapsuleMaterial(member)
+                    }
+                    Text(
+                        text = member.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (showGroupMemberMeta) {
+                        GroupMemberHonorIconsMaterial(member, iconSize = 16.dp)
+                    }
+                }
             },
             supportingContent = if (subtitle.isNotBlank()) {
                 {

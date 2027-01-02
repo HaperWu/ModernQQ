@@ -215,6 +215,8 @@
     <string name="settings_view_system_raw_summary">开启后点击聊天里的任意系统消息（灰条）即可查看 XML/JSON 等原始内容</string>
     <string name="settings_native_album_picker">原版半屏图片选择</string>
     <string name="settings_native_album_picker_summary">聊天「相册」使用参考原版样式的内置半屏相册面板，关闭则回退系统相册</string>
+    <string name="settings_group_member_meta">群成员等级、头衔与铭牌显示在用户名旁</string>
+    <string name="settings_group_member_meta_summary">在群成员列表和聊天消息发送者昵称旁显示群等级、专属头衔与荣誉铭牌</string>
     <string name="chat_flash_pic_badge">闪照</string>
     <string name="profile_qzone">QQ 空间</string>
     <string name="contact_qzone_view">查看空间</string>

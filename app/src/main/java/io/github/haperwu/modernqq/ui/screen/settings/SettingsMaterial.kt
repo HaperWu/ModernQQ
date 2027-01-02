@@ -268,6 +268,15 @@ fun SettingPagerMaterial(
                         )
                     },
                     {
+                        SegmentedSwitchItem(
+                            icon = Icons.Filled.AccountCircle,
+                            title = stringResource(id = R.string.settings_group_member_meta),
+                            summary = stringResource(id = R.string.settings_group_member_meta_summary),
+                            checked = uiState.showGroupMemberMeta,
+                            onCheckedChange = actions.onSetShowGroupMemberMeta,
+                        )
+                    },
+                    {
                         SegmentedDropdownItem(
                             icon = Icons.Filled.Notifications,
                             title = stringResource(id = R.string.settings_notification_mode),

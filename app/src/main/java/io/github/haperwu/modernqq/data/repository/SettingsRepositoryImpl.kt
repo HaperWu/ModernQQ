@@ -38,6 +38,8 @@ const val KEY_ENABLE_ANTI_RECALL = "enable_anti_recall"
 const val KEY_ENABLE_VIEW_SYSTEM_RAW = "enable_view_system_raw"
 /** 聊天「相册」优先使用 QQ 原版半屏选图页开关（默认开）。 */
 const val KEY_ENABLE_NATIVE_ALBUM_PICKER = "enable_native_album_picker"
+/** 群成员等级、头衔与铭牌显示在用户名旁开关（默认开）。 */
+const val KEY_SHOW_GROUP_MEMBER_META = "show_group_member_meta"
 val NOTIFICATION_HISTORY_LIMITS = 1..10
 const val NOTIFICATION_HISTORY_LIMIT_MIN = 1
 const val NOTIFICATION_HISTORY_LIMIT_MAX = 10
@@ -267,6 +269,10 @@ class SettingsRepositoryImpl : SettingsRepository {
     override var enableNativeAlbumPicker: Boolean
         get() = prefs.getBoolean(KEY_ENABLE_NATIVE_ALBUM_PICKER, true)
         set(value) = prefs.edit { putBoolean(KEY_ENABLE_NATIVE_ALBUM_PICKER, value) }
+
+    override var showGroupMemberMeta: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_GROUP_MEMBER_META, true)
+        set(value) = prefs.edit { putBoolean(KEY_SHOW_GROUP_MEMBER_META, value) }
 }
 
 /** 监听 UI 相关设置项的变化。 */

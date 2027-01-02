@@ -2,6 +2,7 @@
 # 安装 ModernQQ 到设备，并在 LSPosed 里注册 + 启用（作用域 = com.tencent.mobileqq）。
 #
 #   ./tools/install_and_enable.sh [serial]
+#   未传 serial 时依次取 $ANDROID_SERIAL；再否则若 adb devices 恰好有 1 台在线设备则自动选它；多台在线时报错并提示显式传入。
 #
 # 原理（与 qqmoremd 同款流程）：
 #   LSPosed v2.x 把「模块是否启用 / 作用域」记在 /data/adb/lspd/config/modules_config.db 里。
@@ -9,11 +10,27 @@
 #     设备 → 拉取 db(+wal+shm) → 本机 python 改写 → 推回单个 db → 删掉残留 -wal/-shm
 #     → 重启手机让 LSPosed 重新加载配置。
 #
-# 只做「安装 + 注册 + 启用 + 重启」，不模拟任何点击/输入；界面验收由用户点。
+# 只做「安装 + 注册 + 启用 + 重启」；重启后可通过 input tap/swipe 等模拟交互或手动方式验收界面。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SERIAL="${1:-${ANDROID_SERIAL:-3B157N001GB00000}}"
+resolve_serial() {
+  local s="${1:-${ANDROID_SERIAL:-}}"
+  if [ -z "$s" ]; then
+    local online
+    online="$(command adb devices | awk 'NR > 1 && $2 == "device" {print $1}')"
+    if [ "$(printf '%s\n' "$online" | sed '/^$/d' | wc -l)" -eq 1 ]; then
+      s="$(printf '%s\n' "$online" | sed '/^$/d' | head -1)"
+    fi
+  fi
+  if [ -z "$s" ]; then
+    echo "未指定目标设备序列号。请先运行 adb devices -l，然后执行：$0 <serial>（或设置 ANDROID_SERIAL）。" >&2
+    command adb devices >&2
+    exit 1
+  fi
+  printf '%s' "$s"
+}
+SERIAL="$(resolve_serial "${1:-}")"
 PKG="io.github.haperwu.modernqq"
 SCOPE="com.tencent.mobileqq"
 APK="${ROOT}/app/build/outputs/apk/release/app-release.apk"

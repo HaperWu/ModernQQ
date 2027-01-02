@@ -78,6 +78,7 @@ class SettingsViewModel(
                     enableAntiRecall = repo.enableAntiRecall,
                     enableViewSystemRaw = repo.enableViewSystemRaw,
                     enableNativeAlbumPicker = repo.enableNativeAlbumPicker,
+                    showGroupMemberMeta = repo.showGroupMemberMeta,
                 )
             }
         }
@@ -181,6 +182,11 @@ class SettingsViewModel(
     fun setNativeAlbumPicker(enabled: Boolean) {
         repo.enableNativeAlbumPicker = enabled
         _uiState.update { it.copy(enableNativeAlbumPicker = enabled) }
+    }
+
+    fun setShowGroupMemberMeta(enabled: Boolean) {
+        repo.showGroupMemberMeta = enabled
+        _uiState.update { it.copy(showGroupMemberMeta = enabled) }
     }
 
     fun setDoubleTapPlusOne(enabled: Boolean) {

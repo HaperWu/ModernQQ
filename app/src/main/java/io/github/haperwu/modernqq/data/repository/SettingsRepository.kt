@@ -86,4 +86,6 @@ interface SettingsRepository {
     var enableViewSystemRaw: Boolean
     /** 聊天「相册」优先使用 QQ 原版半屏选图页（默认开，不可用时回退系统相册）。 */
     var enableNativeAlbumPicker: Boolean
+    /** 群成员等级、头衔与铭牌显示在用户名旁（默认开，在群成员列表和聊天消息发送者昵称旁显示群等级/专属头衔/荣誉铭牌）。 */
+    var showGroupMemberMeta: Boolean
 }

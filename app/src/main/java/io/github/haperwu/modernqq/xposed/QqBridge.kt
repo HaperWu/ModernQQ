@@ -15,6 +15,7 @@ import io.github.haperwu.modernqq.data.model.ChatInfoData
 import io.github.haperwu.modernqq.data.model.ChatAt
 import io.github.haperwu.modernqq.data.model.ChatItem
 import io.github.haperwu.modernqq.data.model.ChatMember
+import io.github.haperwu.modernqq.data.model.ChatMemberHonorBadge
 import io.github.haperwu.modernqq.data.model.ChatMessage
 import io.github.haperwu.modernqq.data.model.ChatMessageType
 import io.github.haperwu.modernqq.data.model.ChatSendState
@@ -17877,6 +17878,89 @@ internal object QqBridge {
         return null
     }
 
+    private val honorBadgeIconRequested = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val honorBadgeIconReady = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private val honorBadgeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "modernqq-honor-icon").apply { isDaemon = true }
+    }
+
+    /** 校验本地文件是可解码图片（防止把 HTTP 错误 HTML/XML 当作铭牌缓存永久命中）。 */
+    private fun isValidIconImage(file: java.io.File): Boolean {
+        if (!file.isFile || file.length() <= 100L) return false
+        return runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+            bounds.outWidth > 0 && bounds.outHeight > 0
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 铭牌小图本地缓存（cacheDir/modernqq_honor/badge_<id>.png）。
+     * 未命中时后台单线程原子下载并返回目标路径；下载完成后通知 [LocalImageCache] 让当前可见的 UI 立即重解码。
+     */
+    private fun honorBadgeIconPath(badgeId: Int, url: String): String? {
+        return runCatching {
+            val context = appContext() ?: return@runCatching null
+            val dir = java.io.File(context.cacheDir, "modernqq_honor")
+            val target = java.io.File(dir, "badge_$badgeId.png")
+            if (badgeId in honorBadgeIconReady || isValidIconImage(target)) {
+                honorBadgeIconReady.add(badgeId)
+                return@runCatching target.absolutePath
+            }
+            if (!isMappingSideEffectsSuppressed() && honorBadgeIconRequested.add(badgeId)) {
+                honorBadgeExecutor.execute {
+                    val tmp = java.io.File(dir, "badge_$badgeId.tmp")
+                    var ok = false
+                    try {
+                        dir.mkdirs()
+                        tmp.delete()
+                        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                        try {
+                            connection.connectTimeout = 4_000
+                            connection.readTimeout = 4_000
+                            connection.instanceFollowRedirects = true
+                            connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+                            connection.inputStream.use { input ->
+                                java.io.FileOutputStream(tmp).use { output ->
+                                    val buffer = ByteArray(8 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        total += read
+                                        if (total > 2L * 1024 * 1024) throw java.io.IOException("icon too large")
+                                        output.write(buffer, 0, read)
+                                    }
+                                    output.flush()
+                                }
+                            }
+                        } finally {
+                            connection.disconnect()
+                        }
+                        if (isValidIconImage(tmp)) {
+                            if (target.exists()) target.delete()
+                            ok = tmp.renameTo(target)
+                        }
+                        if (!ok) {
+                            Log.w(TAG, "honorBadge: download or save invalid badgeId=$badgeId")
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "honorBadge: download failed badgeId=$badgeId: ${t.message}")
+                    } finally {
+                        if (!ok) {
+                            tmp.delete()
+                            honorBadgeIconRequested.remove(badgeId)
+                        } else {
+                            honorBadgeIconReady.add(badgeId)
+                            io.github.haperwu.modernqq.ui.component.LocalImageCache.notifyFileUpdated(target.absolutePath)
+                        }
+                    }
+                }
+            }
+            target.absolutePath
+        }.getOrNull()
+    }
+
     /** 群成员列表（getAllMemberListV2，一次拉全量）。 */
     private fun queryGroupMembersBlocking(
         cl: ClassLoader,
@@ -17900,6 +17984,13 @@ internal object QqBridge {
         @Suppress("UNCHECKED_CAST")
         val infos = invokeGetter(listResult, "getInfos") as? Map<*, *> ?: return emptyList()
         val roleCounts = LinkedHashMap<String, Int>()
+        // 同一批 MemberInfo 同类型：预解析 3 个新 getter 的 Method（含 null 负缓存语义，避免 1597 人逐个 getMethod / NoSuchMethodException）。
+        val memberInfoClass = infos.values.firstOrNull { it != null }?.javaClass
+        val memberLevelMethod = memberInfoClass?.let { c -> runCatching { c.getMethod("getMemberRealLevel") }.getOrNull() }
+        val specialTitleMethod = memberInfoClass?.let { c -> runCatching { c.getMethod("getMemberSpecialTitle") }.getOrNull() }
+        val groupHonorMethod = memberInfoClass?.let { c -> runCatching { c.getMethod("getGroupHonor") }.getOrNull() }
+        // 铭牌路径按 badgeId 在单轮内 memoize（默认表最多 10 种），避免按人数重复 stat/mkdirs。
+        val honorPathMemo = HashMap<Int, String>()
         val members = infos.values.mapNotNull { info ->
             if (info == null) return@mapNotNull null
             val uid = invokeGetter(info, "getUid") as? String ?: ""
@@ -17943,6 +18034,20 @@ internal object QqBridge {
             val avatar = memberAvatarPath(uid, uin)
                 ?: (invokeGetter(info, "getAvatarPath") as? String)?.takeIf { pathUsable(it) }
                 ?: userAvatarPath(uid, uin)
+            val memberLevel = ((memberLevelMethod?.let { m -> runCatching { m.invoke(info) }.getOrNull() } as? Number)?.toInt() ?: 0)
+                .coerceIn(0, 100)
+            val specialTitle = GroupHonorParser.cleanSpecialTitle(
+                specialTitleMethod?.let { m -> runCatching { m.invoke(info) }.getOrNull() } as? String,
+            )
+            val groupHonorBytes = groupHonorMethod?.let { m -> runCatching { m.invoke(info) }.getOrNull() } as? ByteArray
+            val badgeIds = GroupHonorParser.sortedKnownIds(
+                runCatching { GroupHonorParser.parseBadgeIds(groupHonorBytes) }.getOrDefault(emptyList()),
+            )
+            val honorBadges = badgeIds.take(3).mapNotNull { bid ->
+                val def = GroupHonorParser.DEFAULT_BADGES[bid] ?: return@mapNotNull null
+                val iconPath = honorPathMemo[bid] ?: (honorBadgeIconPath(bid, def.iconUrl) ?: return@mapNotNull null).also { honorPathMemo[bid] = it }
+                ChatMemberHonorBadge(bid, def.name, iconPath)
+            }
             ChatMember(
                 name = name,
                 avatarSeed = seedFor(uin, uid.hashCode() and 0x7fffffff),
@@ -17953,6 +18058,9 @@ internal object QqBridge {
                 isAdmin = isAdmin,
                 isMe = uid == myUid,
                 cardName = card.orEmpty(),
+                memberLevel = memberLevel,
+                specialTitle = specialTitle,
+                honorBadges = honorBadges,
             )
         }
         if (roleCounts.isNotEmpty()) {
@@ -18085,6 +18193,21 @@ internal object QqBridge {
             Log.w(TAG, "groupRoles($chatId) failed: ${t.javaClass.simpleName} ${t.message}")
             null
         }
+    }
+
+    /**
+     * 非阻塞群成员列表（聊天发送者昵称旁等级/头衔/铭牌）：只读缓存，缺失时由
+     * [groupMembersFast] 后台刷新并通过 LiveEvents MEMBERS 事件通知 UI 重新读取。
+     */
+    fun loadGroupMembersCached(chatId: String): List<ChatMember>? {
+        if (!isHost) return null
+        return runCatching {
+            val groupCode = groupCodeFor(chatId)
+                ?: chatMeta[chatId]?.groupCode
+                ?: chatId.split('_').getOrNull(2)?.toLongOrNull()
+                ?: 0L
+            groupMembersFast(groupCode).ifEmpty { null }
+        }.getOrNull()
     }
 
     private fun ensureGroupMembersForManage(chatId: String): List<ChatMember> {
@@ -34079,6 +34202,9 @@ internal class QqChatSource : ChatSource {
 
     override fun loadGroupMemberRoles(chatId: String): Map<String, GroupMemberRole>? =
         QqBridge.loadGroupMemberRoles(chatId)
+
+    override fun loadGroupMembersCached(chatId: String): List<ChatMember>? =
+        QqBridge.loadGroupMembersCached(chatId)
 }
 
 /** 宿主里的真实好友/联系人数据源。 */

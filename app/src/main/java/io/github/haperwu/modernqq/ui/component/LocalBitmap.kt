@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +42,25 @@ object LocalImageCache {
     private val cache = LinkedHashMap<String, ImageBitmap>(16, 0.75f, true)
     private var usedBytes = 0L
 
+    /** 文件在后台写入完成后自增，驱动正在显示该路径且尚未出图的 Composable 立即重解码。 */
+    private val refreshVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    fun observeRefreshVersion() = refreshVersion
+
+    fun notifyFileUpdated(path: String) {
+        synchronized(cache) {
+            val iterator = cache.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key.startsWith("$path@")) {
+                    usedBytes -= bytesOf(entry.value)
+                    iterator.remove()
+                }
+            }
+        }
+        refreshVersion.value = refreshVersion.value + 1
+    }
+
     fun get(path: String, maxDimension: Int): ImageBitmap? = synchronized(cache) {
         cache[key(path, maxDimension)]
     }
@@ -76,11 +96,13 @@ fun rememberLocalImage(
     retryWhileMissing: Boolean = false,
 ): ImageBitmap? {
     if (path.isNullOrBlank()) return null
+    val refreshVersion by LocalImageCache.observeRefreshVersion()
+        .collectAsState(initial = 0L)
     // 缓存 key 带上解码尺寸：详情页按原图尺寸解码，不能被气泡的缩略解码结果顶掉。
-    var image by remember(path, maxDimension, retryWhileMissing) {
+    var image by remember(path, maxDimension, retryWhileMissing, refreshVersion) {
         mutableStateOf(LocalImageCache.get(path, maxDimension))
     }
-    LaunchedEffect(path, maxDimension, retryWhileMissing) {
+    LaunchedEffect(path, maxDimension, retryWhileMissing, refreshVersion) {
         if (image != null) return@LaunchedEffect
         var attempts = 0
         while (image == null && attempts < 20) {

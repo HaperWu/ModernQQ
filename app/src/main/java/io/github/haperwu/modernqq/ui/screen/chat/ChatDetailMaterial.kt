@@ -285,6 +285,8 @@ internal fun ChatDetailMaterial(
     onJumpConsumed: () -> Unit = {},
     /** 群成员角色映射：用于发送者昵称前的群主/管理员徽标。 */
     memberRoles: Map<String, GroupMemberRole> = emptyMap(),
+    /** 群成员完整元数据映射：开关开启时供发送者昵称旁显示等级/头衔/铭牌。 */
+    memberMetaMap: Map<String, ChatMember> = emptyMap(),
     onLoadOlder: () -> Unit = {},
     isLoadingOlder: Boolean = false,
     hasMoreOlder: Boolean = true,
@@ -798,6 +800,7 @@ internal fun ChatDetailMaterial(
                                 isGroupChat = chat.isGroup,
                                 selfGroupName = selfGroupName,
                                 senderRole = item.message.groupRoleOf(memberRoles),
+                                senderMemberMeta = item.message.groupMemberMetaOf(memberMetaMap),
                                 onArkGroupNoticeClick = onArkGroupNoticeClick,
                                 recallReeditText = recallReedits[item.message.id],
                                 onRecallReedit = onRecallReedit,
@@ -1064,6 +1067,7 @@ internal fun ChatMessageItemMaterial(
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
     senderRole: GroupMemberRole? = null,
+    senderMemberMeta: ChatMember? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
     recallReeditText: String? = null,
     onRecallReedit: ((String) -> Unit)? = null,
@@ -1115,6 +1119,7 @@ internal fun ChatMessageItemMaterial(
                 isGroupChat = isGroupChat,
                 selfGroupName = selfGroupName,
                 senderRole = senderRole,
+                senderMemberMeta = senderMemberMeta,
                 onArkGroupNoticeClick = onArkGroupNoticeClick,
             )
         }
@@ -1141,6 +1146,7 @@ private fun MessageRowMaterial(
     isGroupChat: Boolean = false,
     selfGroupName: String? = null,
     senderRole: GroupMemberRole? = null,
+    senderMemberMeta: ChatMember? = null,
     onArkGroupNoticeClick: (ChatMessage) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1206,6 +1212,7 @@ private fun MessageRowMaterial(
                     if (senderRole == GroupMemberRole.OWNER || senderRole == GroupMemberRole.ADMIN) {
                         SenderRoleBadgeMaterial(senderRole)
                     }
+                    senderMemberMeta?.let { GroupMemberLevelCapsuleMaterial(it) }
                     Text(
                         text = senderText,
                         style = MaterialTheme.typography.labelSmall,
@@ -1214,6 +1221,7 @@ private fun MessageRowMaterial(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    senderMemberMeta?.let { GroupMemberHonorIconsMaterial(it, iconSize = 14.dp) }
                     // 机器人：昵称后机器头像标（官方同款位置）
                     if (message.isRobot) {
                         Icon(

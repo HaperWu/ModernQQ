@@ -1,3 +1,57 @@
+## 发版 v1.4.0（versionCode 92，tag `92-1.4.0`，2027-01-02）
+
+- 用户指令：`v1.4.0`。本版包含 **issue #5 修复与迭代**（群成员列表同行显示 + 群聊天消息发送者昵称旁显示等级/头衔胶囊与铭牌图标，对齐原版 QQ 布局；新增设置开关「群成员等级、头衔与铭牌显示在用户名旁」默认开启；`GroupHonorParser` 解析 `MemberInfo.getGroupHonor` 与本地等级/专属头衔字段，铭牌图标后台下载缓存与自动补图，详见上方 issue #5 记录与 `DECISIONS.md` 决策 17/18）。
+- 版本号：`app/build.gradle.kts` 与 LSPosed `module.prop` 均为 `versionCode=92` / `versionName=1.4.0`。
+- 构建命令：`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk python3 tools/package_zygisk.py` → 构建成功（`assembleRelease` + native 打包）。
+- 校验：`aapt2 dump badging` 为 `versionCode='92' versionName='1.4.0'`；APK 内 `module.prop` 为 `version=1.4.0 versionCode=92`；Zygisk zip 内 `module.prop` 为 `version=v1.4.0 versionCode=92`；Zygisk `payload/modernqq.apk` 与独立 APK 字节完全一致（`payload == apk: True`）。
+- 产物 sha256（位于 `build/release-staging/`）：
+  - `ModernQQ-v1.4.0.apk`（6,081,968 B）：`27d7831a9cc01e5ab643c1755497a54ddcb88546cdad378edf6724b72e28a5a2`
+  - `ModernQQ-v1.4.0-zygisk.zip`（11,599,095 B）：`a974e3d82cf232b8e67bea3a9cce8dce08974f0f7a0ebb275de34d97508cf4d2`
+
+## 工作规则与文档更新：放开模拟点击/测试、命令去序列号硬编码（2027-01-02，仅改文档与装机脚本默认序列号解析）
+
+- **用户要求**：更新 `AGENTS.md`：允许模拟点击/输入做功能测试；常用命令不写死序列号；顺带清理过时内容。
+- **同步修改避免规则冲突**：
+  - `AGENTS.md`：规则 10 改为**允许**用 `input tap/swipe/text/keyevent` 等模拟交互做功能测试并截图/logcat 取证（注明部分 ColorOS/OPPO 机型 `am start` 可能命中预加载绕过注入，排障未注入时可从桌面点开复验，但已不再是禁令）；新增规则 11（常用命令不写死序列号，统一用 `SERIAL` / `ANDROID_SERIAL` 变量）；原规则 11–15 顺延为 12–16；常用命令示例全部改为 `adb -s "$SERIAL"`；清理 `versionCode 2 / 0.1.1`、`QqBridge 22,722 行`、`module.prop 版本滞后`、「DECISIONS 8 条」等陈旧描述，补充 `ModuleLifecycle` / `HookApi` / `ZygiskEntry` 关键文件。
+  - `docs/AGENTS-detail.md`：第 3 节安装策略、第 4 节真机验证、第 5 节性能测量滑动、第 7 节用户授权范围全部改为允许模拟点击/输入/手势，不再写「不模拟点击/手势」。
+  - `DECISIONS.md`：决策 6 中「不模拟点击/输入」标注已于 2027-01-02 废止并指向文末新决策；文末新增「放开模拟点击/输入测试、常用命令与装机脚本不写死设备序列号」决策。
+  - `tools/install_and_enable.sh`：去掉写死默认序列号 `3B157N001GB00000`，`resolve_serial` 按 `$1` → `$ANDROID_SERIAL` → 唯一在线设备顺序解析，无法确定唯一设备时报错退出（不盲装）。
+  - `HANDOFF.md` 底部「安装 / 快速迭代 / 运行取证 / 测试」命令块同步改为 `$SERIAL` 变量与允许模拟交互（历史记录段落保留原样仅作历史存档）。
+- **验证结果**：
+  - `bash -n tools/install_and_enable.sh` 语法检查 → OK；用 mock `adb` 只测 `resolve_serial` 的 5 个分支（参数优先、`ANDROID_SERIAL` 次之、唯一在线自动选、多台在线拒绝、0 台在线拒绝）全部通过，未实际执行安装、未碰真机。
+  - `JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ./gradlew :app:compileDebugKotlin --console=plain` → **BUILD SUCCESSFUL in 8s**（8 actionable tasks: 8 up-to-date，仅改文档与 shell 脚本未触发 Kotlin 重编）。
+  - `AGENTS.md` 与 `docs/AGENTS-detail.md` 中 `grep "3B157|不模拟|不允许模拟"` → 0 命中（历史记录段落与 `DECISIONS.md` 原文保留废止标记除外）。未改业务代码、未 commit / push。
+
+## 调整 issue #5：等级 / 头衔 / 铭牌移到用户名旁（原版 QQ 样式）+ 新增设置开关（2027-01-02，未 commit / 未 push / 未发版）
+
+- **用户反馈与目标**：此前成员行把等级/头衔/铭牌放在名称下方第二行，用户要求改为「显示在用户名旁」，参考 `/sdcard/tx1.jpg`、`/sdcard/tx2.jpg`（原版 QQ 布局：`[LV等级 头衔胶囊] 用户名 [铭牌图标]`，有专属头衔为彩色白字胶囊，无专属头衔为灰底 `LVxx 青铜/白银/黄金…` 默认等级称号），且聊天消息里发送者昵称旁也要同步显示，并提供设置开关「群成员等级、头衔与铭牌显示在用户名旁」。
+- **设置开关**：`SettingsRepository` / `SettingsRepositoryImpl` 新增 `showGroupMemberMeta`（key `show_group_member_meta`，默认 `true`，未加入 `UI_SETTINGS_KEYS`）；`SettingsUiState` / `SettingsScreenActions` / `SettingsViewModel.setShowGroupMemberMeta` / `SettingsScreen` 已接线；`SettingsMaterial`（`SegmentedSwitchItem`，位于原生相册开关之后、`notificationMode` 之前）与 `SettingsMiuix`（`CardItem("showGroupMemberMeta") { SwitchPreference(...) }`）同步新增。字符串 `settings_group_member_meta` / `settings_group_member_meta_summary` 位于 `app/src/main/res/values/strings.xml`。
+- **非阻塞成员映射与缓存刷新**：
+  - `ChatSource`（`AppDataSources.kt`）新增默认返回 null 的 `loadGroupMembersCached(chatId): List<ChatMember>?`；`QqBridge.loadGroupMembersCached` 只走非阻塞 `groupMembersFast(groupCode)`（读缓存，缺失/过期时后台 `getAllMemberListV2` 刷新并广播 `DataUpdate.Kind.MEMBERS`），`QqChatSource` override。聊天页不调用会阻塞最长 8s 的 `loadGroupMembers`，也不调用 `loadGroupMemberRoles`（其内部 `ensureGroupMembersForManage` 缓存空时会同步阻塞查内核）。
+  - `ChatDetailScreen` 通过 `rememberShowGroupMemberMeta()` 监听开关，开启且 `chat.isGroup` 时在 IO 线程读取缓存构建 `Map<uid/uin/name:显示名, ChatMember>`（`toGroupMemberMetaMap()`，`groupMemberMetaOf` 按 `senderUid` → `senderUin` → `name:` 查找），并订阅 `LiveEvents.dataUpdates`（`MEMBERS` 事件）自动刷新；关闭开关或非群聊时清空映射。
+- **双 UI 共享元数据组件**：新增 `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/GroupMemberMetaInline.kt`：
+  - `rememberShowGroupMemberMeta()` 监听宿主全局 `settings` prefs（`HostSettingsPrefs` 同步 `notifyChanged`）→ 设置页 pop 回聊天/成员页立即生效，不依赖 Activity `ON_RESUME`。
+  - 胶囊文案：有专属头衔为 `"LV<memberLevel> <specialTitle>"`（彩色底），无专属头衔为 `"LV<level> <groupLevelDefaultTitle(level)>"`（灰底 `Color(0xFFA3A5AC)`，默认称号区间 1..10 青铜 / 11..20 白银 / 21..30 黄金 / 31..40 铂金 / 41..50 钻石 / >50 王者）。专属头衔颜色用 6 色 QQ 预设色系按头衔字符串稳定 hash 取色（内核 `MemberInfo` 无头衔颜色字段，已核实 `getMemberExtInfo` 的 `MemberExtInfo` 也没有头衔颜色 String 字段）。
+  - 排版尺寸与 `SenderRoleBadge` 对齐：胶囊圆角 4.dp、白字 9.sp/11.sp、padding h4/v1、最大宽 110.dp（防超长头衔挤爆昵称）；铭牌最多 3 枚，`ContentScale.Fit`，聊天昵称旁 14.dp、成员列表 16.dp，未下载完显示最多 32.dp 宽的小字兜底并由 `rememberLocalImage(..., retryWhileMissing = true)` 自动补图。
+  - 群成员页（`ChatMembersMaterial` / `ChatMembersMiuix`）：移除了原先名称下方的 `ChatMemberMetaRowMaterial` / `ChatMemberMetaRowMiuix`，改为同一行 `Row` 内 `LV胶囊 → member.name（weight(1f, fill=false) 省略号）→ 铭牌`；下方 `QQ:xxx · 管理员` 副标题保持不变。Miuix 的 `ChatMemberCardMiuix` 与 Material 的 `MemberListMaterial` / `ChatMemberRowMaterial` 均已透传 `showGroupMemberMeta`。
+  - 聊天消息发送者行（`ChatDetailMaterial` / `ChatDetailMiuix` 的 `MessageRow*`）：顺序为 `[群主/管理徽标]` → `[LV头衔胶囊]` → `发送者昵称` → `[铭牌图标]` → 机器人标，仅 `senderMemberMeta != null` 时显示胶囊/铭牌。
+- **真机验证（serial `7d047e79`，QQ 群 `961114239` = PenOSCrack 交流群）**：
+  - 使用临时系统属性钩子（`debug.mq.ui_mode` / `debug.mq.meta_route` 在 `ModernQQRoot` 内轮询路由，未做任何模拟点击）分别截图核验，钩子验证后已从源码完整移除（`git diff ModernQQRoot.kt` 为空，与 HEAD 一致）：
+    - Material 聊天页 `/tmp/meta_mat_chat.png`（uiautomator 文本含 `LV67 猫娘教师`、`LV45 钻石`），专属头衔青绿胶囊 + 用户名 + 3 枚彩色铭牌（破心、奖杯、火苗）并排，灰色 `LV45 钻石` 胶囊正常。
+    - Miuix 聊天页 `/tmp/meta_miuix_chat.png`（uiautomator 文本含 `LV44 钻石`、`LV67 猫娘教师`、`LV45 钻石`），排版与 Material 一致。
+    - Material 群成员页 `/tmp/meta_mat_members.png`（uiautomator 文本含 `LV100 奠基人`、`LV88 💩务大臣` 等 7 枚胶囊），行内 `胶囊 + 名称 + 省略` 排列正常，下方 QQ 号/角色副标题保留。成员页个别成员无铭牌或无头衔按模型字段如实渲染。
+  - 设置开关位置代码已确认在「界面风格 / 主题设置 / … / 原版半屏图片选择」卡片之后，位于设置列表首屏之下（`uiautomator` 首屏文本含 `聊天页顶栏头像`、`自定义表情包`、`链接转卡片` 等）；规则 10 禁止模拟点击滚动，真机首屏未滚动截图该项，开关逻辑与绑定已编译通过，待用户下滑设置列表手点验收开关 ON→OFF 即时隐藏。
+- **构建与装机**：临时钩子移除后执行 `JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk ./gradlew :app:assembleRelease :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 1m 22s`（此前开发阶段 `./gradlew :app:compileReleaseKotlin --console=plain` 通过）。干净 release APK 已 `adb -s 7d047e79 install -r` 装机并 `am force-stop` QQ、`setprop debug.mq.meta_route off` 复位。未 bump 版本号、未 commit、未 push、未关闭远端 #5。
+
+## 本地修复 GitHub issue #5：群成员列表显示等级 / 头衔 / 铭牌（2027-01-02，未 commit / 未 push / 未发版）
+
+- **状态**：本地已实现并装机验证通过（Miuix 与 Material 双 UI 均已真机截图确认）；版本号未 bump（仍为当前 `app/build.gradle.kts` 版本），远端 #5 未关闭。临时测试钩子（`debug.mq.members_route` 属性轮询、`TempMemberQuery` 过滤、`TempUiModeOverride` 主题覆盖、`memberMeta` 诊断日志）已全部清理并从源码移除。
+- **数据来源与解析**：在唯一成员构造点 `QqBridge.queryGroupMembersBlocking` 从 `getAllMemberListV2` 返回的 `MemberInfo` 直接读取 `getMemberRealLevel`、`getMemberSpecialTitle`、`getGroupHonor: ByteArray`，不走大批量同步 `getMemberExtInfo`（实测会阻塞超时）。`GroupHonorParser`（新文件）解析 `getGroupHonor` protobuf field 1（varint `0x08` / packed `0x0A`），映射 10 项静态铭牌表并按优先级排序取前 3；`cleanSpecialTitle` 清洗私用区/控制符且保留中文与 emoji。
+- **模型与图标缓存**：`ChatMember` 增 `memberLevel`、`specialTitle`、`honorBadges: List<ChatMemberHonorBadge>`（均有默认值）。`honorBadgeIconPath` 后台单线程下载铭牌 `small.png` 到宿主 `cacheDir/modernqq_honor/badge_<id>.png`（下载前后校验文件大小与 Bitmap 尺寸防错误页，`.tmp` 原子 rename），完成后调 `LocalImageCache.notifyFileUpdated` 触发 `rememberLocalImage(..., retryWhileMissing = true)` 自动补图。
+- **双 UI**：`ChatMembersMiuix`（`ChatMemberMetaRowMiuix`）与 `ChatMembersMaterial`（`ChatMemberMetaRowMaterial`）同步在成员行名称下方显示 `LVxx` 胶囊、灰色 `specialTitle` 头衔胶囊与最多 3 枚 `16.dp` 铭牌图标；三项均空不显示该行。（**注**：此「名称下方第二行」布局已按后续用户反馈替换为上方新记录的「用户名旁同一行」布局，旧 `ChatMemberMetaRow*` 已删除。）
+- **真机验证（`7d047e79`，QQ 群 `961114239` 共 1598 人）**：过滤出带铭牌的 10 名成员（`共 10 人`）截图验证，两套 UI 均正常显示 `LV39`/`LV67`/`LV23`/`LV73` 胶囊、`猫娘教师` 头衔胶囊、群聊之火/炽焰火苗图标，以及同时携带两枚铭牌（青色龙王 + 火苗）的并排渲染。验证截图保存于 `/tmp/step_a_members.png`（Miuix）与 `/tmp/real_material_badges.png`（Material）。
+- **构建与装机**：`./gradlew :app:compileDebugKotlin :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 37s`；清理临时钩子后单独重跑 `./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL`。干净 release APK（`app/build/outputs/apk/release/app-release.apk`）已 `adb -s 7d047e79 install -r` 安装成功，并已 `am force-stop com.tencent.mobileqq`、复位 `debug.mq.members_route=off`。用户从桌面点开 QQ → 群聊 → 群信息 → 查看全部成员 即可验收 issue #5。
+
 ## 发版 v1.3.9（versionCode 91，tag `91-1.3.9`，2027-01-02）
 
 - 用户指令：`v1.3.9`。本版包含 **issue #24 修复**（底栏「消息」未读与服务号聚合页/首页可见徽标口径统一、`ServiceFolder` 二级页 Material/Miuix 行补未读徽标，详见下方 issue #24 记录）。
@@ -4210,8 +4264,10 @@ cd /home/haper/Documents/deepseek-harness/ModernQQ
 ### 安装 + 注册 + 重启（一键）
 
 ```bash
-./tools/install_and_enable.sh                        # 默认序列号 3B157N001GB00000
-./tools/install_and_enable.sh <serial>
+export SERIAL=<当前目标机序列号>                      # 先用 adb devices 确认；不要写死序列号
+export ANDROID_SERIAL="$SERIAL"
+./tools/install_and_enable.sh                        # 自动取 $ANDROID_SERIAL（未设且仅 1 台在线设备时自动选它）
+./tools/install_and_enable.sh "$SERIAL"               # 或直接显式传 serial
 ```
 
 脚本 6 步：检查 APK → `adb install -r` → `pm path` 取真实路径 → 拉 `modules_config.db`(+wal+shm) → `tools/lspd_enable.py` 写 `modules` / `modules_state` / `scope` → 推回单文件 db、删 `-wal/-shm` → `adb reboot` 等 `sys.boot_completed=1`。
@@ -4219,39 +4275,46 @@ cd /home/haper/Documents/deepseek-harness/ModernQQ
 ### 快速迭代（不重启手机）
 
 ```bash
-adb -s 3B157N001GB00000 install -r app/build/outputs/apk/release/app-release.apk
+export SERIAL=<当前目标机序列号>
+adb -s "$SERIAL" install -r app/build/outputs/apk/release/app-release.apk
 # 重装后 apk_path 变了，必须同步 db（否则框架按旧路径打开失败）
-APK_PATH=$(adb -s 3B157N001GB00000 shell pm path io.github.haperwu.modernqq | head -1 | tr -d '\r' | sed 's/^package://')
-adb -s 3B157N001GB00000 shell su -c "cp /data/adb/lspd/config/modules_config.db /data/local/tmp/m.db"
-adb -s 3B157N001GB00000 pull /data/local/tmp/m.db /tmp/m.db
+APK_PATH=$(adb -s "$SERIAL" shell pm path io.github.haperwu.modernqq | head -1 | tr -d '\r' | sed 's/^package://')
+adb -s "$SERIAL" shell su -c "cp /data/adb/lspd/config/modules_config.db /data/local/tmp/m.db"
+adb -s "$SERIAL" pull /data/local/tmp/m.db /tmp/m.db
 python3 -c "import sqlite3;c=sqlite3.connect('/tmp/m.db');c.execute(\"update modules set apk_path=? where module_pkg_name='io.github.haperwu.modernqq'\",('$APK_PATH',));c.commit()"
-adb -s 3B157N001GB00000 push /tmp/m.db /data/local/tmp/m.db
-adb -s 3B157N001GB00000 shell su -c "cp /data/local/tmp/m.db /data/adb/lspd/config/modules_config.db && rm -f /data/adb/lspd/config/modules_config.db-wal /data/adb/lspd/config/modules_config.db-shm /data/local/tmp/m.db*"
-adb -s 3B157N001GB00000 shell am force-stop com.tencent.mobileqq
-# 然后让用户从桌面点开 QQ（不要用 am start）
+adb -s "$SERIAL" push /tmp/m.db /data/local/tmp/m.db
+adb -s "$SERIAL" shell su -c "cp /data/local/tmp/m.db /data/adb/lspd/config/modules_config.db && rm -f /data/adb/lspd/config/modules_config.db-wal /data/adb/lspd/config/modules_config.db-shm /data/local/tmp/m.db*"
+adb -s "$SERIAL" shell am force-stop com.tencent.mobileqq
+# 可用 am start / monkey 拉起，也可从桌面点开（若遇到预加载绕过注入再从桌面点开复验）
+adb -s "$SERIAL" shell monkey -p com.tencent.mobileqq -c android.intent.category.LAUNCHER 1
 ```
 
-### 运行 / 取证
+### 运行 / 取证 / 模拟交互
 
 ```bash
 # 模块日志（TAG 统一 ModernQQ）
-adb -s 3B157N001GB00000 logcat -d | grep -a ModernQQ | tail -40
-adb -s 3B157N001GB00000 logcat -d | grep -aE "qqcompat|avatars=|conversations|host "
+adb -s "$SERIAL" logcat -d | grep -a ModernQQ | tail -40
+adb -s "$SERIAL" logcat -d | grep -aE "qqcompat|avatars=|conversations|host "
 
 # LSPosed 侧日志
-adb -s 3B157N001GB00000 shell su -c 'L=$(ls -t /data/adb/lspd/log/modules_*.log | head -1); grep -a modernqq $L'
+adb -s "$SERIAL" shell su -c 'L=$(ls -t /data/adb/lspd/log/modules_*.log | head -1); grep -a modernqq $L'
 
-# 挂载判定（根 FrameLayout 下是否有全屏 ComposeView）
-adb -s 3B157N001GB00000 shell uiautomator dump /sdcard/ui.xml
-adb -s 3B157N001GB00000 shell cat /sdcard/ui.xml | head -c 600
+# 挂载判定与控件坐标提取（供 input tap 用）
+adb -s "$SERIAL" shell uiautomator dump /sdcard/ui.xml
+adb -s "$SERIAL" shell cat /sdcard/ui.xml | head -c 600
+
+# 模拟点击 / 滑动 / 返回
+adb -s "$SERIAL" shell input tap <x> <y>
+adb -s "$SERIAL" shell input swipe <x1> <y1> <x2> <y2> 300
+adb -s "$SERIAL" shell input keyevent KEYCODE_BACK
 
 # 截图
-adb -s 3B157N001GB00000 exec-out screencap -p > /tmp/shot.png
+adb -s "$SERIAL" exec-out screencap -p > /tmp/shot.png
 ```
 
 ### 测试
 
-**没有自动化测试**。项目约定：不模拟点击/手势，功能由用户实际操作验收 + logcat/截图取证。
+**没有自动化测试**。最低门槛为 `./gradlew :app:compileDebugKotlin` 或 `:app:assembleRelease` 通过；允许用 `input tap/swipe` 等模拟交互直接做功能验收，结合 logcat / `uiautomator dump` / 截图取证（测试后清理临时测试钩子）。
 
 ### 发布
 

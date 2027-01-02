@@ -2140,6 +2140,28 @@ private fun ChatDetailContent(
     var memberRoles by remember(chat.id) {
         mutableStateOf<Map<String, GroupMemberRole>>(emptyMap())
     }
+    // 群成员等级/头衔/铭牌：开关开启时读取缓存成员映射（非阻塞），MEMBERS 事件或开关变化时更新。
+    val showGroupMemberMeta = rememberShowGroupMemberMeta()
+    var memberMetaMap by remember(chat.id) { mutableStateOf<Map<String, ChatMember>>(emptyMap()) }
+    LaunchedEffect(chat.id, chat.isGroup, showGroupMemberMeta) {
+        if (!chat.isGroup || !showGroupMemberMeta) {
+            memberMetaMap = emptyMap()
+            return@LaunchedEffect
+        }
+        suspend fun reloadMemberMeta() {
+            val list = withContext(Dispatchers.IO) {
+                runCatching { AppDataSources.chatSource?.loadGroupMembersCached(chat.id) }.getOrNull()
+            }.orEmpty()
+            memberMetaMap = list.toGroupMemberMetaMap()
+        }
+        reloadMemberMeta()
+        if (!AppDataSources.hasLiveDataSource) return@LaunchedEffect
+        LiveEvents.dataUpdates.collect { update ->
+            if (update.chatId == chat.id && update.kind == DataUpdate.Kind.MEMBERS) {
+                reloadMemberMeta()
+            }
+        }
+    }
     // @ 面板按需强制拉全量成员（loadGroupMembers），避免必须先打开群成员页。
     val onRequestAtMembers: () -> Unit = {
         if (chat.isGroup && !atMembersLoading) {
@@ -2932,6 +2954,7 @@ private fun ChatDetailContent(
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
             memberRoles = memberRoles,
+            memberMetaMap = memberMetaMap,
             newerGapActive = hasNewerGap,
             newerGapBoundary = olderMessages.size,
             onRequestNewerMessages = onRequestNewerMessages,
@@ -3006,6 +3029,7 @@ private fun ChatDetailContent(
             jumpTarget = pendingJumpMessage,
             onJumpConsumed = { pendingJumpMessage = null },
             memberRoles = memberRoles,
+            memberMetaMap = memberMetaMap,
             newerGapActive = hasNewerGap,
             newerGapBoundary = olderMessages.size,
             onRequestNewerMessages = onRequestNewerMessages,

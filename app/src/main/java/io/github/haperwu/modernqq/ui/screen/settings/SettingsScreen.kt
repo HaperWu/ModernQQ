@@ -45,6 +45,7 @@ fun SettingPager(navigator: Navigator) {
         onSetAntiRecall = { enabled -> viewModel.setAntiRecall(enabled) },
         onSetViewSystemRaw = { enabled -> viewModel.setViewSystemRaw(enabled) },
         onSetNativeAlbumPicker = { enabled -> viewModel.setNativeAlbumPicker(enabled) },
+        onSetShowGroupMemberMeta = { enabled -> viewModel.setShowGroupMemberMeta(enabled) },
     )
 
     when (LocalUiMode.current) {
