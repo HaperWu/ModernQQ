@@ -7,11 +7,14 @@
 - 产物 sha256（位于 `build/release-staging/`）：
   - `ModernQQ-v1.3.9.apk`（6,069,368 B）：`20e306c005135f338bba6251af6afbc91cb3356a3c5dfafb70dcb86c81ffc0af`
   - `ModernQQ-v1.3.9-zygisk.zip`（11,576,246 B）：`ce4a7019f4ce85700a9bfdf430a16860607816732c4a463493c8b0bc8487bd35`
-- 远端发布结果：<!-- remote-results -->
+- 远端发布结果：已推送远端（沿用 `gh api` Git Data REST，远端 tree / commit SHA 与本地完全一致）：
+  - release commit：`bb3e356cc4235f23153e7bb8efedb3b02126d9ea`（`release: v1.3.9 (versionCode 91)`），`main` 与轻量 tag `91-1.3.9` 均已指向该 commit。
+  - Release：https://github.com/HaperWu/ModernQQ/releases/tag/91-1.3.9 （`v1.3.9 (versionCode 91)`，非 draft / 非 prerelease）。采用 **draft → 上传两个资产 → PATCH draft=false** 顺序，避免 v1.3.8 遇到过的资产未上传就触发同步的问题；两个资产 GitHub 侧 sha256 digest 与本地完全一致。
+  - issue #24 已评论引用 v1.3.9 并关闭。
+  - `sync-module-repo.yml` 自动触发（run id `53290225923`）执行 `conclusion=success`；模块仓库 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 已生成非 draft release `91-1.3.9`（`ModernQQ v1.3.9`，含 `ModernQQ-v1.3.9.apk`）。
+- 测试机 `7d047e79` 已安装正式 `1.3.9 / 91` APK 并 `am force-stop com.tencent.mobileqq`，待用户桌面打开 QQ 验收 #24。
 
 ## 修复 GitHub issue #24：底栏红点计入服务号子会话但首页与服务号页无红点（2027-01-02 本地修复，已随 v1.3.9 / 91 发布并关闭远端 #24）
-
-<!-- v1.3.9-release-placeholder -->
 
 
 
