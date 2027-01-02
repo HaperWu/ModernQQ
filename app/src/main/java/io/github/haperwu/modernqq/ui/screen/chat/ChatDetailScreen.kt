@@ -3474,10 +3474,9 @@ private const val MediaLogTag = "ModernQQ"
 /** 创建系统相机拍照输出用的 MediaStore Uri（无需 FileProvider）。 */
 /**
  * ARK 卡片点击跳转（M3E/Miuix 共用）：
- * - QQ 自家链接（*.qq.com，空间/群相册/资料卡/群/文档等）：先交给宿主原生 JumpAction，
- *   和原生聊天里点卡片一致；宿主未处理再走 [ExternalLink]（Custom Tabs / QQ 浏览器）；
- * - 腾讯文档（docs.qq.com，收集表/文档卡片）：宿主 JumpAction 对它无操作，直接用浏览器容器；
- * - 普通第三方 http(s) 链接：直接走 [ExternalLink]；
+ * - 卡片里的 http(s) 链接：默认走 [ExternalLink]（QQ 进程内 QQ/腾讯域名 → QQ 内置浏览器，
+ *   共享 QQ 登录态；第三方 → Custom Tabs / 系统浏览器）；只有空间 H5（*.qzone.qq.com）
+ *   先交给宿主原生 JumpAction，才能进入原生空间/动态/相册页（走浏览器只会看到 h5 或一直转圈）；
  * - mqqapi://、mqzone:// 等 QQ 私有 scheme：交给 QQ 自己的 JumpAction / JumpActivity 分发。
  */
 internal fun openArkCard(
@@ -3592,38 +3591,39 @@ private fun tryOpenArkUrl(
     val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
     val isHttp = scheme == "http" || scheme == "https"
     if (isHttp) {
-        // 恢复 1.3.21 的宿主优先路由：QQ 自家链接（空间/群相册/资料卡/群/文档等）先交给宿主
-        // 原生 JumpAction，和原生聊天点卡片一致；失败或普通第三方链接再走 Custom Tabs/浏览器。
-        // 1.3.22 修收集表时把所有 http(s) 都改成浏览器优先，连 h5.qzone 群相册卡片也进了浏览器
-        // （一直加载），这里只对宿主 JumpAction 明确无操作的腾讯文档（docs.qq.com）直接用浏览器。
-        val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
-        val isQqDocs = host == "docs.qq.com" || host.endsWith(".docs.qq.com")
-        // 群作业/群公告/群投票等 qun.qq.com 业务 H5：宿主 JumpAction 对 http(s) 链接只是静默
-        // no-op（IJumpApi.doJumpAction 不抛异常，日志会假阳性记 opened），实际不会打开任何页面；
-        // 直接交给 ExternalLink 用 QQ 内置浏览器 QQBrowserActivity 打开（共享 QQ Cookie，
-        // _wv/_bid 业务参数 URL 自带，能拿到 qun.qq.com 域登录态）。
-        val isQqGroupH5 = host == "qun.qq.com" || host.endsWith(".qun.qq.com")
-        val directBrowser = isQqDocs || isQqGroupH5
-        val hostNative = AppDataSources.messageSource != null &&
-            (isQqNativeHost(uri) || forceExternal)
-        if (!directBrowser && hostNative && AppDataSources.messageSource?.openArkUrl(url) == true) {
+        // http(s) 卡片链接不要按 *.qq.com 交给宿主 JumpAction：IJumpApi.doJumpAction 对普通
+        // 网页链接静默 no-op 且不抛异常，调用方会误判成功并收尾，表现为「点了没反应」
+        // （qun.qq.com 群作业/群公告、mail.qq.com QQ邮箱提醒、docs.qq.com 文档都是这个原因）。
+        // 只有空间 H5（*.qzone.qq.com）需要宿主原生路由（跳到原生空间/动态/相册页；走浏览器只能
+        // 看到 h5，群相册还会一直转圈），其余一律先用浏览器容器：QQ 进程内 QQ/腾讯域名走
+        // QQBrowserActivity（共享 QQ Cookie/登录态），第三方走 Custom Tabs / 系统浏览器；
+        // 浏览器打不开才回退宿主 JumpAction。
+        val preferHostNative = AppDataSources.messageSource != null && isQzoneH5Host(uri)
+        if (preferHostNative && AppDataSources.messageSource?.openArkUrl(url) == true) {
             return true
         }
         // 宿主内不再对 lua 卡片强制外部浏览器：模块就在 QQ 里，QQ 浏览器带有 QQ 登录态，
         // 腾讯文档收集表等 QQ 域名页面直接在 QQ 浏览器里就能打开。
         val hostAvailable = AppDataSources.messageSource != null
-        if (ExternalLink.open(context, url, forceExternal && !hostAvailable)) return true
+        if (ExternalLink.open(context, url, forceExternal && !hostAvailable)) {
+            DiagLog.record(null, "openArk: via=Browser url=${url.take(160)}")
+            return true
+        }
         return AppDataSources.messageSource?.openArkUrl(url) == true
     }
     return AppDataSources.messageSource?.openArkUrl(url) == true ||
         AppDataSources.hostPageSource?.openArkJumpUrl(url) == true
 }
 
-/** 是否是 QQ 自家域名（*.qq.com）：这类链接优先交给 QQ 原生 JumpAction 路由（空间/资料卡/群等）。 */
-private fun isQqNativeHost(uri: Uri?): Boolean {
+/**
+ * 空间 H5 域名（qzone.qq.com 及子域，如 h5.qzone.qq.com、m.qzone.qq.com）：这类卡片交给宿主
+ * JumpAction 会被 QQ 转到原生空间/动态/相册页；直接走浏览器只能看到 h5 网页（群相册会一直转圈）。
+ * 其余 *.qq.com 的普通 H5（qun/mail/docs 等）宿主 JumpAction 都是静默 no-op，不能依赖它。
+ */
+private fun isQzoneH5Host(uri: Uri?): Boolean {
     val host = uri?.host?.lowercase(Locale.ROOT).orEmpty()
     if (host.isEmpty()) return false
-    return host == "qq.com" || host.endsWith(".qq.com")
+    return host == "qzone.qq.com" || host.endsWith(".qzone.qq.com")
 }
 
 
