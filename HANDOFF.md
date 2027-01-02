@@ -7,6 +7,13 @@
 - 产物 sha256（位于 `build/release-staging/`）：
   - `ModernQQ-v1.4.0.apk`（6,081,968 B）：`27d7831a9cc01e5ab643c1755497a54ddcb88546cdad378edf6724b72e28a5a2`
   - `ModernQQ-v1.4.0-zygisk.zip`（11,599,095 B）：`a974e3d82cf232b8e67bea3a9cce8dce08974f0f7a0ebb275de34d97508cf4d2`
+- 远端发布与同步结果（2027-01-02 23:14）：
+  - release commit：`eac2e25`（`release: v1.4.0 (versionCode 92)`），`main` 与轻量 tag `92-1.4.0` 均已通过 `git push` 推到远端（本地与远端 SHA 一致）。
+  - Release：https://github.com/HaperWu/ModernQQ/releases/tag/92-1.4.0 （非 draft / 非 prerelease）。采用 `gh release create --draft` → 上传两个资产并核对 GitHub `digest` 与本地 sha256 完全一致 → `gh release edit --draft=false` 发布。
+  - issue #5 已评论引用 v1.4.0 并关闭（`#5 CLOSED`）。
+  - `sync-module-repo.yml` 自动触发（run id `53315896877`）执行 `completed success`；模块仓库 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 已生成非 draft release `92-1.4.0`（`ModernQQ v1.4.0`，资产 `ModernQQ-v1.4.0.apk` digest `27d7831a…` 与本地一致）。
+  - 测试机（`SERIAL=7d047e79`）已安装正式 `1.4.0 / 92` APK（`install -r` Success，`dumpsys package` 确认 `versionName=1.4.0`、`versionCode=92`）并 `am force-stop com.tencent.mobileqq`，待用户桌面打开 QQ 验收 issue #5。
+
 
 ## 工作规则与文档更新：放开模拟点击/测试、命令去序列号硬编码（2027-01-02，仅改文档与装机脚本默认序列号解析）
 
