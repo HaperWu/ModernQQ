@@ -468,11 +468,12 @@ fun ChatPagerMiuix(
                             .overScrollVertical()
                             .nestedScroll(scrollBehavior.nestedScrollConnection)
                             // 采样层要早于 inset/padding：记录不透明底 + 列表内容（不含玻璃顶栏自身）。
+                            // 不要在这里再叠 .background(surface)：不透明底色由 backdrop 的
+                            // drawRect(surface) 提供，叠在 LazyColumn 上会在下拉刷新时把内容背景
+                            // 一起拉下来盖住刷新指示器（搜索框下方出现一块纯色挡板）。
                             .then(
                                 if (backdrop != null) {
-                                    Modifier
-                                        .layerBackdrop(backdrop)
-                                        .background(colorScheme.surface)
+                                    Modifier.layerBackdrop(backdrop)
                                 } else {
                                     Modifier
                                 },
