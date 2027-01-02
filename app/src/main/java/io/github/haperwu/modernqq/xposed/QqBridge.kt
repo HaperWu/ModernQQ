@@ -4223,7 +4223,8 @@ internal object QqBridge {
 
     /**
      * 把「其他通知」（QQ提醒等宿主注入的通知伪会话）归并进「服务号」聚合目录：
-     * - 服务号目录行（tim_60_0）的摘要改成最新一条 QQ 提醒，未读数取目录未读与提醒未读的较大值；
+     * - 服务号目录行（tim_60_0）的摘要改成最新一条 QQ 提醒，未读数取目录自身未读与目录内全部非免打扰
+     *   子会话未读汇总（QQ提醒 + 普通服务号 + 私聊机器人）的较大值（issue #24）；
      * - 单独的 QQ提醒伪会话仍保留在列表数据里（供服务号聚合页判断是否有新提醒），
      *   由首页 [com.github.haperwu.modernqq.ui.screen.chat.ChatViewModel] 过滤掉，不再作为空会话出现在消息页。
      */
@@ -4238,7 +4239,7 @@ internal object QqBridge {
                 it.isNotBlank() && it != "[无消息]" && it != "暂无新提醒"
             }
         }
-        val unreadNotif = notifChats.maxOfOrNull { it.unreadCount } ?: 0
+        val childUnread = io.github.haperwu.modernqq.ui.screen.chat.serviceFolderChildUnreadTotal(chats)
         val summary = when {
             latestReminder != null -> "QQ提醒：${latestReminder.msg}"
             notifSummary != null -> "QQ提醒：$notifSummary"
@@ -4251,7 +4252,7 @@ internal object QqBridge {
             } else {
                 chat.copy(
                     lastMessage = summary ?: "服务号与通知",
-                    unreadCount = maxOf(chat.unreadCount, unreadNotif),
+                    unreadCount = maxOf(chat.unreadCount, childUnread),
                 )
             }
         }

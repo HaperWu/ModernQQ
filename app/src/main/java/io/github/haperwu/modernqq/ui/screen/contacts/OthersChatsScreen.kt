@@ -90,9 +90,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 /** 公众号（chatType=30，旧称订阅号）会话判定，用于从服务号聚合页排除并在「其他」页单独展示。 */
 internal fun isPublicAccountChatItem(chat: ChatItem): Boolean =
-    chat.id == QqBridge.SUBSCRIPTION_CHAT_ID ||
-        chat.id.removePrefix("tim_").substringBefore('_') == "30" ||
-        chat.avatarIcon == "public_account"
+    io.github.haperwu.modernqq.ui.screen.chat.isPublicAccountEntryChat(chat)
 
 /**
  * 联系人「其他」页：平铺展示「服务号」聚合入口、「公众号」和「频道」。

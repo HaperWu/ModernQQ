@@ -1,3 +1,50 @@
+## 发版 v1.3.9（versionCode 91，tag `91-1.3.9`，2027-01-02）
+
+- 用户指令：`v1.3.9`。本版包含 **issue #24 修复**（底栏「消息」未读与服务号聚合页/首页可见徽标口径统一、`ServiceFolder` 二级页 Material/Miuix 行补未读徽标，详见下方 issue #24 记录）。
+- 版本号：`app/build.gradle.kts` 与 LSPosed `module.prop` 均为 `versionCode=91` / `versionName=1.3.9`。
+- 构建命令：`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk python3 tools/package_zygisk.py` → 构建成功。
+- 校验：`aapt2 dump badging` 为 `versionCode='91' versionName='1.3.9'`；APK 内 `module.prop` 为 `version=1.3.9 versionCode=91`；Zygisk zip 内 `module.prop` 为 `version=v1.3.9 versionCode=91`；Zygisk `payload/modernqq.apk` 与独立 APK 字节完全一致。
+- 产物 sha256（位于 `build/release-staging/`）：
+  - `ModernQQ-v1.3.9.apk`（6,069,368 B）：`20e306c005135f338bba6251af6afbc91cb3356a3c5dfafb70dcb86c81ffc0af`
+  - `ModernQQ-v1.3.9-zygisk.zip`（11,576,246 B）：`ce4a7019f4ce85700a9bfdf430a16860607816732c4a463493c8b0bc8487bd35`
+- 远端发布结果：<!-- remote-results -->
+
+## 修复 GitHub issue #24：底栏红点计入服务号子会话但首页与服务号页无红点（2027-01-02 本地修复，已随 v1.3.9 / 91 发布并关闭远端 #24）
+
+<!-- v1.3.9-release-placeholder -->
+
+
+
+- 问题：`taoxike` 提的 issue #24（`[Bug] 底栏「消息」红点计入了被收进服务号的会话（机器人/QQ邮箱提醒等），但首页列表与服务号页都不显示未读红点`，环境 QQ 9.3.x + Miuix/Material）。排查报告里的 5 条代码分析在当前源码全部核实属实：
+  - `ChatViewModel.composeHomeChats()` 过滤 `isNotification` / `isRobot` / `isServiceAccount && !isServiceFolder`；
+  - `ServiceFolderScreen` 的 `FolderRow` 没有 `unreadCount` 字段，Material/Miuix 行都不画徽标；
+  - `QqBridge.enrichServiceFolder()` 只把 `notifChats.maxOf`（QQ提醒）未读用 `maxOf` 合并进 `tim_60_0`，漏了普通服务号与机器人；
+  - `MainActivity` 底栏 `chatUnreadCount` 直接对 `LiveChats.liveFlow` **全量原始会话**（含已写进 `tim_60_0` 的子会话）`sumOf`，造成底栏有红点、首页无红点行，且存在 QQ提醒 被 `tim_132_*` 与 `tim_60_0` 双算；
+  - 附带影响：底栏未读索引只在首页可见 `uiState.chats` 找未读，未读全在服务号时点击红点不跳转。
+- 修复方案与口径不变量：**底栏「消息」未读 = 首页可见列表（`homeVisibleChats`）上所有非免打扰未读徽标之和**；服务号目录内子会话未读汇总由 `tim_60_0` 行承载（首页画徽标，进入二级页每行也画各自徽标）。
+  1. 新增纯函数文件 `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ServiceFolderGrouping.kt`（共享一处口径，供首页 ViewModel、底栏、`QqBridge`、服务号页四处复用）：
+     - `homeVisibleChats(chats)`（与首页过滤完全一致）、`bottomBarUnreadCount(chats)`（对 `homeVisibleChats` 求非免打扰未读和）；
+     - `serviceFolderAccountChats` / `serviceFolderRobotChats` / `serviceFolderNotifChats`（与服务号聚合页行集合完全一致的过滤 + 按 id 去重）；
+     - `serviceFolderReminderUnread`（非免打扰 `maxOf`）、`serviceFolderChildUnreadTotal`（提醒 + 普通服务号非免打扰和 + 机器人非免打扰和）；
+     - `isPublicAccountEntryChat`（与 `OthersChatsScreen.isPublicAccountChatItem` 同口径；公众号 `chatType=30` 归在「联系人 → 其他」，首页和服务号页都不显示，故也不计入底栏「消息」计数）。
+  2. `ChatViewModel.composeHomeChats()` 改为直接调 `homeVisibleChats(chats)`（行为不变，只统一来源）。
+  3. `QqBridge.enrichServiceFolder()`：`tim_60_0` 未读改为 `maxOf(chat.unreadCount, serviceFolderChildUnreadTotal(chats))`，摘要逻辑不变。
+  4. `MainActivity.kt` 底栏 `chatUnreadCount` 在 `hasLiveDataSource` 分支改为 `bottomBarUnreadCount(liveChatsState.value.orEmpty())`（示例数据分支不变）。
+  5. `ServiceFolderScreen.kt`（Material 与 Miuix 同步改）：`FolderRow` 增加 `unreadCount`、`isMuted`；QQ提醒 行传 `reminderUnread`，服务号与机器人行传 `chat.unreadCount` / `chat.isMuted`；`FolderRowMaterial` 与 `folderRowCardMiuix` 右侧改为与首页一致的「时间 + 未读徽标（含免打扰 secondaryContainer 配色与静音图标）」列，再跟右箭头。
+  6. `OthersChatsScreen.isPublicAccountChatItem` 改为委托 `isPublicAccountEntryChat`（纯去重，判定行为完全不变）。
+- 验证结果：
+  - `JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ./gradlew :app:compileDebugKotlin --console=plain` → `BUILD SUCCESSFUL in 15s`。
+  - `JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 26s`。
+  - `aapt2 dump badging` 与包内 `META-INF/xposed/module.prop` 均为 `versionCode=90` / `1.3.8`（未 bump，二者一致）。
+  - 未导入任何临时测试钩子；逻辑不变量用 Python 等价模型验证通过（场景：首页普通会话 0 未读，QQ提醒 4、邮箱服务号 2、机器人 3、公众号 5、免打扰机器人 9 → 底栏 = `tim_60_0` = 服务号页非免打扰行徽标之和 = 9，重复 enrich 幂等仍为 9，纯普通会话 3+4 底栏 = 7）。
+  - 已 `adb -s 7d047e79 install -r` 安装 `Success` 并 `am force-stop com.tencent.mobileqq`（遵守不模拟点击规则，未启动 QQ）。
+- 待用户点按验收：
+  1. 让 QQ邮箱提醒 / 普通服务号 / 私聊机器人 / QQ提醒 任一来新消息（首页普通会话保持无未读）。
+  2. 首页 `服务号`（`tim_60_0`）行出现未读数字徽标，底栏「消息」同时有红点/数字。
+  3. 点进 `服务号` 聚合页（或底栏红点索引跳转到该行后点进），QQ提醒、对应服务号、机器人对应行分别显示各自未读徽标。
+  4. Material 与 Miuix 两套 UI 均检查上述徽标显示。
+- APK 路径：`/home/haper/Documents/deepseek-harness/ModernQQ/app/build/outputs/apk/release/app-release.apk`（正式发版 `1.3.9 / 91`）。
+
 ## 发版 v1.3.8（versionCode 90，tag `90-1.3.8`，2027-01-02 19:03）
 
 - 用户指令：`v1.3.8`。本版为 **QQ 9.2.55 Zygisk LSPosed 冷启动 `MsfCore`/`MsfService` 秒崩热修**（已在问题机 PLZ110 `3B162D00BF700000` 未重启条件下连测 3 次桌面冷启动通过，零 FATAL；详见下方热修记录），修复内容即 `PushWarmupHook` 4s 初延迟 + `peekAppRuntime` 非阻塞门控、`QqBridge.peekHostRuntimeNonBlocking` 快路径与无 Activity 未就绪直接返回 null、`HostRuntimeProbe` 移除 `getRuntime` 并增加 `nonBlockingOnly`。

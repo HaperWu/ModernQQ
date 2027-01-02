@@ -30,7 +30,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -74,11 +76,17 @@ import io.github.haperwu.modernqq.ui.component.miuix.hyper.HyperTopBarGlassButto
 import io.github.haperwu.modernqq.ui.component.miuix.hyper.groupedCardItems
 import io.github.haperwu.modernqq.ui.navigation3.LocalNavigator
 import io.github.haperwu.modernqq.ui.navigation3.Route
+import io.github.haperwu.modernqq.ui.screen.chat.serviceFolderAccountChats
+import io.github.haperwu.modernqq.ui.screen.chat.serviceFolderNotifChats
+import io.github.haperwu.modernqq.ui.screen.chat.serviceFolderReminderUnread
+import io.github.haperwu.modernqq.ui.screen.chat.serviceFolderRobotChats
+import io.github.haperwu.modernqq.ui.screen.chat.unreadBadgeText
 import io.github.haperwu.modernqq.ui.theme.LocalEnableBlur
 import io.github.haperwu.modernqq.xposed.QqBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Badge as MiuixBadge
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -88,6 +96,7 @@ import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Messages
 import top.yukonga.miuix.kmp.icon.extended.Promotions
+import top.yukonga.miuix.kmp.icon.extended.VolumeOff
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -107,6 +116,8 @@ private data class FolderRow(
     val avatarIcon: String? = null,
     val isReminder: Boolean,
     val isRobot: Boolean = false,
+    val unreadCount: Int = 0,
+    val isMuted: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -143,21 +154,20 @@ fun ServiceFolderScreen() {
         loaded = true
     }
 
-    // 公众号（chatType=30）已移到「联系人 → 其他」独立入口，不再收进本页。
+    // 公众号（chatType=30）已移到「联系人 → 其他」独立入口，不再收进本页；过滤与未读统计共用 ServiceFolderGrouping 口径。
     val serviceChats = remember(liveChats) {
-        liveChats.orEmpty()
-            .filter { it.isServiceAccount && !it.isGroup && !it.isServiceFolder && !it.isNotification && !isPublicAccountChatItem(it) }
+        serviceFolderAccountChats(liveChats.orEmpty())
             .sortedByDescending { it.timeLabel }
     }
     // 私聊机器人会话（IRobotServiceApi.isRobotUin）同样收进服务号二级页，不再在首页/「其他」页单独出现。
     val robotChats = remember(liveChats) {
-        liveChats.orEmpty()
-            .filter { it.isRobot && !it.isGroup && !it.isServiceAccount && !it.isServiceFolder && !it.isNotification }
+        serviceFolderRobotChats(liveChats.orEmpty())
             .sortedByDescending { it.timeLabel }
     }
     val notifChats = remember(liveChats) {
-        liveChats.orEmpty().filter { it.isNotification }
+        serviceFolderNotifChats(liveChats.orEmpty())
     }
+    val reminderUnread = remember(liveChats) { serviceFolderReminderUnread(liveChats.orEmpty()) }
     val latestReminder = remember(reminders) { reminders.maxByOrNull { it.timeMs } }
     val notifFallbackSummary = notifChats.firstNotNullOfOrNull { chat ->
         chat.lastMessage.takeIf { it.isNotBlank() && it != "[无消息]" && it != "暂无新提醒" }
@@ -181,6 +191,7 @@ fun ServiceFolderScreen() {
                 avatarSeed = 132,
                 avatarPath = reminderAvatar,
                 isReminder = true,
+                unreadCount = reminderUnread,
                 // 原生最近会话点击 QQ提醒 走 ActivateFriendActivity（不是聊天页）：
                 // chatType=132 在 AIO 里没有消息，进聊天页只会空白。失败回退纯文本提醒列表。
                 onClick = {
@@ -203,6 +214,8 @@ fun ServiceFolderScreen() {
                 avatarPath = chat.avatarPath,
                 avatarIcon = chat.avatarIcon,
                 isReminder = false,
+                unreadCount = chat.unreadCount,
+                isMuted = chat.isMuted,
                 // 「QQ邮箱提醒」保留模块内聊天页（邮件卡片渲染和点击正常）；其余入口直接打开
                 // 宿主对应的原生页面：30=公众号（QPublicFragmentActivity +
                 // ServiceAccountFolderListFragment，新版公众号页）、116=游戏消息
@@ -231,6 +244,8 @@ fun ServiceFolderScreen() {
                 avatarIcon = chat.avatarIcon,
                 isReminder = false,
                 isRobot = true,
+                unreadCount = chat.unreadCount,
+                isMuted = chat.isMuted,
                 // 机器人会话有完整消息，直接用模块内聊天页（Markdown / 内联键盘均已支持）。
                 onClick = { navigator.push(Route.ChatDetail(chat.id)) },
             )
@@ -347,13 +362,46 @@ private fun FolderRowMaterial(row: FolderRow, badgeReminder: Boolean) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (row.timeLabel.isNotBlank()) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = row.timeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (row.timeLabel.isNotBlank()) {
+                    Text(
+                        text = row.timeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (row.isMuted) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsOff,
+                            contentDescription = stringResource(R.string.chat_muted),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    if (row.unreadCount > 0) {
+                        Badge(
+                            containerColor = if (row.isMuted) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (row.isMuted) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            },
+                        ) {
+                            Text(text = unreadBadgeText(row.unreadCount))
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(4.dp))
             Icon(
@@ -491,13 +539,46 @@ private fun folderRowCardMiuix(row: FolderRow, badgeReminder: Boolean): CardItem
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (row.timeLabel.isNotBlank()) {
-                Spacer(Modifier.width(8.dp))
-                MiuixText(
-                    text = row.timeLabel,
-                    fontSize = 11.sp,
-                    color = colorScheme.onSurfaceVariantSummary,
-                )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (row.timeLabel.isNotBlank()) {
+                    MiuixText(
+                        text = row.timeLabel,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (row.isMuted) {
+                        MiuixIcon(
+                            imageVector = MiuixIcons.VolumeOff,
+                            tint = colorScheme.onSurfaceVariantSummary,
+                            contentDescription = stringResource(R.string.chat_muted),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    if (row.unreadCount > 0) {
+                        MiuixBadge(
+                            containerColor = if (row.isMuted) {
+                                colorScheme.secondaryContainer
+                            } else {
+                                colorScheme.primary
+                            },
+                            contentColor = if (row.isMuted) {
+                                colorScheme.onSecondaryContainer
+                            } else {
+                                colorScheme.onPrimary
+                            },
+                        ) {
+                            Text(text = unreadBadgeText(row.unreadCount))
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(4.dp))
             MiuixIcon(

@@ -372,10 +372,11 @@ fun MainScreen(
             when {
                 !enableNavigationBadge -> 0
                 AppDataSources.hasLiveDataSource ->
-                    liveChatsState.value.orEmpty().sumOf { chat ->
-                        // 只统计正常通知的未读，排除免打扰会话（否则数字会非常大）。
-                        if (chat.unreadCount > 0 && !chat.isMuted) chat.unreadCount else 0
-                    }
+                    // 与首页列表可见会话集合一致（issue #24）：服务号/机器人/QQ提醒的未读已汇总进
+                    // tim_60_0 目录行，避免底栏有红点但首页无对应行，或目录行与子会话重复计数。
+                    io.github.haperwu.modernqq.ui.screen.chat.bottomBarUnreadCount(
+                        liveChatsState.value.orEmpty(),
+                    )
                 else -> ChatRepository.sampleChats.sumOf { chat ->
                     if (chat.unreadCount > 0 && !chat.isMuted) chat.unreadCount else 0
                 }

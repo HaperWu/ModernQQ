@@ -63,10 +63,7 @@ class ChatViewModel : ViewModel() {
      * （tim_60_0，isServiceFolder 行保留作为入口），不再在首页单独占一行。
      */
     private fun composeHomeChats(chats: List<ChatItem>): List<ChatItem> =
-        dedupeChatsById(chats).filterNot {
-            it.id == ChannelEntryChatId || it.isNotification || it.isRobot ||
-                (it.isServiceAccount && !it.isServiceFolder)
-        }
+        homeVisibleChats(chats)
 
     /** 宿主里先展示空列表并异步拉真实会话；独立 App 直接用示例数据。 */
     private var allChats: List<ChatItem> = composeHomeChats(
