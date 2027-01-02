@@ -1,3 +1,14 @@
+## 发版 v1.3.5（versionCode 87，tag `87-1.3.5`，2027-01-02 14:06）
+
+- 用户指令：`v1.3.5`（m09988）。包含刚合入 `main` 的 **PR #21** 全部内容（头像点击预览与方形原图长按保存、长按菜单按消息类型过滤仅复制、文件下载完成态回填路径不重播动画、好友资料页「QQ 空间」入口 `openUserQzone`），Material/Miuix 同步。
+- 版本号：`app/build.gradle.kts` `versionCode = 87` / `versionName = "1.3.5"`；LSPosed `module.prop` 为 `1.3.5` / `87`；Zygisk `module.prop` 为 `version=v1.3.5` / `versionCode=87`。
+- 构建命令：`python3 tools/package_zygisk.py`（含 `:app:assembleRelease`）及单独 `./gradlew :app:assembleRelease --console=plain` → 均 `BUILD SUCCESSFUL`。
+- 校验：`aapt2 dump badging` 确认 `versionCode='87' versionName='1.3.5'`；payload `modernqq.apk` sha256 与独立 APK 一致；payload `classes.dex` 的 `Lio/github/libxposed/api/` Class descriptor 数 = `0`。
+- 产物 sha256：
+  - `ModernQQ-v1.3.5.apk`：`96664b9e00675290443d18167dc46bceb679ab82e44450ad526ac5007ee2a80b`
+  - `ModernQQ-v1.3.5-zygisk.zip`：`f3fb0019326831c19cc615379ceea685dd7ca40360e156a272061dcd30c62c3b`
+- 网络排障备注：本轮 `git push`/`git fetch` 全部超时，原因是 `/etc/hosts` 把 `github.com` 写死为不可达旧 IP `57.155.223.240`（`api.github.com` `20.205.243.168` 与 `uploads.github.com` `20.205.243.161` 均正常可达）。改用 **GitHub Git Data REST API（`gh api`）** 推送 blob/tree/commit、快进 `main` ref、创建 tag `87-1.3.5` 与 Release 并上传资产；commit 对象字段与本地完全一致，本地 commit SHA 与远端 SHA 相同。后续若要 `git push`，需先更新 `/etc/hosts` 的 `github.com` 或改用 SSH。
+
 ## 合并 PR #21（2027-01-02 13:43，已并入 main，未发新版）
 
 - 用户指令：`合并PR21`（m09970）。PR #21（taoxike，`fix/avatar-preview-qzone`，head `746c3e3`）基于 `280d529`（v1.3.3 之后），本地先与 `main`（`31b1133`，v1.3.4 已发版提交之后）试合并，**无冲突**，`app/build.gradle.kts` 与 `module.prop` 双方同为 `1.3.4` / `86` 自动合并一致。
