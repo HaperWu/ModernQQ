@@ -10925,21 +10925,35 @@ internal object QqBridge {
                 "com.tencent.aelight.camera.qqstory.api.IAELaunchEditPic", false, cl,
             )
             val api = apiMethod.invoke(null, apiClass) ?: return@runCatching null
-            val method = api.javaClass.methods
-                .filter {
-                    it.name == "startEditPic" && it.parameterCount >= 2 &&
-                        it.parameterTypes[0].isAssignableFrom(Activity::class.java) &&
-                        it.parameterTypes[1] == String::class.java
-                }
-                .minByOrNull { it.parameterCount }
+            // 对齐原版 QQ 图片查看器 BrowserDependImpl.startEditPicActivity：
+            // startEditPic(activity, path, true×5, businessId=2, entranceType=126, picEntranceType=7)。
+            // 注意第 8 个参数（下标 7）是 businessId（图片查看器传 2），不是 startActivityForResult 的 requestCode；
+            // 之前误把 requestCode(0x4D34) 传进 businessId 导致右下角变成直接「发送」而非「完成」+ 3 选项。
+            val candidates = api.javaClass.methods.filter {
+                it.name == "startEditPic" && it.parameterCount >= 2 &&
+                    it.parameterTypes[0].isAssignableFrom(Activity::class.java) &&
+                    it.parameterTypes[1] == String::class.java
+            }
+            val method = candidates.filter { it.parameterCount == 10 }.minByOrNull { it.parameterCount }
+                ?: candidates.minByOrNull { it.parameterCount }
                 ?: return@runCatching null
             val args = arrayOfNulls<Any?>(method.parameterCount)
             args[0] = activity
             args[1] = file.absolutePath
+            var intOrdinal = 0
             for (i in 2 until method.parameterCount) {
                 args[i] = when (method.parameterTypes[i]) {
                     Boolean::class.javaPrimitiveType -> true
-                    Int::class.javaPrimitiveType -> IMAGE_EDIT_REQUEST_CODE
+                    Int::class.javaPrimitiveType -> {
+                        val v = when (intOrdinal) {
+                            0 -> 2    // businessId: AIO 图片查看器业务
+                            1 -> 126  // entranceType: NT 图片查看器（清除 flag 512，走完成按钮流程）
+                            2 -> 7    // picEntranceType: 图库/查看器入口
+                            else -> 0
+                        }
+                        intOrdinal++
+                        v
+                    }
                     Long::class.javaPrimitiveType -> 0L
                     String::class.java -> ""
                     else -> null
@@ -10953,6 +10967,15 @@ internal object QqBridge {
         if (intent == null) {
             Log.w(TAG, "imageEdit: startEditPic returned null")
             return false
+        }
+        // 补齐 BrowserDependImpl.startEditPicActivity 上设置的业务 extras：
+        // 让编辑器底部按钮显示「完成」，点击后弹出「发送给好友 / 保存到手机 / 收藏」三选项。
+        val isGroupChat = chatMeta[chatId]?.isGroup == true || chatId.startsWith("tim_2_")
+        runCatching {
+            intent.putExtra("uintype", if (isGroupChat) 1 else 0)
+            intent.putExtra("open_chatfragment", true)
+            intent.putExtra("PhotoConst.SEND_BUSINESS_TYPE", 1041)
+            intent.putExtra("key_enable_edit_title_bar", true)
         }
         pendingImageEdit = PendingImageEdit(
             chatId,

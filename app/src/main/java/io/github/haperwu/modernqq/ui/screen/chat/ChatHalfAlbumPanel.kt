@@ -8,6 +8,15 @@ import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -391,6 +400,7 @@ private fun HalfAlbumPanelContent(
                                 heightDp = cellHeight,
                                 onToggleSelect = { togglePhoto(photo) },
                                 onOpenPreview = { openPreview(photo, fromGrid = false) },
+                                onSwipeUpSend = { dispatchSend(listOf(photo), false) },
                             )
                         }
                     }
@@ -414,14 +424,14 @@ private fun HalfAlbumPanelContent(
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                 )
                 Spacer(Modifier.width(20.dp))
-                val canEdit = selectedItems.any { !it.isVideo }
+                val canEdit = selectedItems.size == 1 && !selectedItems.first().isVideo
                 TextLabel(
                     text = "编辑",
                     color = if (canEdit) palette.textPrimary else palette.textPrimary.copy(alpha = 0.35f),
                     modifier = Modifier
                         .clickable(enabled = canEdit) {
-                            val target = selectedItems.firstOrNull { !it.isVideo }
-                            if (target != null) onEditPhoto(target)
+                            val target = selectedItems.firstOrNull()
+                            if (canEdit && target != null) onEditPhoto(target)
                         }
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                 )
@@ -562,6 +572,7 @@ private fun HalfAlbumStripCell(
     heightDp: androidx.compose.ui.unit.Dp,
     onToggleSelect: () -> Unit,
     onOpenPreview: () -> Unit,
+    onSwipeUpSend: () -> Unit,
 ) {
     val bitmap = rememberHalfAlbumThumb(photo.contentUri)
     val isSelected = order > 0
@@ -570,41 +581,129 @@ private fun HalfAlbumStripCell(
     } else {
         0.75f
     }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragY = remember { Animatable(0f) }
+    var isDraggingUp by remember { mutableStateOf(false) }
+    val thresholdPx = with(density) { 70.dp.toPx() }
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val cellMaxOffset = with(density) { heightDp.toPx() }
+
     Box(
         modifier = Modifier
-            .width(heightDp * aspect)
-            .height(heightDp)
-            .clip(RoundedCornerShape(4.dp))
-            .background(Color(0xFFF1F1F3))
-            .clickable(onClick = onOpenPreview),
+            .zIndex(if (isDraggingUp) 20f else 0f)
+            .pointerInput(photo.contentUri) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var decided = false
+                    var verticalDrag = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            val shouldSend = verticalDrag && totalDy <= -thresholdPx
+                            scope.launch {
+                                dragY.animateTo(0f, animationSpec = spring())
+                            }
+                            isDraggingUp = false
+                            if (shouldSend) {
+                                onSwipeUpSend()
+                            }
+                            break
+                        }
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        if (!decided) {
+                            if (kotlin.math.abs(totalDx) > touchSlop || kotlin.math.abs(totalDy) > touchSlop) {
+                                decided = true
+                                verticalDrag = totalDy < 0f && kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx)
+                                if (!verticalDrag) {
+                                    break
+                                }
+                            }
+                        }
+                        if (verticalDrag) {
+                            change.consume()
+                            val clamped = totalDy.coerceIn(-cellMaxOffset, 0f)
+                            isDraggingUp = clamped < -touchSlop
+                            scope.launch { dragY.snapTo(clamped) }
+                        }
+                    }
+                }
+            }
+            .graphicsLayer {
+                translationY = dragY.value
+                val progress = (-dragY.value / thresholdPx).coerceIn(0f, 1f)
+                val scale = 1f - 0.1f * progress
+                scaleX = scale
+                scaleY = scale
+            },
     ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = photo.displayName,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x33000000)),
-            )
-        }
-        if (photo.isVideo) {
-            VideoDurationBadge(photo.durationSec, Modifier.align(Alignment.BottomStart).padding(6.dp))
-        }
-        // 右上角勾选圆圈：独立热区，点击只切换勾选不打开预览
         Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(46.dp)
-                .clickable(onClick = onToggleSelect),
-            contentAlignment = Alignment.Center,
+                .width(heightDp * aspect)
+                .height(heightDp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFFF1F1F3))
+                .clickable(onClick = onOpenPreview),
         ) {
-            SelectCircle(order = order, sizeDp = 25)
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = photo.displayName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x33000000)),
+                )
+            }
+            if (photo.isVideo) {
+                VideoDurationBadge(photo.durationSec, Modifier.align(Alignment.BottomStart).padding(6.dp))
+            }
+            // 右上角勾选圆圈：独立热区，点击只切换勾选不打开预览
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(46.dp)
+                    .clickable(onClick = onToggleSelect),
+                contentAlignment = Alignment.Center,
+            ) {
+                SelectCircle(order = order, sizeDp = 25)
+            }
+            // 上滑提示遮罩：拖到阈值前提示「继续上滑」，超过阈值提示「松开发送」
+            val dragValue = dragY.value
+            if (dragValue < -touchSlop) {
+                val ready = dragValue <= -thresholdPx
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(if (ready) Color(0xCC0099FF) else Color(0x88000000)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        androidx.compose.material3.Text(
+                            text = "↑",
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        androidx.compose.material3.Text(
+                            text = if (ready) "松开发送" else "继续上滑",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -979,11 +1078,12 @@ private fun PreviewScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val currentItem = allPhotos.getOrNull(pagerState.currentPage)
+                val canEditCurrent = selectedItems.size <= 1 && currentItem != null && !currentItem.isVideo
                 TextLabel(
                     text = "编辑",
-                    color = Color.White,
+                    color = if (canEditCurrent) Color.White else Color.White.copy(alpha = 0.35f),
                     modifier = Modifier
-                        .clickable(enabled = currentItem != null) { if (currentItem != null) onEditCurrent(currentItem) }
+                        .clickable(enabled = canEditCurrent) { if (canEditCurrent && currentItem != null) onEditCurrent(currentItem) }
                         .padding(vertical = 8.dp, horizontal = 4.dp),
                 )
                 Spacer(Modifier.width(16.dp))

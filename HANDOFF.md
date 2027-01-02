@@ -1,3 +1,41 @@
+## 发版 v1.3.4（versionCode 86，tag `86-1.3.4`，2027-01-02 13:38）
+
+- 用户指令：`V1.3.4`（m09929）。包含 v1.3.3 之后的全部未提交改动：
+  1. 半屏相册横条缩略图上滑直接发送图片（超过 70.dp 松开发送，未达阈值回弹）；
+  2. 半屏相册选中 2 张及以上（含视频）时「编辑」置灰不可点；
+  3. 图片查看器原生编辑器右下角改为「完成」，点击弹出「发送给好友 / 保存到手机 / 收藏」3 选项（`QqBridge.startNativeImageEdit` 对齐 `BrowserDependImpl`）。
+- 版本号：`app/build.gradle.kts` `versionCode = 86` / `versionName = "1.3.4"`；LSPosed `module.prop` 同步 `version=1.3.4` / `versionCode=86`；Zygisk `module.prop` 为 `version=v1.3.4` / `versionCode=86`。
+- 构建命令：`python3 tools/package_zygisk.py`（内含 `:app:assembleRelease`）与单独 `./gradlew :app:assembleRelease --console=plain` → 均 `BUILD SUCCESSFUL`。
+- 校验：payload `classes.dex` 中 `Lio/github/libxposed/api/` 的 `Class descriptor` 数量 = `0`。
+- 产物 sha256：
+  - APK（`ModernQQ-v1.3.4.apk`，6,050,608 B）：`52ac4f366a511aef3788ba30005880e81026ec709f90813db82a155a627b1275`
+  - Zygisk（`ModernQQ-v1.3.4-zygisk.zip`，11,544,408 B）：`a7222e8fdfbc4ff452d813c950aa0e3b4d9663a8f9da576ecf6f905ebe596cad`
+- 流程：commit `release: v1.3.4 (versionCode 86)` → push `main` → 推 tag `86-1.3.4` → `gh release create`（标题 `v1.3.4 (versionCode 86)`，资产为上述 APK 与 Zygisk zip）→ 由 `sync-module-repo.yml` 自动同步至 `Xposed-Modules-Repo/io.github.haperwu.modernqq`。
+
+## 图片查看器原生编辑器「完成」+ 三选项弹窗（2027-01-02 13:22，已真机端到端验证）
+
+- 改动文件：`app/src/main/java/io/github/haperwu/modernqq/xposed/QqBridge.kt`（`startNativeImageEdit`，`:10925-10985`，工作区未提交，版本仍 `1.3.3`/`85`）。
+- 根因与修法：原先把 `IMAGE_EDIT_REQUEST_CODE`（`0x4D34`）当 `businessId` 传给 `IAELaunchEditPic.startEditPic`，导致底栏按钮变成直接「发送」；现按原版图片查看器 `BrowserDependImpl.startEditPicActivity` 传 `businessId=2`（第 8 个参数）、`entranceType=126`、`picEntranceType=7`（优先选 10 参重载），并补 extras：`uintype`（0/1）、`open_chatfragment=true`、`PhotoConst.SEND_BUSINESS_TYPE=1041`、`key_enable_edit_title_bar=true`。Activity 仍用 `startActivityForResult(intent, IMAGE_EDIT_REQUEST_CODE)` 拉起，结果回调/预览回填逻辑不变。
+- 构建验证：`./gradlew :app:compileDebugKotlin --console=plain`（`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2`）→ `BUILD SUCCESSFUL in 41s`（此前 `assembleRelease` 已装机 `7d047e79`）。
+- 真机端到端（`7d047e79`，QQ 冷启后 Haper 会话 → 点图片进 `ChatImageScreen` → 顶栏铅笔「编辑」）：
+  - `topResumedActivity` 切到 `com.tencent.aelight.camera.aioeditor.takevideo.EditPicActivity`；日志 `ModernQQ: imageEdit: launched chat=tim_1_u_... requestCode=19764 via=SplashActivity`。
+  - 编辑器右下角为蓝底 `完成`（`android.widget.Button`，`text=完成 desc=完成`，bounds `[1166,2931][1382,3046]`），无顶栏「发送」，截图 `/tmp/ed2.png`。
+  - 点击 `完成` 弹出底部菜单：`发送给好友` / `保存到手机` / `收藏` / `取消`，与用户参考图 `23982` 完全一致，截图 `/tmp/opt_menu.png`；随后点 `取消` 并返回键退出编辑器，无残留 Activity。
+- 排查备注：该会话里有一张图片消息本身就是「带 `<`、红 `4` 涂鸦和 `文字/裁剪/…/发送` 工具栏的编辑器截图」，此前 `screencap` 看到的「发送」其实是气泡/查看器里图片自身的像素；判断前台页面应以 `dumpsys activity activities | grep topResumedActivity` + `uiautomator` 为准。
+
+## 上滑图片直接发送（半屏横条缩略图，2027-01-02 11:51，已真机自测）
+
+- 改动文件：仅 `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatHalfAlbumPanel.kt` 中的 `HalfAlbumStripCell`（Material/Miuix 共用）。
+- 手势：按住缩略图上拖，方向判定为向上且超过 touchSlop 后进入拖拽跟手（上移+轻微缩小+提层级，消费事件防止误触点开预览）；超过 `70.dp` 阈值遮罩变为蓝底「↑ 松开发送」，松手直接 `dispatchSend(listOf(photo), false)` 发送这一张（带原图开关），未达阈值松手 `spring` 回弹不发送。横向滑动不消费，横条左右滚动与右上角勾选圆圈不受影响。
+- 构建与装机（版本仍 1.3.3/85，未 commit/push）：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 13s；`adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` → Success。
+- 真机自测（Haper 会话）：向上滑第 2 格缩略图（`input swipe 655 2450 655 1850 450`）后面板收起并发出 1 张对应图片气泡（`/tmp/su_after_swipe.png`）；上滑仅 100px（未达阈值）后回弹，面板仍在且未发消息（`/tmp/su_small_swipe_rebound.png`）。
+
+## 小修：选中 2 张图时「编辑」不可点（2027-01-02 11:35，已装机验证，未发版）
+
+- `ChatHalfAlbumPanel.kt`：底部 Strip 工具栏 `canEdit` 改为 `selectedItems.size == 1 && !selectedItems.first().isVideo`（0 张保持原有不可点，1 张可编辑该图，2 张及以上不可点且文字 alpha 0.35f 置灰）；大图预览 `PreviewScreen` 的「编辑」增加 `selectedItems.size <= 1` 判断，选中多张时同样置灰且禁用点击。
+- 构建：`./gradlew :app:assembleRelease --console=plain` → BUILD SUCCESSFUL in 1m 10s；`adb -s 7d047e79 install -r` 装机 Success。
+- 自测：半屏面板勾选 2 张图（底栏显示 `发送(2)`），`编辑` 变灰且 uiautomator `enabled=false`，手动点击 `编辑` 未跳转编辑器（topResumedActivity 仍为 `SplashActivity`）。截图 `/tmp/edit_two_selected.png`。
+
 ## 发版：v1.3.3 (versionCode 85)（2027-01-02）
 
 - 包含：半屏内置相册面板（h1.jpg 同款样式，含缩略图自适应宽高比、预览页点图勾选/未选中进预览不自动勾选/原图/闪照/编辑/切换相册/目录多选）、设置「原版半屏图片选择」开关、真·闪照发送（`PicElement.isFlashPic = true`）。
