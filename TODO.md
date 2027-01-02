@@ -1,3 +1,6 @@
+- [x] 发版 v1.3.7（versionCode 89，tag `89-1.3.7`）：包含 issue #22 修复（顶栏 Glass 渐进模糊带 + 未读红点跳转 `programmaticJumping` 持锁）（2027-01-02）
+- [ ] 验收 issue #22 修复（v1.3.7 / 89，已装机 `7d047e79` 或安装 `ModernQQ-v1.3.7.apk`，待用户从桌面打开 QQ → 消息列表顶部点底栏「消息」红点索引确认滚动全程顶栏模糊不消失）：`HyperTopAppBar` Glass 带改 `progressiveBlur = true` + `ChatMiuix` 底栏索引 `programmaticJumping`（含结束后 150ms 保持）融入 `listScrolled`；`assembleRelease` BUILD SUCCESSFUL，未 commit / 未 bump 版本 / 远端 #22 未关闭。
+- [x] 本地修复 issue #22（未读红点 `animateScrollToItem` 滚动期间顶栏模糊消失，2027-01-02）：`assembleRelease` 通过、真机对比基线顶栏被卡片遮盖已恢复持续模糊；临时测试钩子已全部移除。
 - [x] 发版 v1.3.6（versionCode 88，tag `88-1.3.6`）：包含 PR #23 高斯模糊开关/半径/遮罩不透明度调节（2027-01-02）
 - [x] 合并 PR #23：高斯模糊开关、模糊半径与背景遮罩不透明度调节（保留版本 1.3.5/87，assembleRelease 通过；#22 滚动中顶栏模糊消失仍未修复）（2027-01-02）
 - [x] 发版 v1.3.5（versionCode 87，tag `87-1.3.5`）：包含 PR #21（头像预览/方形原图保存、长按菜单过滤、文件下载完成态、好友资料页 QQ 空间入口）（2027-01-02）

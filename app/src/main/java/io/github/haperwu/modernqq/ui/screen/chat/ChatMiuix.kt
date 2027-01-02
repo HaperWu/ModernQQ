@@ -177,6 +177,9 @@ fun ChatPagerMiuix(
     val jumpRequests by ChatListJumpRequests.requests.collectAsStateWithLifecycle()
     var lastHandledJumpRequest by remember { mutableStateOf(0L) }
     var lastJumpedChatId by remember { mutableStateOf<String?>(null) }
+    // 底栏未读索引等程序化跳转期间持续置真，避免 animateScrollToItem 启动延迟与停稳瞬间
+    // canScrollBackward / isScrollInProgress 尚未置真或提前回落导致顶栏模糊带闪断（#22）。
+    var programmaticJumping by remember { mutableStateOf(false) }
     // P1：未读跳转统一走单次系统 animateScrollToItem（单段、精确、无停顿/两段弹簧；
     // 向上/回绕（如最后一个未读回到顶部）也不会出现两段接续）。
     LaunchedEffect(jumpRequests) {
@@ -193,7 +196,14 @@ fun ChatPagerMiuix(
         if (targetIndex >= 0) {
             lastJumpedChatId = nextChat.id
             // 单次系统动画精确滚到该行并停在列表顶部；新请求重启 LaunchedEffect 会取消上一次滚动。
-            lazyListState.animateScrollToItem(targetIndex)
+            // 结束后多保持 150ms 覆盖顶栏 100ms 遮罩过渡与在途帧；取消时 finally 复位不残留状态。
+            programmaticJumping = true
+            try {
+                lazyListState.animateScrollToItem(targetIndex)
+                kotlinx.coroutines.delay(150)
+            } finally {
+                programmaticJumping = false
+            }
         }
     }
 
@@ -239,7 +249,7 @@ fun ChatPagerMiuix(
             // derivedStateOf 只在结果翻转时通知，避免滚动中逐帧重组顶栏。
             val listScrolled by remember(lazyListState) {
                 derivedStateOf {
-                    lazyListState.canScrollBackward || lazyListState.isScrollInProgress
+                    programmaticJumping || lazyListState.canScrollBackward || lazyListState.isScrollInProgress
                 }
             }
             HyperTopAppBar(

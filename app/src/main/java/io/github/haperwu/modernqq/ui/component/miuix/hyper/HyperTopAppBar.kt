@@ -116,6 +116,9 @@ fun HyperTopAppBar(
             title = title,
             modifier = modifier,
             isContentScrolled = contentScrolled,
+            // miuix 默认 progressiveBlur=false 只画 90% 不透明的 bandBrush 渐变（无模糊且文字会透出）；
+            // 开启后使用 progressiveTextureBlur 画真正的渐进模糊背景带。
+            progressiveBlur = true,
             expandable = expandable,
             subtitle = subtitle,
             backdrop = backdrop,

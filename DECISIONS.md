@@ -1,3 +1,13 @@
+## 17. Glass 顶栏开启渐进模糊带，消息页底栏索引持锁顶栏滚动态（issue #22，2027-01-02）
+
+- **背景**：issue #22 反馈消息页从顶部点底栏未读红点（`ChatListJumpRequests.requestJump` → `lazyListState.animateScrollToItem`）时顶栏模糊消失、停稳后才出现。PR #23 携带的尝试提交 `e215f9e` 只传了 `isContentScrolled = canScrollBackward || isScrollInProgress`，作者注明仍未解决。
+- **选择**：
+  1. `HyperTopAppBar` 非高斯模糊分支的 `GlassTopAppBar` 显式传 `progressiveBlur = true`，用 miuix `progressiveTextureBlur` 渐进模糊带替代默认 `progressiveBlur = false` 的 90% 白 `bandBrush`（后者没有模糊且文字会透出）；「高斯模糊」开关开启的分支保持原逻辑提前返回不变。
+  2. `ChatMiuix` 的 `LaunchedEffect(jumpRequests)` 在 `animateScrollToItem(targetIndex)` 期间及结束后 150ms 内把 `programmaticJumping` 置真（`try/finally` 保证取消时复位），`listScrolled` 改为 `programmaticJumping || canScrollBackward || isScrollInProgress`。
+- **原因**：`animateScrollToItem` 有启动延迟（真机约 35ms）且内部含 snap+短动画，短跳总时长可短至 230ms，叠加 miuix `maskProgress` 100ms 淡入后在动画前半段遮罩接近透明，停稳后才拉满；仅靠 `isScrollInProgress` 在启动与停稳边界存在 false 窗口。显式 `progressiveBlur = true` 保证遮罩是真实模糊而不是透出卡片的半透明色带。
+- **影响文件**：`app/src/main/java/io/github/haperwu/modernqq/ui/component/miuix/hyper/HyperTopAppBar.kt`、`app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatMiuix.kt`。
+- **代价/边界**：所有使用 `HyperTopAppBar` 且顶栏风格为 Glass（非 Gaussian）的页面模糊带由白色渐变改为渐进模糊；Material UI 顶栏无此模糊带无需同步改；其他页面的短程程序化滚动未逐个加 `programmaticJumping` 锁，后续若发现同类问题可按同样模式收敛。
+
 ## 16. Zygisk / LSPosed 双模式（2027-01-01）
 
 - **背景**：需要同一个 APK 既作为 LSPosed 模块，又作为 KernelSU/Magisk Zygisk 模块加载 QQ；不能把 libxposed API 打包进 APK 来规避依赖，也不能改 `XposedModule.hook()` 的 final 签名。

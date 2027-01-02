@@ -1,4 +1,28 @@
-## 发版 v1.3.6（versionCode 88，tag `88-1.3.6`，2027-01-02 14:42）
+## 发版 v1.3.7（versionCode 89，tag `89-1.3.7`，2027-01-02 18:14）
+
+- 用户指令：`v1.3.7`（m11707）。本版主内容为 **issue #22 修复**（`HyperTopAppBar` Glass 带 `progressiveBlur = true` + `ChatMiuix` 底栏未读索引 `programmaticJumping` 持锁与 150ms 过渡保持，详见下方「修复 #22」记录与 `DECISIONS.md` 决策 17），并发布 #23 合入后的 Glass 顶栏渐进模糊带改进。
+- 版本号：`app/build.gradle.kts` 为 `versionCode = 89` / `versionName = "1.3.7"`；LSPosed `module.prop` 为 `version=1.3.7` / `versionCode=89`；Zygisk zip 内 `module.prop` 由脚本自动生成为 `version=v1.3.7` / `versionCode=89`。
+- 构建命令：`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk python3 tools/package_zygisk.py`（含 `:app:assembleRelease` 与 native zygisk 打包）→ 成功产出 APK 与 zip。
+- 校验：`aapt2 dump badging` 确认 `versionCode='89' versionName='1.3.7'`；Zygisk zip 内 `payload/modernqq.apk` sha256 与独立 `app-release.apk` 完全一致（`8f3461d4...16ee`）；payload `classes.dex` 中打包进 APK 的 libxposed `ClassDef`（类定义数，非引用 type_ids）= `0`（与 v1.3.6 完全一致；type_ids 引用同为 7 条 `XposedModule`/`XposedInterface$*`）。
+- 产物 sha256（位于 `build/release-staging/`）：
+  - `ModernQQ-v1.3.7.apk`（6,066,160 B）：`8f3461d493729ae5645ea8bda153c73ae8bdb8ba6a1435c6c1510334425016ee`
+  - `ModernQQ-v1.3.7-zygisk.zip`（11,568,380 B）：`1eb2ec3df59f6aec78db29ccc4bd6cbc38c876fcc997a6439988af74c07f8d79`
+
+## 修复 #22：底栏未读红点 `animateScrollToItem` 滚动中顶栏模糊消失（2027-01-02 18:06，已构建装机并随 v1.3.7 发布，待用户桌面打开验收）
+
+- 现状：基于当前 `main`（`9faa1cb`，v1.3.6 / 88）在本地修复，**未 commit、未 push、未 bump 版本号**，GitHub issue #22 尚未在远端关闭。
+- 改动文件（仅 2 个生产代码文件）：
+  1. `app/src/main/java/io/github/haperwu/modernqq/ui/component/miuix/hyper/HyperTopAppBar.kt`：`GlassTopAppBar` 传 `progressiveBlur = true`（miuix 默认 `false` 只画 90% 白 `bandBrush` 渐变、无模糊且文字会透出；开启后走 `progressiveTextureBlur` 画真正的渐进模糊带，不影响已开启「高斯模糊」选项的分支，该分支在此之前提前 `return`）。
+  2. `app/src/main/java/io/github/haperwu/modernqq/ui/screen/chat/ChatMiuix.kt`：底栏未读索引 `LaunchedEffect(jumpRequests)` 调用 `lazyListState.animateScrollToItem(targetIndex)` 前将 `programmaticJumping = true`，结束后 `delay(150)` 覆盖顶栏 100ms 遮罩过渡，`finally { programmaticJumping = false }`（协程取消安全复位）；`topBar` 的 `listScrolled` 改为 `derivedStateOf { programmaticJumping || lazyListState.canScrollBackward || lazyListState.isScrollInProgress }`。
+- 根因（真机 16ms 状态采样 + 60fps 逐帧取证）：
+  1. `animateScrollToItem` 启动有 ~35ms 延迟，`canScrollBackward`/`isScrollInProgress` 不是请求一发出就为真；仅靠 `canScrollBackward || isScrollInProgress`（PR #23 的 `e215f9e`）在动画初期与停稳瞬间存在 `contentScrolled=false` 窗口，miuix `maskProgress` 100ms 淡入跟不上 230ms 左右的短跳动画。
+  2. `progressiveBlur=false` 下顶栏带本身没有模糊，只是 90% 白渐变，卡片文字会透出；真机基线（HEAD）触发真实 `ChatListJumpRequests.requestJump()` 时顶栏标题/加号按钮被列表卡片遮住、模糊带不可见。
+- 真机验证（设备 `7d047e79`，LSPosed 模式，不模拟点击输入，仅通过临时 property 触发 `ChatListJumpRequests.requestJump()` 同方法路径，验证后临时测试钩子已全部删除）：
+  - 基线 HEAD：见对比图左半与 `/tmp/base60_1to1.png`（`PenOSCrack 交流群` 卡片直接压在顶栏位置，「消息」标题与 `+` 消失）。
+  - 修复版：见对比图右半与 `/tmp/fix60_1to1.png`（「消息」、`+`、搜索栏与顶栏模糊带持续正常显示），整段 3 次循环对比图 `/tmp/cmp_side_by_side.png`。
+  - 干净最小修复最终构建与冒烟：`./gradlew :app:compileDebugKotlin :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 23s`；`adb -s 7d047e79 install -r app/build/outputs/apk/release/app-release.apk` → `Success`；启动后 logcat 无 `FATAL EXCEPTION`，ModernQQ hook 与 `overlay attached` 正常，最后已 `am force-stop com.tencent.mobileqq` 留给用户从桌面打开验收。
+- 影响面与回滚：仅 Miuix Glass 顶栏风格下默认 Glass 带改为渐进模糊（Material 顶栏与 Gaussian 高斯模糊开关分支不变）；如需回滚，仅还原上述 2 个文件的对应行即可。
+
 
 - 用户指令：`v1.3.6`。本版主内容即 PR #23 的**高斯模糊选项与参数调节**（外观/颜色 → 模糊卡片：高斯模糊开关默认关、模糊半径 5–60 默认 25、背景遮罩不透明度 20%–100% 默认 87%，作用于顶栏 Glass 与底栏含悬浮底栏）；同时包含 PR 内对消息页 `HyperTopAppBar` 补传 `isContentScrolled` 的尝试（仅停稳后恢复，#22 滚动动画中模糊消失仍未解决，issue #22 保持开放）。
 - 版本号：`app/build.gradle.kts` 与 LSPosed `module.prop` 均为 `1.3.6` / `88`；Zygisk `module.prop` 为 `version=v1.3.6` / `versionCode=88`。
