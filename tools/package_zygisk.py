@@ -6,6 +6,7 @@ Output: app/build/outputs/zygisk/ModernQQ-v<versionName>-zygisk.zip
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -106,6 +107,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-apk", action="store_true")
     parser.add_argument("--skip-native", action="store_true")
+    parser.add_argument("--notes-file", help="Optional markdown changelog file used for update.json changelog asset")
     args = parser.parse_args()
 
     version_code, version_name = version_info()
@@ -149,6 +151,12 @@ def main() -> None:
         shutil.copy2(lsplant, payload / "liblsplant.so")
         include_abis.append(abi)
 
+    repo_slug = os.environ.get("MODERNQQ_GITHUB_REPO", "HaperWu/ModernQQ")
+    release_tag = f"{version_code}-{version_name}"
+    release_base_url = f"https://github.com/{repo_slug}/releases/download/{release_tag}"
+    update_json_url = f"https://raw.githubusercontent.com/{repo_slug}/main/update.json"
+    zip_name = f"ModernQQ-v{version_name}-zygisk.zip"
+
     (STAGE / "module.prop").write_text(
         "\n".join([
             "id=modernqq_zygisk",
@@ -157,9 +165,11 @@ def main() -> None:
             f"versionCode={version_code}",
             "author=HaperWu",
             "description=ModernQQ Zygisk loader (LSPlant + Dobby); LSPosed is not required.",
+            f"updateJson={update_json_url}",
             "",
         ]),
         encoding="utf-8",
+        newline="\n",
     )
     (STAGE / "customize.sh").write_text(
         "\n".join([
@@ -186,6 +196,34 @@ def main() -> None:
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     (output.with_suffix(".zip.sha256")).write_text(f"{digest}  {output.name}\n", encoding="utf-8")
     print(f"built {output} size={output.stat().st_size} sha256={digest} abis={include_abis}")
+
+    # Magisk / KernelSU update.json metadata (single schema shared by both managers).
+    # Stable URL in module.prop points at raw main/update.json (tracked in git);
+    # zipUrl and changelog point at immutable per-tag release assets.
+    notes_text = None
+    if args.notes_file:
+        notes_text = Path(args.notes_file).read_text(encoding="utf-8").strip()
+    if not notes_text:
+        notes_text = f"- ModernQQ v{version_name}（versionCode {version_code}）\n- 完整更新日志见 Release 页面"
+    first_line = notes_text.splitlines()[0].lstrip("# ").strip() if notes_text else ""
+    header = f"ModernQQ v{version_name}（versionCode {version_code}）"
+    if first_line == header:
+        notes_text = notes_text.splitlines()[2:] if len(notes_text.splitlines()) > 1 else []
+        notes_text = "\n".join(notes_text).lstrip("\n")
+    changelog_text = f"# {header}\n\n{notes_text}\n"
+    changelog_path = OUTPUT_DIR / "changelog.md"
+    changelog_path.write_text(changelog_text, encoding="utf-8", newline="\n")
+
+    update_payload = {
+        "version": f"v{version_name}",
+        "versionCode": int(version_code),
+        "zipUrl": f"{release_base_url}/{zip_name}",
+        "changelog": f"{release_base_url}/changelog.md",
+    }
+    update_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
+    for target in (ROOT / "update.json", OUTPUT_DIR / "update.json"):
+        target.write_text(update_text, encoding="utf-8", newline="\n")
+    print(f"wrote {ROOT / 'update.json'} and release assets {changelog_path} ({output.name})")
 
 
 if __name__ == "__main__":
