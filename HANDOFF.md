@@ -1,3 +1,14 @@
+## 发版 v1.3.6（versionCode 88，tag `88-1.3.6`，2027-01-02 14:42）
+
+- 用户指令：`v1.3.6`。本版主内容即 PR #23 的**高斯模糊选项与参数调节**（外观/颜色 → 模糊卡片：高斯模糊开关默认关、模糊半径 5–60 默认 25、背景遮罩不透明度 20%–100% 默认 87%，作用于顶栏 Glass 与底栏含悬浮底栏）；同时包含 PR 内对消息页 `HyperTopAppBar` 补传 `isContentScrolled` 的尝试（仅停稳后恢复，#22 滚动动画中模糊消失仍未解决，issue #22 保持开放）。
+- 版本号：`app/build.gradle.kts` 与 LSPosed `module.prop` 均为 `1.3.6` / `88`；Zygisk `module.prop` 为 `version=v1.3.6` / `versionCode=88`。
+- 构建命令：`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk python3 tools/package_zygisk.py`（内含 `:app:assembleRelease`）→ `BUILD SUCCESSFUL in 1m 27s`，native 打包成功。
+- 校验：`aapt2 dump badging` 确认 `versionCode='88' versionName='1.3.6'`；payload `modernqq.apk` sha256 与独立 APK 一致；payload `classes.dex` 的 `Lio/github/libxposed/api/` Class descriptor 数 = `0`。
+- 产物 sha256：
+  - `ModernQQ-v1.3.6.apk`：`61a83cedf19e3188b62611172c976cb37e8d331bcffebd590ff601b564fac0ce`
+  - `ModernQQ-v1.3.6-zygisk.zip`：`c38c7267b1c659289857d49c0df416ca1994bb525fe4497eab5cf2dec587de82`
+- 推送方式：与 v1.3.5 相同，`github.com` 受 `/etc/hosts` 旧 IP `57.155.223.240` 影响直连 git 超时，走 `gh api` Git Data REST API 推送 commit/快进 `main`/建 tag `88-1.3.6`，再 `POST /releases` + `uploads.github.com` 上传两个资产（远端 SHA 与本地 commit SHA 一致）。
+
 ## 合并 PR #23（高斯模糊选项与模糊参数调节，2027-01-02 14:35，已构建验证）
 
 - PR #23（taoxike，`fix/topbar-blur-scroll-attempt`，head `141a98b`，base 原为 `bcc81e4`）：新增「外观/颜色 → 模糊卡片」下的**高斯模糊**开关（默认关闭）及**模糊半径**（5–60，默认 25）、**背景遮罩不透明度**（20%–100%，默认 87%）滑块；经 `LocalGaussianBlurConfig` 下发到 `HyperTopAppBar` / `BlurredBar` / `BottomBarMiuix`（顶栏 Glass 风格与底栏含悬浮底栏在开启后改用统一 `textureBlur` 替代 miuix 玻璃模糊，关闭时行为不变）。
