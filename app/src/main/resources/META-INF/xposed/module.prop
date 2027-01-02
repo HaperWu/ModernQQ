@@ -1,7 +1,7 @@
 id=io.github.haperwu.modernqq
 name=ModernQQ
-version=1.4.0
-versionCode=92
+version=1.4.1
+versionCode=93
 author=haperwu
 description=用自写 Compose UI 接管 QQ（NT 架构）的官方界面。
 minApiVersion=101

@@ -3598,9 +3598,15 @@ private fun tryOpenArkUrl(
         // （一直加载），这里只对宿主 JumpAction 明确无操作的腾讯文档（docs.qq.com）直接用浏览器。
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         val isQqDocs = host == "docs.qq.com" || host.endsWith(".docs.qq.com")
+        // 群作业/群公告/群投票等 qun.qq.com 业务 H5：宿主 JumpAction 对 http(s) 链接只是静默
+        // no-op（IJumpApi.doJumpAction 不抛异常，日志会假阳性记 opened），实际不会打开任何页面；
+        // 直接交给 ExternalLink 用 QQ 内置浏览器 QQBrowserActivity 打开（共享 QQ Cookie，
+        // _wv/_bid 业务参数 URL 自带，能拿到 qun.qq.com 域登录态）。
+        val isQqGroupH5 = host == "qun.qq.com" || host.endsWith(".qun.qq.com")
+        val directBrowser = isQqDocs || isQqGroupH5
         val hostNative = AppDataSources.messageSource != null &&
             (isQqNativeHost(uri) || forceExternal)
-        if (!isQqDocs && hostNative && AppDataSources.messageSource?.openArkUrl(url) == true) {
+        if (!directBrowser && hostNative && AppDataSources.messageSource?.openArkUrl(url) == true) {
             return true
         }
         // 宿主内不再对 lua 卡片强制外部浏览器：模块就在 QQ 里，QQ 浏览器带有 QQ 登录态，
