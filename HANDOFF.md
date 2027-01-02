@@ -7,6 +7,12 @@
 - 产物 sha256（位于 `build/release-staging/`）：
   - `ModernQQ-v1.3.7.apk`（6,066,160 B）：`8f3461d493729ae5645ea8bda153c73ae8bdb8ba6a1435c6c1510334425016ee`
   - `ModernQQ-v1.3.7-zygisk.zip`（11,568,380 B）：`1eb2ec3df59f6aec78db29ccc4bd6cbc38c876fcc997a6439988af74c07f8d79`
+- 远端发布与同步（2027-01-02 18:15 完成）：
+  - 因 `/etc/hosts` 中 `github.com -> 57.155.223.240` 直连 git 仍不可达，沿用 v1.3.5/v1.3.6 的 `gh api` Git Data REST API 推送：release commit `6d0b073adf9af3730a0f232fef5cd67cd01964f6`（远端 tree/commit SHA 与本地完全一致），快进 `main`，建轻量 tag `89-1.3.7`。
+  - Release：https://github.com/HaperWu/ModernQQ/releases/tag/89-1.3.7 （`v1.3.7 (versionCode 89)`，非 draft / 非 prerelease），已上传 `ModernQQ-v1.3.7.apk` 与 `ModernQQ-v1.3.7-zygisk.zip` 两个资产，GitHub 侧 `digest` sha256 与本地完全一致。
+  - GitHub issue #22 已评论引用 v1.3.7 并关闭。
+  - `sync-module-repo.yml` 自动触发（run id `53283228712`）执行 `conclusion=success`；模块仓库 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 已生成非 draft release `89-1.3.7`（`ModernQQ v1.3.7`，含 `ModernQQ-v1.3.7.apk`）。
+- 真机 `7d047e79` 已安装本次正式 `1.3.7 / 89` APK 并 `am force-stop com.tencent.mobileqq`，待用户从桌面打开 QQ 验收 #22。
 
 ## 修复 #22：底栏未读红点 `animateScrollToItem` 滚动中顶栏模糊消失（2027-01-02 18:06，已构建装机并随 v1.3.7 发布，待用户桌面打开验收）
 
