@@ -395,6 +395,71 @@ fun ColorPaletteScreenMiuix(
                                         actions.onSetEnableBlur(it)
                                     }
                                 )
+                                if (uiState.enableBlur) {
+                                    SwitchPreference(
+                                        title = stringResource(id = R.string.settings_enable_gaussian_blur),
+                                        summary = stringResource(id = R.string.settings_enable_gaussian_blur_summary),
+                                        checked = uiState.enableGaussianBlur,
+                                        onCheckedChange = {
+                                            actions.onSetEnableGaussianBlur(it)
+                                        }
+                                    )
+                                }
+                                if (uiState.enableBlur && uiState.enableGaussianBlur) {
+                                    var gaussianRadius by remember(uiState.gaussianBlurRadius) {
+                                        mutableFloatStateOf(uiState.gaussianBlurRadius)
+                                    }
+                                    ArrowPreference(
+                                        title = stringResource(id = R.string.settings_gaussian_blur_radius),
+                                        summary = stringResource(id = R.string.settings_gaussian_blur_radius_summary),
+                                        endActions = {
+                                            Text(
+                                                text = "${gaussianRadius.toInt()}",
+                                                color = colorScheme.onSurfaceVariantActions,
+                                            )
+                                        },
+                                        onClick = {},
+                                        bottomAction = {
+                                            Slider(
+                                                value = gaussianRadius,
+                                                onValueChange = { gaussianRadius = it },
+                                                onValueChangeFinished = {
+                                                    actions.onSetGaussianBlurRadius(gaussianRadius)
+                                                },
+                                                valueRange = 5f..60f,
+                                                showKeyPoints = true,
+                                                keyPoints = listOf(5f, 25f, 45f, 60f),
+                                                magnetThreshold = 0.01f,
+                                                hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                                            )
+                                        },
+                                    )
+                                    var gaussianAlpha by remember(uiState.gaussianBlurAlpha) {
+                                        mutableFloatStateOf(uiState.gaussianBlurAlpha)
+                                    }
+                                    ArrowPreference(
+                                        title = stringResource(id = R.string.settings_gaussian_blur_alpha),
+                                        summary = stringResource(id = R.string.settings_gaussian_blur_alpha_summary),
+                                        endActions = {
+                                            Text(
+                                                text = "${(gaussianAlpha * 100).toInt()}%",
+                                                color = colorScheme.onSurfaceVariantActions,
+                                            )
+                                        },
+                                        onClick = {},
+                                        bottomAction = {
+                                            Slider(
+                                                value = gaussianAlpha,
+                                                onValueChange = { gaussianAlpha = it },
+                                                onValueChangeFinished = {
+                                                    actions.onSetGaussianBlurAlpha(gaussianAlpha)
+                                                },
+                                                valueRange = 0.2f..1f,
+                                                showKeyPoints = false,
+                                            )
+                                        },
+                                    )
+                                }
                             }
                         }
 

@@ -30,6 +30,7 @@ import io.github.haperwu.modernqq.ui.component.FloatingBottomBar
 import io.github.haperwu.modernqq.ui.component.FloatingBottomBarItem
 import io.github.haperwu.modernqq.ui.theme.LocalEnableFloatingBottomBar
 import io.github.haperwu.modernqq.ui.theme.LocalEnableFloatingBottomBarBlur
+import io.github.haperwu.modernqq.ui.theme.LocalGaussianBlurConfig
 import io.github.haperwu.modernqq.ui.theme.LocalFloatingNavigationBarPosition
 import io.github.haperwu.modernqq.ui.theme.LocalFloatingNavigationBarStyle
 import io.github.haperwu.modernqq.ui.theme.LocalNavigationBarMode
@@ -122,6 +123,7 @@ fun BottomBarMiuix(
                 // 用 MainActivity 提供的 page backdrop（仅在「浮动底栏 + 模糊」时挂载 layerBackdrop），
                 // 不再依赖全局 blurBackdrop（后者现在只给标准底栏用）。
                 val barBlur = if (enableFloatingBottomBarBlur) backdrop as? LayerBackdrop else null
+                val gaussian = LocalGaussianBlurConfig.current
                 val barShape = remember { RoundedCornerShape(FloatingToolbarDefaults.CornerRadius) }
                 FloatingNavigationBar(
                     // 不要传调用方的 Modifier（其中含 BoxScope.align 父数据）：它会覆盖
@@ -130,11 +132,13 @@ fun BottomBarMiuix(
                         Modifier.textureBlur(
                             backdrop = barBlur,
                             shape = barShape,
-                            blurRadius = 25f,
+                            blurRadius = if (gaussian.enabled) gaussian.radius else 25f,
                             colors = BlurColors(
                                 blendColors = listOf(
                                     BlendColorEntry(
-                                        color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.6f),
+                                        color = MiuixTheme.colorScheme.surfaceContainer.copy(
+                                            alpha = if (gaussian.enabled) gaussian.alpha else 0.6f,
+                                        ),
                                     ),
                                 ),
                             ),

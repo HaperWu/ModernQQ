@@ -128,6 +128,12 @@
     <string name="settings_page_scale_summary">调整全局显示比例</string>
     <string name="settings_enable_blur">模糊</string>
     <string name="settings_enable_blur_summary">启用顶栏和底栏的模糊效果</string>
+    <string name="settings_enable_gaussian_blur">高斯模糊</string>
+    <string name="settings_enable_gaussian_blur_summary">开启后顶栏 / 底栏改用统一高斯模糊，替换 miuix 玻璃模糊</string>
+    <string name="settings_gaussian_blur_radius">模糊半径</string>
+    <string name="settings_gaussian_blur_radius_summary">数值越大背景越模糊（5–60）</string>
+    <string name="settings_gaussian_blur_alpha">背景遮罩不透明度</string>
+    <string name="settings_gaussian_blur_alpha_summary">顶栏 / 底栏底色不透明度，越小越通透（20%%–100%%）</string>
     <!-- 布局分组（主题外观页「布局」分组；显示顶栏/顶栏风格/显示底栏） -->
     <string name="settings_layout_section">布局</string>
     <string name="settings_show_top_app_bar">显示顶栏</string>

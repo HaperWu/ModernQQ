@@ -101,6 +101,18 @@ class SettingsRepositoryImpl : SettingsRepository {
         get() = prefs.getBoolean("enable_blur", false)
         set(value) = prefs.edit { putBoolean("enable_blur", value) }
 
+    override var enableGaussianBlur: Boolean
+        get() = prefs.getBoolean("enable_gaussian_blur", false)
+        set(value) = prefs.edit { putBoolean("enable_gaussian_blur", value) }
+
+    override var gaussianBlurRadius: Float
+        get() = prefs.getFloat("gaussian_blur_radius", 25f).coerceIn(5f, 60f)
+        set(value) = prefs.edit { putFloat("gaussian_blur_radius", value.coerceIn(5f, 60f)) }
+
+    override var gaussianBlurAlpha: Float
+        get() = prefs.getFloat("gaussian_blur_alpha", 0.87f).coerceIn(0.2f, 1f)
+        set(value) = prefs.edit { putFloat("gaussian_blur_alpha", value.coerceIn(0.2f, 1f)) }
+
     override var enableFloatingBottomBar: Boolean
         get() = prefs.getBoolean("enable_floating_bottom_bar", false)
         set(value) = prefs.edit { putBoolean("enable_floating_bottom_bar", value) }
@@ -265,6 +277,9 @@ val UI_SETTINGS_KEYS = setOf(
     "color_spec",
     "page_scale",
     "enable_blur",
+    "enable_gaussian_blur",
+    "gaussian_blur_radius",
+    "gaussian_blur_alpha",
     "enable_floating_bottom_bar",
     "enable_floating_bottom_bar_blur",
     "enable_launcher_floating_toolbar",
