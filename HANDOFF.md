@@ -7,7 +7,11 @@
 - 本地构建产物 sha256（与远端 Release 资产对齐）：
   - `ModernQQ-v1.3.8.apk`（6,066,948 B）：`275f33981d027d371f426ba2d496e5ff1cae558f8c5f83a7167a8e09da276691`（staging 路径 `build/release-staging/ModernQQ-v1.3.8.apk`）
   - `ModernQQ-v1.3.8-zygisk.zip`（11,570,809 B）：`2031b58042608073aedd35f39bd2c124f44bc86c06f8cc4175d36d0a7c491453`（原始路径 `app/build/outputs/zygisk/ModernQQ-v1.3.8-zygisk.zip`）
-- 远端发布与同步结果见下方「远端发布与同步结果（v1.3.8）」小节。
+### 远端发布与同步结果（v1.3.8）
+- `main` 与轻量 tag `90-1.3.8` 已推送：release commit `a9ee75fcb6f1c243f5abab93d582be5bd7e6cd37`（`release: v1.3.8 (versionCode 90)`，沿用 `gh api` Git Data REST 推送，远端 tree/commit SHA 与本地完全一致）。
+- Release：https://github.com/HaperWu/ModernQQ/releases/tag/90-1.3.8 （`v1.3.8 (versionCode 90)`，非 draft / 非 prerelease），两个资产已上传且 GitHub 侧 sha256 digest 与本地完全一致。
+- 模块仓库同步：`sync-module-repo.yml` 首次触发（run `53288429910`）因 API 先建非 draft Release、后传 APK 资产，在资产上传前瞬间读取时报 `release 里没有 apk 资产` 退出；资产上传后调用 `rerun-failed-jobs` 重跑 → `completed success`。目标仓库 `Xposed-Modules-Repo/io.github.haperwu.modernqq` 已确认生成非 draft release `90-1.3.8`（`ModernQQ v1.3.8`，含 `ModernQQ-v1.3.8.apk` 6,066,948 B）。
+- 后续发版注意：为避免再次触发上述「先建 release 资产为空」的时序问题，以后可用 **draft release → 上传全部资产 → PATCH `draft=false` 正式发布**（或建 release 前直接 workflow_dispatch 同步）。
 
 ## 热修复：QQ 9.2.55 Zygisk LSPosed 冷启动 MsfCore/MsfService 闪退（2027-01-02 18:38 构建；18:55 已在 PLZ110 真机 3 次冷启动验收通过；已随 v1.3.8 / 90 发版）
 
