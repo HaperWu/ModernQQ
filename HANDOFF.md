@@ -1,3 +1,11 @@
+## 合并 PR #23（高斯模糊选项与模糊参数调节，2027-01-02 14:35，已构建验证）
+
+- PR #23（taoxike，`fix/topbar-blur-scroll-attempt`，head `141a98b`，base 原为 `bcc81e4`）：新增「外观/颜色 → 模糊卡片」下的**高斯模糊**开关（默认关闭）及**模糊半径**（5–60，默认 25）、**背景遮罩不透明度**（20%–100%，默认 87%）滑块；经 `LocalGaussianBlurConfig` 下发到 `HyperTopAppBar` / `BlurredBar` / `BottomBarMiuix`（顶栏 Glass 风格与底栏含悬浮底栏在开启后改用统一 `textureBlur` 替代 miuix 玻璃模糊，关闭时行为不变）。
+- PR 还包含提交 `e215f9e`：给 `ChatMiuix.kt` 的 `HyperTopAppBar` 补传 `isContentScrolled = derivedStateOf { canScrollBackward || isScrollInProgress }`，仅为 issue #22 的部分尝试（作者注明「滚动动画进行中模糊仍会消失」），**#22 未关闭、未修复**。
+- 冲突解决：仅 `app/build.gradle.kts` 与 `module.prop` 的版本行冲突（PR 提到 1.3.6/88，main 已为 1.3.5/87），合并时按惯例保留 `main` 的 **1.3.5 / 87**（未 bump 版本）；其余 16 个代码/资源文件自动合并无冲突（模糊卡片 UI 在 Miuix ColorPalette，Material wrapper 同步传参）。
+- 合并前验证：`JAVA_HOME=/home/haper/jdk/jdk-21.0.13.1+2 ANDROID_HOME=/home/haper/android-sdk ./gradlew :app:assembleRelease --console=plain` → `BUILD SUCCESSFUL in 1m 12s`（仅有既有的其它设置页 deprecation warning）。
+- 网络说明：因 `/etc/hosts` 的 `github.com -> 57.155.223.240` 不通，本次通过 `gh api` 把 PR 两个 commit 及差量 blob/tree 按原始 SHA 精确物化到本地 ODB 后做标准 `git merge --no-ff`，再通过 Git Data REST API 推送双父 merge commit 并快进 `main`，GitHub 正常识别 PR #23 为 Merged。
+
 ## 发版 v1.3.5（versionCode 87，tag `87-1.3.5`，2027-01-02 14:06）
 
 - 用户指令：`v1.3.5`（m09988）。包含刚合入 `main` 的 **PR #21** 全部内容（头像点击预览与方形原图长按保存、长按菜单按消息类型过滤仅复制、文件下载完成态回填路径不重播动画、好友资料页「QQ 空间」入口 `openUserQzone`），Material/Miuix 同步。

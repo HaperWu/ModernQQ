@@ -233,11 +233,24 @@ fun ChatPagerMiuix(
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
+            // 顶栏背景带显隐：只要列表离开顶部或正在滚动就显示。
+            // 仅看 canScrollBackward 时，底栏索引的 animateScrollToItem 在滚动动画期间
+            // 顶栏仍可能按旧值绘制；加入 isScrollInProgress 让滚动一开始就置真。
+            // derivedStateOf 只在结果翻转时通知，避免滚动中逐帧重组顶栏。
+            val listScrolled by remember(lazyListState) {
+                derivedStateOf {
+                    lazyListState.canScrollBackward || lazyListState.isScrollInProgress
+                }
+            }
             HyperTopAppBar(
                 title = stringResource(R.string.chats),
                 scrollBehavior = scrollBehavior,
                 expandable = false,
                 backdrop = backdrop,
+                // 必须用列表真实滚动状态（与其他页面一致）：未传时回退到 scrollBehavior 的
+                // contentOffset/overscrollOffset，而底栏索引等程序化 animateScrollToItem 不经过
+                // nestedScroll 不会更新该状态，导致滚动后顶栏玻璃/模糊带 alpha 仍为 0（整栏透明）。
+                isContentScrolled = listScrolled,
                 actions = {
                     if (plusMenuGlassMode) {
                         // 圆形 Glass 按钮：点击后由按钮形状 morph 出菜单（GlassTransformPopup）。

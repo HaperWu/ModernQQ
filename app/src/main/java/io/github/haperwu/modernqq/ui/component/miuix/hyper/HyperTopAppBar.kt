@@ -1,5 +1,7 @@
 package io.github.haperwu.modernqq.ui.component.miuix.hyper
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,13 +11,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurColors
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.haperwu.modernqq.ui.theme.LocalGaussianBlurConfig
 import io.github.haperwu.modernqq.ui.theme.LocalShowTopAppBar
 import io.github.haperwu.modernqq.ui.theme.LocalTopAppBarStyle
 import androidx.compose.runtime.computedStateOf
@@ -53,7 +62,6 @@ fun HyperTopAppBar(
     val glassStyle = LocalTopAppBarStyle.current == 1
     if (glassStyle && backdrop != null && isRuntimeShaderSupported()) {
         val surface = MiuixTheme.colorScheme.surface
-        val bandBrush = remember(surface) { GlassTopAppBarDefaults.bandBrush(surface) }
         val contentScrolled by remember(scrollBehavior, isContentScrolled) {
             computedStateOf {
                 isContentScrolled ?: (
@@ -62,6 +70,48 @@ fun HyperTopAppBar(
                     )
             }
         }
+        val gaussian = LocalGaussianBlurConfig.current
+        if (gaussian.enabled) {
+            // 高斯模糊模式：不使用 miuix GlassTopAppBar 的渐进玻璃带，改为
+            // 透明 TopAppBar + 底层整块 textureBlur（半径 / 遮罩不透明度可调）。
+            val bandAlpha by animateFloatAsState(
+                targetValue = if (contentScrolled) 1f else 0f,
+                label = "gaussianTopAppBarBand",
+            )
+            val blurColors = remember(surface, gaussian.alpha) {
+                BlurColors(
+                    blendColors = listOf(
+                        BlendColorEntry(color = surface.copy(alpha = gaussian.alpha)),
+                    ),
+                )
+            }
+            Box(modifier = modifier) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = bandAlpha }
+                        .textureBlur(
+                            backdrop = backdrop,
+                            shape = RectangleShape,
+                            blurRadius = gaussian.radius,
+                            colors = blurColors,
+                        ),
+                )
+                TopAppBar(
+                    title = title,
+                    modifier = Modifier,
+                    expandable = expandable,
+                    color = Color.Transparent,
+                    subtitle = subtitle,
+                    scrollBehavior = scrollBehavior,
+                    navigationIcon = navigationIcon,
+                    actions = actions,
+                    bottomContent = bottomContent,
+                )
+            }
+            return
+        }
+        val bandBrush = remember(surface) { GlassTopAppBarDefaults.bandBrush(surface) }
         GlassTopAppBar(
             title = title,
             modifier = modifier,

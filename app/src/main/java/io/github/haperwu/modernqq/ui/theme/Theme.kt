@@ -143,6 +143,16 @@ val LocalColorMode = staticCompositionLocalOf { 0 }
 
 val LocalEnableBlur = staticCompositionLocalOf { false }
 
+/** 高斯模糊配置：启用后用统一的高斯模糊替代 miuix 玻璃模糊（顶栏 / 底栏）。 */
+@androidx.compose.runtime.Immutable
+data class GaussianBlurConfig(
+    val enabled: Boolean = false,
+    val radius: Float = 25f,
+    val alpha: Float = 0.87f,
+)
+
+val LocalGaussianBlurConfig = staticCompositionLocalOf { GaussianBlurConfig() }
+
 val LocalEnableFloatingBottomBar = staticCompositionLocalOf { false }
 
 val LocalEnableFloatingBottomBarBlur = staticCompositionLocalOf { false }

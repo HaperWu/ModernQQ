@@ -19,6 +19,12 @@ interface SettingsRepository {
     var pagerInterceptionMode: Int
 
     var enableBlur: Boolean
+    /** 高斯模糊开关：开启后用统一高斯模糊替代 miuix 玻璃模糊（顶栏 / 底栏）。 */
+    var enableGaussianBlur: Boolean
+    /** 高斯模糊半径（与 miuix textureBlur 的 blurRadius 同量纲，默认 25）。 */
+    var gaussianBlurRadius: Float
+    /** 高斯模糊背景遮罩不透明度（0..1，越小越透）。 */
+    var gaussianBlurAlpha: Float
     var enableFloatingBottomBar: Boolean
     var enableFloatingBottomBarBlur: Boolean
     /** Launcher3 微件页同款可滚动悬浮底栏（ModernQQ FloatingToolbar 风格）。 */

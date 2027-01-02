@@ -221,6 +221,12 @@ fun ModernQQRoot(
             LocalDensity provides density,
             LocalColorMode provides appSettings.colorMode.value,
             LocalEnableBlur provides uiState.enableBlur,
+            io.github.haperwu.modernqq.ui.theme.LocalGaussianBlurConfig provides
+                io.github.haperwu.modernqq.ui.theme.GaussianBlurConfig(
+                    enabled = uiState.enableGaussianBlur,
+                    radius = uiState.gaussianBlurRadius,
+                    alpha = uiState.gaussianBlurAlpha,
+                ),
             LocalEnableFloatingBottomBar provides uiState.enableFloatingBottomBar,
             LocalEnableFloatingBottomBarBlur provides uiState.enableFloatingBottomBarBlur,
             LocalEnableLauncherFloatingToolbar provides uiState.enableLauncherFloatingToolbar,

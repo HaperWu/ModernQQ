@@ -19,6 +19,12 @@ data class SettingsUiState(
     val enableDoubleBackExit: Boolean = false,
     val pagerInterceptionMode: Int = 1,
     val enableBlur: Boolean = true,
+    /** 高斯模糊：启用后用统一高斯模糊替代 miuix 玻璃模糊。 */
+    val enableGaussianBlur: Boolean = false,
+    /** 高斯模糊半径（5..60）。 */
+    val gaussianBlurRadius: Float = 25f,
+    /** 高斯模糊背景遮罩不透明度（0.2..1）。 */
+    val gaussianBlurAlpha: Float = 0.87f,
     val enableFloatingBottomBar: Boolean = false,
     val enableFloatingBottomBarBlur: Boolean = false,
     /** Launcher3 微件页同款悬浮底栏。 */

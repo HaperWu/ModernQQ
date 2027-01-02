@@ -43,6 +43,9 @@ class SettingsViewModel(
                     enableDoubleBackExit = repo.enableDoubleBackExit,
                     pagerInterceptionMode = repo.pagerInterceptionMode,
                     enableBlur = repo.enableBlur,
+                    enableGaussianBlur = repo.enableGaussianBlur,
+                    gaussianBlurRadius = repo.gaussianBlurRadius,
+                    gaussianBlurAlpha = repo.gaussianBlurAlpha,
                     enableFloatingBottomBar = repo.enableFloatingBottomBar,
                     enableFloatingBottomBarBlur = repo.enableFloatingBottomBarBlur,
                     enableLauncherFloatingToolbar = repo.enableLauncherFloatingToolbar,
@@ -303,6 +306,23 @@ class SettingsViewModel(
     fun setEnableBlur(enabled: Boolean) {
         repo.enableBlur = enabled
         _uiState.update { it.copy(enableBlur = enabled) }
+    }
+
+    fun setEnableGaussianBlur(enabled: Boolean) {
+        repo.enableGaussianBlur = enabled
+        _uiState.update { it.copy(enableGaussianBlur = enabled) }
+    }
+
+    fun setGaussianBlurRadius(radius: Float) {
+        val v = radius.coerceIn(5f, 60f)
+        repo.gaussianBlurRadius = v
+        _uiState.update { it.copy(gaussianBlurRadius = v) }
+    }
+
+    fun setGaussianBlurAlpha(alpha: Float) {
+        val v = alpha.coerceIn(0.2f, 1f)
+        repo.gaussianBlurAlpha = v
+        _uiState.update { it.copy(gaussianBlurAlpha = v) }
     }
 
     fun setEnableLauncherFloatingToolbar(enabled: Boolean) {
